@@ -256,10 +256,10 @@ export default function TrashPage() {
                     <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-400 mb-2 tracking-widest uppercase">
                         <span className="text-slate-600 dark:text-slate-400">Trash</span>
                     </div>
-                    <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight m-0">
+                    <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-[-0.025em] m-0">
                         {activeTab === "queues" ? "Deleted Queues" : "Deleted Staff Members"}
                     </h1>
-                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 font-medium">
+                    <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-1 font-normal tracking-[-0.01em]">
                         {isReadOnly
                             ? "Viewing deleted items in read-only mode. Restoration and deletion are disabled in parent admin view."
                             : activeTab === "queues"

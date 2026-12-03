@@ -4,6 +4,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { api } from "@/lib/api";
 import { config } from "@/lib/config";
 import { getToken } from "@/lib/auth";
+import { logger } from "@/lib/logger";
 import type { MessageResponse } from "@/types/api";
 
 type NotifType = "warning" | "success" | "info" | "error" | "critical";
@@ -105,13 +106,19 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
             setNotifications(data.map(mapMessageToNotification));
             setError(null);
         } catch (err) {
-            console.error("Failed to load messages", err);
+            logger.warn("Failed to load messages", {
+                error: err instanceof Error ? err.message : String(err),
+            });
             setError(err instanceof Error ? err.message : "Notifications are temporarily unavailable.");
         }
     }, [user]);
 
     useEffect(() => {
-        loadMessages().catch(err => console.error("Failed to load notification messages:", err));
+        loadMessages().catch(err =>
+            logger.warn("Failed to load notification messages", {
+                error: err instanceof Error ? err.message : String(err),
+            })
+        );
     }, [loadMessages]);
 
     // WebSocket connection

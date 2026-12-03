@@ -846,10 +846,10 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
             {/* Header */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+                    <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-[-0.025em]">
                         Appointments & Bookings
                     </h1>
-                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                    <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-1 font-normal tracking-[-0.01em]">
                         Front-desk appointment management. Verify arrivals, check in scheduled visitors, or book upcoming slots.
                     </p>
                 </div>

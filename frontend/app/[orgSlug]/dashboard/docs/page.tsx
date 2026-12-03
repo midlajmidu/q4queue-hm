@@ -26,12 +26,13 @@ const C = {
 };
 
 const STYLES = `
-  @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 
   .dp-root {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     color: ${C.text};
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   /* ── Cards ── */
@@ -58,14 +59,14 @@ const STYLES = `
     display: inline-flex; align-items: center; gap: 4px;
     padding: 3px 10px; border-radius: 99px;
     font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
-    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-family: 'Inter', sans-serif;
   }
 
   /* ── Buttons ── */
   .dp-btn-primary {
     display: inline-flex; align-items: center; justify-content: center; gap: 7px;
     padding: 9px 18px; font-size: 13px; font-weight: 700;
-    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-family: 'Inter', sans-serif;
     color: #fff;
     background: linear-gradient(175deg, #6366f1 0%, ${C.brand} 45%, ${C.brandDark} 100%);
     border: 1px solid rgba(79,70,229,.3);
@@ -82,7 +83,7 @@ const STYLES = `
   .dp-btn-ghost {
     display: inline-flex; align-items: center; justify-content: center; gap: 7px;
     padding: 9px 16px; font-size: 12.5px; font-weight: 600;
-    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-family: 'Inter', sans-serif;
     color: ${C.textSub}; background: ${C.cardBg};
     border: 1.5px solid ${C.border};
     border-radius: 8px; cursor: pointer; text-decoration: none;
@@ -100,7 +101,7 @@ const STYLES = `
     color: ${C.textSub}; border-left: 3px solid transparent;
     cursor: pointer; border-top: none; border-right: none; border-bottom: none;
     transition: all .15s ease; width: 100%; text-align: left;
-    background: transparent; font-family: 'Plus Jakarta Sans', sans-serif;
+    background: transparent; font-family: 'Inter', sans-serif;
   }
   .dp-nav-item:hover { background: #f8fafc; color: #334155; }
   .dp-nav-item[data-active="true"] {
@@ -139,7 +140,7 @@ const STYLES = `
     min-width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
     background: ${C.brandLight}; border: 1px solid ${C.brandBorder};
     color: ${C.brand}; font-size: 10.5px; font-weight: 800; margin-top: 2px;
-    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-family: 'Inter', sans-serif;
   }
   .dp-prose code {
     font-family: 'JetBrains Mono', monospace; font-size: 11.5px;
@@ -153,7 +154,7 @@ const STYLES = `
     width: 100%; border-collapse: separate; border-spacing: 0;
     margin: 14px 0 24px; border: 1px solid ${C.border};
     border-radius: 8px; overflow: hidden;
-    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-family: 'Inter', sans-serif;
   }
   .dp-table th {
     background: #f5f7fb; padding: 10px 18px; text-align: left;
@@ -224,7 +225,7 @@ const STYLES = `
     display: flex; align-items: center; justify-content: center;
     background: ${C.brandLight}; border: 1px solid ${C.brandBorder};
     color: ${C.brand}; font-size: 10.5px; font-weight: 800; margin-top: 1px;
-    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-family: 'Inter', sans-serif;
   }
 `;
 

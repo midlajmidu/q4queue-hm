@@ -46,7 +46,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const syncAuthState = useCallback(() => {
         const authed = checkAuth();
         setIsAuthed(authed);
-        setUser(authed ? getCurrentUser() : null);
+        const nextUser = authed ? getCurrentUser() : null;
+        setUser(prev => {
+            if (prev === nextUser) return prev;
+            if (prev && nextUser && JSON.stringify(prev) === JSON.stringify(nextUser)) {
+                return prev;
+            }
+            return nextUser;
+        });
         const saToken = getSuperAdminToken();
         setIsImpersonating(!!saToken);
         if (saToken) {
@@ -54,9 +61,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 const parts = saToken.split(".");
                 if (parts.length === 3) {
                     const payload = JSON.parse(atob(parts[1])) as JwtPayload;
-                    setImpersonatorUser(payload);
+                    setImpersonatorUser(prev =>
+                        prev && JSON.stringify(prev) === JSON.stringify(payload) ? prev : payload
+                    );
                 }
             } catch (e) {}
+        } else {
+            setImpersonatorUser(prev => (prev === null ? prev : null));
         }
     }, []);
 

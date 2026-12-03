@@ -7,8 +7,9 @@ import ClientProviders from "@/components/ClientProviders";
 
 const inter = Inter({ 
   subsets: ["latin"], 
-  weight: ["400", "500", "600", "700"], 
-  variable: "--font-sans" 
+  weight: ["300", "400", "500", "600", "700", "800", "900"], 
+  variable: "--font-sans",
+  display: "swap"
 });
 
 const plusJakartaSans = Plus_Jakarta_Sans({

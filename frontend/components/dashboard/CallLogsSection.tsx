@@ -301,14 +301,12 @@ export function CallLogsSection({ queueId, channel = "calls", onChannelChange }:
             {/* ── 1. Header & Channel Switcher (Matches Staff Monitoring) ── */}
             <div className="flex flex-col lg:flex-row justify-between items-start lg:items-end gap-6 pb-6 border-b border-slate-200/60 dark:border-white/10">
                 <div>
-                    <h1 className="text-2xl font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-slate-900 via-slate-800 to-slate-600 dark:from-white dark:via-slate-200 dark:to-slate-400">
+                    <h1 className="text-xl sm:text-2xl font-bold tracking-[-0.025em] text-slate-900 dark:text-white">
                         Voice Calls & Telephony
                     </h1>
-                    <div className="flex items-center flex-wrap gap-2.5 text-sm text-slate-500 dark:text-slate-400 mt-2">
-                        <span className="leading-none font-medium">
-                            Automated queue announcements, staff outgoing calls, and billable telephony minutes
-                        </span>
-                    </div>
+                    <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-1 font-normal tracking-[-0.01em]">
+                        Automated queue announcements, staff outgoing calls, and billable telephony minutes
+                    </p>
                 </div>
 
                 {/* Channel Switcher (WhatsApp vs Calls) */}

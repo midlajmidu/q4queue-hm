@@ -108,9 +108,41 @@ export async function request<T>(
         }
     }
 
+    const method = (options.method || "GET").toUpperCase();
+    const isIdempotent = method === "GET" || method === "HEAD";
+
+    const executeFetch = async (): Promise<Response> => {
+        const maxAttempts = isIdempotent ? 2 : 1;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+            try {
+                const candidate = await fetch(url, { ...options, headers });
+                const isProxyError =
+                    candidate.status === 502 ||
+                    candidate.status === 503 ||
+                    candidate.status === 504 ||
+                    (candidate.status === 500 &&
+                        !(candidate.headers.get("content-type") || "").toLowerCase().includes("application/json"));
+
+                if (isIdempotent && isProxyError && attempt + 1 < maxAttempts && !options.signal?.aborted) {
+                    await new Promise(resolve => setTimeout(resolve, 150));
+                    continue;
+                }
+                return candidate;
+            } catch (err) {
+                if ((err as Error)?.name === "AbortError" || options.signal?.aborted) throw err;
+                if (isIdempotent && attempt + 1 < maxAttempts) {
+                    await new Promise(resolve => setTimeout(resolve, 150));
+                    continue;
+                }
+                throw err;
+            }
+        }
+        throw new Error("Unreachable");
+    };
+
     let resp: Response;
     try {
-        resp = await fetch(url, { ...options, headers });
+        resp = await executeFetch();
     } catch (err) {
         if ((err as Error)?.name === "AbortError") throw err;
 

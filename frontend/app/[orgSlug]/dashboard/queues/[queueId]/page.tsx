@@ -333,14 +333,14 @@ export default function QueueSessionListPage({ params }: PageProps) {
                                 </div>
                                 <div className="min-w-0">
                                     <div className="flex items-center gap-2 flex-wrap">
-                                        <h1 className="text-lg md:text-xl font-bold text-slate-900 dark:text-white tracking-tight truncate">
+                                        <h1 className="text-lg md:text-xl font-bold text-slate-900 dark:text-white tracking-[-0.025em] truncate">
                                             {queue?.name ? `${queue.name}` : "Sessions"}
                                         </h1>
                                         <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800/40">
                                             Sessions
                                         </span>
                                     </div>
-                                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
+                                    <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-0.5 font-normal tracking-[-0.01em]">
                                         {total > 0 ? `${total} session${total === 1 ? "" : "s"} total` : "No sessions yet"}
                                     </p>
                                 </div>

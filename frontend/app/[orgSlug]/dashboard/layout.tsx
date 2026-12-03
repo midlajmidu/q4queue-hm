@@ -57,7 +57,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
             <BranchProvider>
             <NotificationProvider>
                 <BranchTimezoneContext.Provider value={branchTimezone}>
-                <div className="flex h-screen overflow-hidden bg-slate-50/60 dark:bg-slate-950">
+                <div className="flex h-screen overflow-hidden bg-slate-50/60 dark:bg-slate-950 font-sans antialiased text-slate-900 dark:text-slate-100">
                     {/* Main sidebar – shown on all pages except the queue detail page */}
                 {!isManageQueuePage && (
                     <Sidebar
@@ -98,7 +98,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
                         <AdminViewBanner />
                         <TrialStatusBanner />
 
-                        <main className={!isManageQueuePage ? "flex-1 min-h-0 px-4 sm:px-6 lg:px-8 pt-6 pb-4 overflow-y-auto flex flex-col" : "flex-1 min-h-0 overflow-hidden"}>
+                        <main className={!isManageQueuePage ? "flex-1 min-h-0 px-4 sm:px-6 lg:px-8 pt-6 pb-4 overflow-y-auto flex flex-col font-sans antialiased text-slate-900 dark:text-slate-100" : "flex-1 min-h-0 overflow-hidden font-sans antialiased text-slate-900 dark:text-slate-100"}>
                             <div className={!isManageQueuePage ? "max-w-7xl mx-auto w-full flex-1 flex flex-col" : "w-full h-full"}>
                                 <AlertBannerContainer />
                                 {children}

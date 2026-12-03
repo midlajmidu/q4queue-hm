@@ -26,9 +26,12 @@ settings = get_settings()
 async def get_global_config(db: AsyncSession) -> Optional[WhatsAppConfig]:
     """Return the single global WhatsApp config row (org_id IS NULL)."""
     result = await db.execute(
-        select(WhatsAppConfig).where(WhatsAppConfig.org_id.is_(None))
+        select(WhatsAppConfig)
+        .where(WhatsAppConfig.org_id.is_(None))
+        .order_by(WhatsAppConfig.updated_at.desc(), WhatsAppConfig.created_at.desc())
+        .limit(1)
     )
-    return result.scalar_one_or_none()
+    return result.scalars().first()
 
 
 async def upsert_global_config(db: AsyncSession, data: dict) -> WhatsAppConfig:
@@ -139,9 +142,12 @@ async def is_whatsapp_globally_enabled() -> bool:
 async def get_org_config(db: AsyncSession, org_id: uuid.UUID) -> Optional[WhatsAppConfig]:
     """Return the per-org WhatsApp config row."""
     result = await db.execute(
-        select(WhatsAppConfig).where(WhatsAppConfig.org_id == org_id)
+        select(WhatsAppConfig)
+        .where(WhatsAppConfig.org_id == org_id)
+        .order_by(WhatsAppConfig.updated_at.desc(), WhatsAppConfig.created_at.desc())
+        .limit(1)
     )
-    return result.scalar_one_or_none()
+    return result.scalars().first()
 
 
 async def list_admin_organizations_whatsapp(db: AsyncSession) -> list[dict]:

@@ -837,7 +837,7 @@ export function WhatsAppPortal({ channel = "whatsapp", onChannelChange }: WhatsA
                         </div>
                         <div>
                             <div className="flex items-center gap-2.5 flex-wrap">
-                                <h1 className="text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-[-0.025em]">
                                     WhatsApp & Communications
                                 </h1>
                                 <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/40">
@@ -845,7 +845,7 @@ export function WhatsAppPortal({ channel = "whatsapp", onChannelChange }: WhatsA
                                     <span>Meta Cloud API • Connected</span>
                                 </div>
                             </div>
-                            <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-0.5 font-normal">
+                            <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-1 font-normal tracking-[-0.01em]">
                                 Automated queue lifecycle triggers, live delivery telemetry, and interactive message preview
                             </p>
                         </div>

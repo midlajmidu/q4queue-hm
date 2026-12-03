@@ -720,7 +720,7 @@ export default function QueuesPage({ params }: PageProps) {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     {/* Left: Heading & Count */}
                     <div className="flex items-center gap-2.5">
-                        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+                        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-[-0.025em]">
                             Manage Queues
                         </h1>
 
@@ -775,18 +775,18 @@ export default function QueuesPage({ params }: PageProps) {
                 </div>
 
                 {/* Bottom Subtitle & Aggregate Telemetry */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <p className="truncate">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[13px] text-slate-500 dark:text-slate-400">
+                    <p className="truncate text-[13px] text-slate-500 dark:text-slate-400 font-normal tracking-[-0.01em]">
                         Real-time queue monitoring, dining floor allocation, and token management.
                     </p>
-                    <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex items-center gap-3 shrink-0 text-xs">
                         <span className="flex items-center gap-1.5">
-                            <span className="font-semibold text-slate-700 dark:text-slate-300">{queues.length}</span> total {queues.length === 1 ? "queue" : "queues"}
+                            <span className="font-semibold text-slate-700 dark:text-slate-300 tabular-nums">{queues.length}</span> total {queues.length === 1 ? "queue" : "queues"}
                         </span>
                         <span className="text-slate-300 dark:text-slate-700">·</span>
                         <span className="flex items-center gap-1.5">
                             <UserCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                            <span className="font-semibold text-slate-700 dark:text-slate-300">{totalServedToday}</span> served today
+                            <span className="font-semibold text-slate-700 dark:text-slate-300 tabular-nums">{totalServedToday}</span> served today
                         </span>
                     </div>
                 </div>

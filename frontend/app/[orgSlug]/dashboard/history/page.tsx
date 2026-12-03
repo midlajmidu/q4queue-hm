@@ -138,7 +138,7 @@ function Pagination({ total, limit, offset, onChange }: { total: number; limit: 
     );
 }
 
-const FONT_IMPORT = `@import url('https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=DM+Mono:wght@500&display=swap');`;
+const FONT_IMPORT = `@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap');`;
 
 const STATUS_OPTIONS = [
     { value: "", label: "All Statuses" },

@@ -1,9 +1,12 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 @plugin "tailwindcss-animate";
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: var(--font-display), "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
@@ -97,10 +100,20 @@
 }
 
 @layer base {
+  *, ::before, ::after {
+    border-color: hsl(var(--border));
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html,
   body {
     @apply text-foreground antialiased;
     background: var(--q-page-bg, hsl(var(--background)));
-    font-family: var(--font-sans), sans-serif;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
 
   h1,
@@ -109,7 +122,15 @@
   h4,
   h5,
   h6 {
-    font-family: var(--font-sans), sans-serif;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button, input, optgroup, select, textarea, kbd {
+    font-family: inherit;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   :root {
@@ -173,7 +194,8 @@
     --q-red: #ef4444; --q-red-bg: #fef2f2; --q-red-border: #fecaca;
     --q-slate: #64748b; --q-slate-bg: #f8fafc;
 
-    --font-sans: 'Inter', sans-serif;
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
   }
 
   .dark {
@@ -226,6 +248,9 @@
     --q-amber: #fbbf24; --q-amber-bg: rgba(251, 191, 36, 0.1); --q-amber-border: rgba(251, 191, 36, 0.2);
     --q-red: #f87171; --q-red-bg: rgba(248, 113, 113, 0.1); --q-red-border: rgba(248, 113, 113, 0.2);
     --q-slate: #94a3b8; --q-slate-bg: rgba(255, 255, 255, 0.05);
+
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
   }
 
   /* Global focus-visible ring for keyboard navigation (WCAG AA) */
@@ -489,8 +514,8 @@
     --q-red: #ef4444; --q-red-bg: #fef2f2; --q-red-border: #fecaca;
     --q-slate: #64748b; --q-slate-bg: #f8fafc;
 
-    --font-sans: 'Inter', sans-serif;
-  
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
 }
 
 /* ── Hide scrollbar utilities ────────────────────────────────── */
