@@ -1,18 +1,9 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
+import { Check, X } from "lucide-react";
 import { EnhancedTableConfig, QuickWalkInPayload, resolveTableStatus } from "@/types/dine";
 import ModalPortal from "@/components/ui/ModalPortal";
-import {
-  X,
-  UserPlus,
-  Phone,
-  User,
-  Check,
-  ClipboardList,
-  AlertCircle,
-  Utensils,
-} from "lucide-react";
 
 export interface QuickWalkInModalProps {
   isOpen: boolean;
@@ -23,318 +14,187 @@ export interface QuickWalkInModalProps {
   isSubmitting?: boolean;
 }
 
-const PAX_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8];
+const PARTY_SIZES = [1, 2, 3, 4, 5, 6, 7, 8];
+const fieldClass = "rounded-md border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:placeholder:text-slate-400";
 
-export default function QuickWalkInModal({
-  isOpen,
+export default function QuickWalkInModal({ isOpen, ...props }: QuickWalkInModalProps) {
+  if (!isOpen) return null;
+  return <ModalPortal><WalkInDialog {...props} /></ModalPortal>;
+}
+
+function WalkInDialog({
   onClose,
   tables,
   initialTableId = null,
   onSubmit,
   isSubmitting = false,
-}: QuickWalkInModalProps) {
-  const [pax, setPax] = useState<number>(2);
-  const [customPax, setCustomPax] = useState<string>("");
-  const [customerName, setCustomerName] = useState<string>("");
-  const [customerPhone, setCustomerPhone] = useState<string>("");
-  const [selectedTableId, setSelectedTableId] = useState<number | null>(initialTableId);
+}: Omit<QuickWalkInModalProps, "isOpen">) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const sizeId = useId();
+  const nameId = useId();
+  const phoneId = useId();
 
-  // Available vacant tables
-  const vacantTables = useMemo(() => {
-    return tables.filter((t) => resolveTableStatus(t) === "available");
-  }, [tables]);
+  const [partySize, setPartySize] = useState(() => {
+    const target = tables.find(table => table.id === initialTableId);
+    return String(target ? Math.min(4, target.capacity) : 2);
+  });
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [tableChoice, setTableChoice] = useState(initialTableId);
 
-  // Fitting tables for the selected PAX
-  const effectivePax = customPax ? Math.max(1, parseInt(customPax, 10) || 1) : pax;
-
-  const fittingTables = useMemo(() => {
-    return vacantTables
-      .filter((t) => t.capacity >= effectivePax)
-      .sort((a, b) => a.capacity - b.capacity);
-  }, [vacantTables, effectivePax]);
-
-  // Sync initialTableId when modal opens
   useEffect(() => {
-    if (isOpen) {
-      if (initialTableId) {
-        setSelectedTableId(initialTableId);
-        const tbl = tables.find((t) => t.id === initialTableId);
-        if (tbl) setPax(Math.min(4, tbl.capacity));
-      } else {
-        // Auto-select best fitting table if available
-        if (fittingTables.length > 0) {
-          setSelectedTableId(fittingTables[0].id);
-        } else {
-          setSelectedTableId(null);
-        }
-      }
-    }
-  }, [isOpen, initialTableId, tables, fittingTables]);
-
-  const [isMounted, setIsMounted] = useState(false);
-  useEffect(() => {
-    setIsMounted(true);
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
   }, []);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  const pax = Number(partySize);
+  const validPartySize = Number.isInteger(pax) && pax >= 1 && pax <= 50;
+  const fittingTables = validPartySize
+    ? tables.filter(table => table.capacity >= pax && table.status !== "seated" &&
+      table.status !== "check_dropped" && resolveTableStatus(table) === "available")
+      .sort((first, second) => first.capacity - second.capacity)
+    : [];
+  const selectedTable = tableChoice === null
+    ? fittingTables[0]
+    : fittingTables.find(table => table.id === tableChoice);
 
-  if (!isOpen) return null;
-
-  const handlePaxSelect = (num: number) => {
-    setPax(num);
-    setCustomPax("");
-    // Re-check fitting tables
-    const fits = vacantTables.filter((t) => t.capacity >= num).sort((a, b) => a.capacity - b.capacity);
-    if (fits.length > 0 && (!selectedTableId || !fits.some((f) => f.id === selectedTableId))) {
-      setSelectedTableId(fits[0].id);
-    }
-  };
-
-  const handleInstantSeatSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedTableId) return;
-
-    await onSubmit({
-      pax: effectivePax,
+  const submit = (immediateTableId: number | null) => {
+    if (isSubmitting || !validPartySize) return;
+    void onSubmit({
+      pax,
       customerName: customerName.trim() || undefined,
       customerPhone: customerPhone.trim() || undefined,
-      immediateTableId: selectedTableId,
+      immediateTableId,
     });
   };
 
-  const handleAddToWaitlistSubmit = async () => {
-    await onSubmit({
-      pax: effectivePax,
-      customerName: customerName.trim() || undefined,
-      customerPhone: customerPhone.trim() || undefined,
-      immediateTableId: null,
-    });
-  };
-
-  const selectedTableObj = tables.find((t) => t.id === selectedTableId);
-
-  const content = (
-    <div
-      className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/70 dark:bg-black/80 backdrop-blur-md transition-all animate-in fade-in duration-200"
-      onClick={onClose}
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onCancel={event => {
+        event.preventDefault();
+        if (!isSubmitting) onClose();
+      }}
+      onClick={event => {
+        if (event.target === event.currentTarget && !isSubmitting) onClose();
+      }}
+      className="fixed inset-0 m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-xl overflow-hidden rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/55 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
     >
-      <div
-        className="relative w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-[0_25px_50px_-12px_rgba(0,0,0,0.35)] overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-200"
-        onClick={(e) => e.stopPropagation()}
+      <form
+        className="flex max-h-[calc(100dvh-1.5rem)] flex-col"
+        onSubmit={event => {
+          event.preventDefault();
+          if (selectedTable) submit(selectedTable.id);
+        }}
       >
-        {/* ========================================================================= */}
-        {/* 1. MODAL HEADER                                                           */}
-        {/* ========================================================================= */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shadow-xs">
-              <UserPlus size={18} />
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-700 sm:px-5">
+          <h2 id={titleId} className="text-lg font-semibold tracking-tight">New walk-in</h2>
+          <button type="button" aria-label="Close walk-in dialog" disabled={isSubmitting} onClick={onClose}
+            className="grid size-9 place-items-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white">
+            <X size={18} />
+          </button>
+        </header>
+
+        <div className="min-h-0 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
+          <fieldset disabled={isSubmitting}>
+            <legend className="mb-2 text-sm font-medium">Party size</legend>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-4 gap-1 sm:grid-cols-8">
+                {PARTY_SIZES.map(size => (
+                  <button
+                    key={size}
+                    type="button"
+                    aria-label={`${size} ${size === 1 ? "guest" : "guests"}`}
+                    aria-pressed={partySize === String(size)}
+                    onClick={() => setPartySize(String(size))}
+                    className="h-9 min-w-9 rounded-md border border-slate-300 px-2 text-sm font-medium tabular-nums hover:bg-slate-100 aria-pressed:border-indigo-500 aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700 dark:border-slate-700 dark:hover:bg-slate-800 dark:aria-pressed:bg-indigo-950 dark:aria-pressed:text-indigo-200"
+                  >
+                    {size}
+                  </button>
+                ))}
+              </div>
+              <label htmlFor={sizeId} className="text-xs text-slate-600 dark:text-slate-400">Guests</label>
+              <input id={sizeId} type="number" inputMode="numeric" min={1} max={50} required value={partySize}
+                onChange={event => setPartySize(event.target.value)} className={`${fieldClass} h-9 w-16 px-2 tabular-nums`} />
+            </div>
+            {!validPartySize && <p className="mt-2 text-xs text-rose-700 dark:text-rose-300">Enter a whole number from 1 to 50.</p>}
+          </fieldset>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor={nameId} className="mb-1.5 block text-sm font-medium">
+                Guest name <span className="text-xs font-normal text-slate-500 dark:text-slate-400">(optional)</span>
+              </label>
+              <input id={nameId} autoComplete="name" disabled={isSubmitting} value={customerName}
+                onChange={event => setCustomerName(event.target.value)} className={`${fieldClass} h-10 w-full px-3`} />
             </div>
             <div>
-              <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
-                Quick Walk-in Host Entry
-              </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                {fittingTables.length > 0
-                  ? `${fittingTables.length} ready table${fittingTables.length === 1 ? "" : "s"} fit this party`
-                  : "No vacant table fits this party right now"}
-              </p>
+              <label htmlFor={phoneId} className="mb-1.5 block text-sm font-medium">
+                Phone for SMS <span className="text-xs font-normal text-slate-500 dark:text-slate-400">(optional)</span>
+              </label>
+              <input id={phoneId} type="tel" autoComplete="tel" disabled={isSubmitting} value={customerPhone}
+                onChange={event => setCustomerPhone(event.target.value)} className={`${fieldClass} h-10 w-full px-3`} />
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            <X size={16} />
-          </button>
+          <fieldset disabled={isSubmitting}>
+            <legend className="float-left text-sm font-medium">Table</legend>
+            {validPartySize && (
+              <p role="status" className="mb-2 text-right text-xs text-slate-600 dark:text-slate-400">
+                {fittingTables.length} {fittingTables.length === 1 ? "table fits" : "tables fit"}
+              </p>
+            )}
+            {fittingTables.length > 0 ? (
+              <>
+                {tableChoice !== null && !selectedTable && (
+                  <p role="status" className="mb-2 clear-both text-xs text-amber-800 dark:text-amber-300">
+                    The selected table is unavailable for this party. Choose another table.
+                  </p>
+                )}
+                <div className="clear-both grid gap-2 sm:grid-cols-2">
+                  {fittingTables.map(table => (
+                    <label key={table.id} className="relative flex min-w-0 cursor-pointer items-center gap-2 rounded-md border border-slate-200 px-2.5 py-2 hover:bg-slate-50 has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50 dark:border-slate-700 dark:hover:bg-slate-800 dark:has-[:checked]:bg-indigo-950/70">
+                      <input type="radio" name="walk-in-table" checked={table.id === selectedTable?.id}
+                        onChange={() => setTableChoice(table.id)} className="peer sr-only" />
+                      <span className="pointer-events-none absolute inset-0 rounded-md peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{table.name || `Table ${table.id}`}</span>
+                        <span className="block truncate text-xs text-slate-600 dark:text-slate-400">
+                          {table.section === "ground" ? "Ground Floor" : table.section || "Main Dining"}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-xs text-slate-600 dark:text-slate-400">{table.capacity} seats</span>
+                      <Check aria-hidden="true" size={14} className="invisible shrink-0 text-indigo-600 peer-checked:visible dark:text-indigo-300" />
+                    </label>
+                  ))}
+                </div>
+              </>
+            ) : validPartySize ? (
+              <p className="clear-both rounded-md border border-slate-200 px-3 py-2 text-sm text-slate-600 dark:border-slate-700 dark:text-slate-400">
+                No available tables fit this party. You can add them to the waitlist.
+              </p>
+            ) : null}
+          </fieldset>
         </div>
 
-        {/* ========================================================================= */}
-        {/* 2. FORM BODY (Scrollable on small screens)                                 */}
-        {/* ========================================================================= */}
-        <form onSubmit={handleInstantSeatSubmit} className="flex-1 overflow-y-auto p-6 space-y-5">
-          {/* Party Size (PAX) Keypad */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-2 flex items-center justify-between">
-              <span>Party Size (Guests)</span>
-              <span className="font-mono text-indigo-600 dark:text-indigo-400 font-extrabold text-sm">
-                {effectivePax} {effectivePax === 1 ? "Guest" : "Guests"}
-              </span>
-            </label>
-            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
-              {PAX_OPTIONS.map((num) => {
-                const isSelected = !customPax && pax === num;
-                return (
-                  <button
-                    key={num}
-                    type="button"
-                    onClick={() => handlePaxSelect(num)}
-                    className={`min-h-[48px] rounded-2xl font-black text-sm transition-all shadow-2xs active:scale-[0.96] cursor-pointer flex flex-col items-center justify-center border ${
-                      isSelected
-                        ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
-                        : "bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200/80 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700"
-                    }`}
-                  >
-                    <span>{num}</span>
-                    <span className="text-[9px] font-normal opacity-75">pax</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Custom Pax input for 9+ parties */}
-            <div className="mt-2 flex items-center gap-2">
-              <span className="text-[11px] text-slate-400 font-medium">Or custom size:</span>
-              <input
-                type="number"
-                min="1"
-                max="50"
-                value={customPax}
-                onChange={(e) => setCustomPax(e.target.value)}
-                placeholder="e.g. 10 or 14"
-                className="w-24 px-3 py-1.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-bold"
-              />
-            </div>
-          </div>
-
-          {/* Guest Contact Details */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5">
-                Guest Name (Optional)
-              </label>
-              <div className="relative">
-                <User
-                  size={14}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-                />
-                <input
-                  type="text"
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="e.g. David Miller"
-                  className="w-full pl-9 pr-3 py-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider mb-1.5">
-                Phone Number (For SMS Paging)
-              </label>
-              <div className="relative">
-                <Phone
-                  size={14}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-                />
-                <input
-                  type="tel"
-                  value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="e.g. +1 555-0199"
-                  className="w-full pl-9 pr-3 py-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Target Table Selector (If seating immediately) */}
-          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                <Utensils size={13} className="text-indigo-600" />
-                <span>Assign to Table:</span>
-              </span>
-              <span className="text-[11px] text-slate-400">
-                {fittingTables.length} fitting table{fittingTables.length === 1 ? "" : "s"} ready
-              </span>
-            </div>
-
-            {fittingTables.length > 0 ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {fittingTables.map((tbl) => {
-                  const isSelected = selectedTableId === tbl.id;
-                  return (
-                    <button
-                      key={tbl.id}
-                      type="button"
-                      onClick={() => setSelectedTableId(tbl.id)}
-                      className={`min-h-[44px] p-2.5 rounded-xl text-left border transition-all cursor-pointer ${
-                        isSelected
-                          ? "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-400 dark:border-emerald-700 ring-2 ring-emerald-500/20"
-                          : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-slate-300"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between text-xs font-bold text-slate-900 dark:text-white">
-                        <span>{tbl.name || `T${tbl.id}`}</span>
-                        <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-extrabold">
-                          {tbl.capacity}p
-                        </span>
-                      </div>
-                      <span className="text-[10px] text-slate-400">
-                        {tbl.section || "Main Dining"}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 text-xs text-amber-700 dark:text-amber-400 font-medium py-1">
-                <AlertCircle size={14} className="shrink-0" />
-                <span>All fitting tables are currently occupied. Place party on waitlist below.</span>
-              </div>
-            )}
-          </div>
-        </form>
-
-        {/* ========================================================================= */}
-        {/* 3. MODAL ACTION FOOTER (Two distinct clear choices)                       */}
-        {/* ========================================================================= */}
-        <div className="p-5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 flex flex-col sm:flex-row items-center gap-2.5">
-          {/* Action 1: Instant Seating */}
-          {selectedTableId && (
-            <button
-              type="button"
-              onClick={handleInstantSeatSubmit}
-              disabled={isSubmitting}
-              className="w-full sm:flex-1 min-h-[46px] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
-            >
-              <Check size={16} strokeWidth={2.5} />
-              <span>
-                Seat at {selectedTableObj?.name || `Table ${selectedTableId}`} ({selectedTableObj?.capacity}p)
-              </span>
+        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-200 px-4 py-3 dark:border-slate-700 sm:px-5">
+          <button type="button" disabled={isSubmitting || !validPartySize} onClick={() => submit(null)}
+            className={`min-h-10 rounded-md px-3 text-sm font-medium disabled:opacity-50 ${selectedTable
+              ? "border border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              : "bg-indigo-600 text-white hover:bg-indigo-700"}`}>
+            {isSubmitting && !selectedTable ? "Saving…" : "Add to waitlist"}
+          </button>
+          {selectedTable && (
+            <button type="submit" disabled={isSubmitting}
+              className="min-h-10 min-w-0 truncate rounded-md bg-indigo-600 px-3 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+              {isSubmitting ? "Saving…" : `Seat at ${selectedTable.name || `Table ${selectedTable.id}`}`}
             </button>
           )}
-
-          {/* Action 2: Add to Waitlist */}
-          <button
-            type="button"
-            onClick={handleAddToWaitlistSubmit}
-            disabled={isSubmitting}
-            className={`w-full sm:flex-1 min-h-[46px] py-2.5 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              selectedTableId
-                ? "bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300"
-                : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm"
-            }`}
-          >
-            <ClipboardList size={15} />
-            <span>Add to Waitlist Register</span>
-          </button>
-        </div>
-      </div>
-    </div>
+        </footer>
+      </form>
+    </dialog>
   );
-
-  return <ModalPortal>{content}</ModalPortal>;
 }

@@ -115,6 +115,7 @@ async def create_queue(
         max_capacity=data.max_capacity if queue_type == "zone" else 0,
         zone_duration_mins=data.zone_duration_mins if queue_type == "zone" else None,
         table_config=data.table_config or [],
+        floor_layout=data.floor_layout.model_dump(mode="json", by_alias=True) if data.floor_layout else None,
         custom_fields=fields if fields else None,
         open_time=data.open_time,
         close_time=data.close_time,

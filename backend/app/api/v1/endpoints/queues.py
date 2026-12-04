@@ -320,12 +320,15 @@ async def update_queue_details(
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     queue: Queue = Depends(get_admin_or_staff_queue_for_org),
+    current_user: User = Depends(require_branch_admin_or_staff()),
 ) -> QueueResponse:
     """
     Update queue details like name, prefix, and timings.
     SECURITY: queue ownership verified by dependency.
     """
-    update_data = data.model_dump(exclude_unset=True)
+    update_data = data.model_dump(by_alias=True, exclude_unset=True)
+    if "floor_layout" in update_data and current_user.role not in ("admin", "branch_admin"):
+        raise HTTPException(status_code=403, detail="Branch admin access required to edit the floor layout")
     if not update_data:
         return QueueResponse.model_validate(queue)
         

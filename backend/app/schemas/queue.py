@@ -142,6 +142,57 @@ def validate_custom_fields_list(v: Optional[list]) -> Optional[list[dict]]:
     return validated_fields
 
 
+class QueueFloorWall(BaseModel):
+    model_config = {"extra": "allow"}
+
+    from_: tuple[float, float] = Field(alias="from")
+    to: tuple[float, float]
+
+
+class QueueFloorDecoration(BaseModel):
+    model_config = {"extra": "allow"}
+
+    type: str
+    x: float = Field(allow_inf_nan=False)
+    z: float = Field(allow_inf_nan=False)
+
+
+class QueueFloorTable(BaseModel):
+    model_config = {"extra": "allow"}
+
+    id: int
+    name: str
+    capacity: int = Field(ge=1)
+    x: float = Field(allow_inf_nan=False)
+    z: float = Field(allow_inf_nan=False)
+    rotation: float = Field(default=0, allow_inf_nan=False)
+    shape: Literal["square", "round", "booth", "banquet"] = "square"
+
+
+class QueueFloor(BaseModel):
+    id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    theme: Literal["city_daylight", "dark_modern", "warm_bistro", "outdoor_patio"] = "dark_modern"
+    room_width: float = Field(gt=0, allow_inf_nan=False)
+    room_depth: float = Field(gt=0, allow_inf_nan=False)
+    walls: list[QueueFloorWall]
+    decorations: list[QueueFloorDecoration]
+    tables: list[QueueFloorTable]
+    hasEntranceCounter: bool = True
+
+
+class QueueFloorLayout(BaseModel):
+    floors: list[QueueFloor] = Field(min_length=1)
+    viewMode: Literal["single_block", "avenue"] = "single_block"
+
+    @field_validator("floors")
+    @classmethod
+    def unique_floor_ids(cls, floors: list[QueueFloor]) -> list[QueueFloor]:
+        if len({floor.id for floor in floors}) != len(floors):
+            raise ValueError("Floor IDs must be unique.")
+        return floors
+
+
 class QueueCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=150)
     prefix: str = Field(default="A", min_length=1, max_length=10)
@@ -154,6 +205,7 @@ class QueueCreate(BaseModel):
     zone_duration_mins: Optional[int] = Field(None, ge=1, le=1440)
     custom_fields: Optional[list[dict]] = None
     table_config: Optional[list[dict]] = None
+    floor_layout: Optional[QueueFloorLayout] = None
     appointment_enabled: bool = False
     slot_duration: int = Field(default=15, ge=5, le=1440)
     slot_capacity: int = Field(default=1, ge=1, le=100)
@@ -197,6 +249,7 @@ class QueueUpdate(BaseModel):
     zone_duration_mins: Optional[int] = Field(None, ge=1, le=1440)
     custom_fields: Optional[list[dict]] = None
     table_config: Optional[list[dict]] = None
+    floor_layout: Optional[QueueFloorLayout] = None
     appointment_enabled: Optional[bool] = None
     slot_duration: Optional[int] = Field(None, ge=5, le=1440)
     slot_capacity: Optional[int] = Field(None, ge=1, le=100)
@@ -252,6 +305,7 @@ class QueueResponse(BaseModel):
     close_time: Optional[str] = None
     custom_fields: Optional[list] = None
     table_config: Optional[list] = None
+    floor_layout: Optional[dict] = None
     appointment_enabled: bool = False
     slot_duration: int = 15
     slot_capacity: int = 1

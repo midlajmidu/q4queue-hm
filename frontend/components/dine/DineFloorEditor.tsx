@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { FloorLayout, FloorTable, DecorationItem, WallSegment } from "./hooks/useFloorLayout";
 import { TableConfig } from "@/types/api";
-import { getTableDimensions } from "./DineFloorScene";
+import { getTableDimensions } from "./tableDimensions";
 import {
   Plus,
   Trash2,
@@ -19,8 +19,10 @@ import {
   Sliders,
   X,
   Check,
-  ChevronDown,
-  ChevronUp,
+  ArrowLeft,
+  ChevronRight,
+  PanelRightClose,
+  PanelRightOpen,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -58,13 +60,12 @@ interface Props {
 const DECORATION_OPTIONS: Array<{
   type: DecorationItem["type"];
   label: string;
-  emoji: string;
 }> = [
-  { type: "snake_plant", label: "Snake Plant", emoji: "🪴" },
-  { type: "potted_palm", label: "Palm Tree", emoji: "🌴" },
-  { type: "sofa_lounge", label: "Lounge Sofa", emoji: "🛋️" },
-  { type: "counter", label: "Bar Counter", emoji: "🍸" },
-  { type: "flower_pot", label: "Flower Pot", emoji: "🌸" },
+  { type: "snake_plant", label: "Snake Plant" },
+  { type: "potted_palm", label: "Palm Tree" },
+  { type: "sofa_lounge", label: "Lounge Sofa" },
+  { type: "counter", label: "Bar Counter" },
+  { type: "flower_pot", label: "Flower Pot" },
 ];
 
 const TABLE_SHAPES: Array<{
@@ -79,10 +80,10 @@ const TABLE_SHAPES: Array<{
 ];
 
 const THEME_OPTIONS = [
-  { value: "city_daylight", icon: "🏙️", label: "City Daylight" },
-  { value: "dark_modern", icon: "🏢", label: "Studio Daylight" },
-  { value: "warm_bistro", icon: "☀️", label: "Warm Bistro" },
-  { value: "outdoor_patio", icon: "🌿", label: "Outdoor Terrace" },
+  { value: "city_daylight", label: "City Daylight" },
+  { value: "dark_modern", label: "Dark Hall" },
+  { value: "warm_bistro", label: "Warm Bistro" },
+  { value: "outdoor_patio", label: "Outdoor Terrace" },
 ] as const;
 
 export default function DineFloorEditor({
@@ -332,326 +333,253 @@ export default function DineFloorEditor({
 
   if (isMinimized) {
     return (
-      <div className="absolute right-3 bottom-10 z-30 animate-in fade-in zoom-in-95 duration-150">
-        <button
-          type="button"
-          onClick={() => setIsMinimized(false)}
-          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-xl shadow-indigo-600/25 border border-indigo-400/30 cursor-pointer transition-all"
-        >
-          <Sparkles size={13} />
-          <span>Layout Builder ({floor.name})</span>
-          <ChevronUp size={14} />
-        </button>
-      </div>
+      <button
+        type="button"
+        onClick={() => setIsMinimized(false)}
+        className="absolute top-14 right-3 z-30 flex items-center gap-2 rounded-md border border-white/15 bg-[#181a1f] px-3 py-2 text-xs font-medium text-zinc-100 shadow-md hover:bg-white/10"
+      >
+        <PanelRightOpen size={15} />
+        Show layout panel
+      </button>
     );
   }
 
   return (
-    <div className="absolute right-0 top-9 sm:top-10 bottom-0 w-full sm:w-72 md:w-80 max-w-[92vw] sm:max-w-none z-30 bg-slate-950/95 backdrop-blur-xl border-l border-white/10 flex flex-col overflow-hidden shadow-2xl transition-all">
-      {/* Header */}
-      <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-white/10 bg-slate-900/90">
-        <div className="flex items-center justify-between">
-          <div className="text-[11px] sm:text-[12px] font-black text-white tracking-wider uppercase flex items-center gap-1.5">
-            <Sparkles size={13} className="text-indigo-400" />
-            <span>Layout Builder</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-[9px] sm:text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
-              0.5m Snap
-            </span>
-            <button
-              type="button"
-              onClick={() => setIsMinimized(true)}
-              title="Minimize panel to inspect 3D floor"
-              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-            >
-              <ChevronDown size={14} />
-            </button>
-          </div>
+    <aside data-floor-editor aria-label="Layout editor" className="absolute inset-y-0 top-11 right-0 z-30 flex w-full max-w-[22rem] flex-col overflow-hidden border-l border-white/10 bg-[#181a1f] text-zinc-100">
+      <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-3">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-zinc-100">Layout editor</h2>
+          <p className="mt-0.5 truncate text-xs text-zinc-400">{floor.name}</p>
         </div>
-        <div className="text-[10px] text-slate-400 mt-0.5 truncate">{floor.name}</div>
-      </div>
+        <button
+          type="button"
+          onClick={() => setIsMinimized(true)}
+          aria-label="Hide layout panel"
+          title="Hide layout panel"
+          className="grid size-8 shrink-0 place-items-center rounded-md text-zinc-400 hover:bg-white/10 hover:text-white"
+        >
+          <PanelRightClose size={16} />
+        </button>
+      </header>
 
-      {/* Tabs */}
-      <div className="flex border-b border-white/5 bg-black/20">
-        {(["tables", "walls", "decor", "room"] as const).map((tab) => (
+      <div role="group" aria-label="Layout editing tools" className="flex shrink-0 gap-1 border-b border-white/10 px-3">
+        {([
+          ["tables", "Tables"], ["walls", "Walls"], ["decor", "Decor"], ["room", "Room"],
+        ] as const).map(([tab, label]) => (
           <button
             key={tab}
             type="button"
+            aria-pressed={activeTab === tab}
             onClick={() => setActiveTab(tab)}
-            className={`flex-1 py-2 text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer text-center ${
-              activeTab === tab
-                ? "text-indigo-400 border-b-2 border-indigo-500 bg-indigo-500/10"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
+            className="flex-1 border-b-2 border-transparent px-2 pb-2.5 pt-2 text-center text-xs font-medium text-zinc-400 hover:text-white aria-pressed:border-indigo-400 aria-pressed:text-white"
           >
-            {tab === "walls" ? "Walls & Doors" : tab}
+            {label}
           </button>
         ))}
       </div>
 
-
-      <div className="flex-1 overflow-y-auto scrollbar-thin">
+      <div key={activeTab === "tables" ? selectedTable?.id ?? "tables" : activeTab}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {/* ── TABLES TAB ─────────────────────────────────────── */}
         {activeTab === "tables" && (
           <div className="p-3 flex flex-col gap-3">
-            {/* Add Table to Floor Button & Inline Creator */}
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => setIsAddingTable((v) => !v)}
-                className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer shadow-sm shadow-indigo-600/20 transition-all"
-              >
-                {isAddingTable ? (
-                  <>
-                    <X size={13} />
-                    <span>Cancel Add Table</span>
-                  </>
-                ) : (
-                  <>
-                    <Plus size={13} />
-                    <span>+ Add Table to Floor</span>
-                  </>
-                )}
-              </button>
-
-              {isAddingTable && (
-                <div className="bg-black/50 border border-indigo-500/30 rounded-2xl p-3 flex flex-col gap-2.5 shadow-xl animate-in fade-in zoom-in-95 duration-150">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-black text-indigo-400 uppercase tracking-wider flex items-center gap-1">
-                      <Sparkles size={12} />
-                      <span>New Table Setup</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setIsAddingTable(false)}
-                      className="text-slate-400 hover:text-white cursor-pointer"
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-
-                  {/* Floor / Section selector */}
-                  {allFloors && allFloors.length > 1 && (
-                    <div>
-                      <label className="text-[10px] text-slate-400 font-semibold block mb-1">
-                        Floor / Section
-                      </label>
-                      <select
-                        value={newTableFloorId}
-                        onChange={(e) => setNewTableFloorId(e.target.value)}
-                        className="w-full bg-slate-900 border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
-                      >
-                        {allFloors.map((fl) => (
-                          <option key={fl.id} value={fl.id}>
-                            {fl.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+            {!selectedTable && <>
+              {/* Add Table to Floor Button & Inline Creator */}
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsAddingTable((v) => !v)}
+                  className="flex w-fit items-center gap-2 rounded-md border border-white/15 px-3 py-2 text-xs font-medium text-zinc-100 hover:bg-white/10"
+                >
+                  {isAddingTable ? (
+                    <>
+                      <X size={13} />
+                      <span>Cancel</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus size={13} />
+                      <span>Add table</span>
+                    </>
                   )}
+                </button>
 
-                  {/* Table Name */}
-                  <div>
-                    <label className="text-[10px] text-slate-400 font-semibold block mb-1">
-                      Table Name
-                    </label>
-                    <input
-                      type="text"
-                      placeholder={`e.g. T-${floor.tables.length + 1}`}
-                      value={newTableName}
-                      onChange={(e) => setNewTableName(e.target.value)}
-                      className="w-full bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-
-                  {/* Pax Capacity */}
-                  <div>
-                    <label className="text-[10px] text-slate-400 font-semibold block mb-1">
-                      Capacity (Pax)
-                    </label>
-                    <div className="flex items-center gap-1.5">
-                      {[2, 4, 6, 8, 10].map((cap) => (
-                        <button
-                          key={cap}
-                          type="button"
-                          onClick={() => setNewTableCapacity(cap)}
-                          className={`flex-1 py-1 rounded-lg text-xs font-black cursor-pointer transition-all ${
-                            newTableCapacity === cap
-                              ? "bg-indigo-600 text-white font-black shadow-xs"
-                              : "bg-white/10 hover:bg-white/15 text-slate-300"
-                          }`}
-                        >
-                          {cap}p
-                        </button>
-                      ))}
+                {isAddingTable && (
+                  <div className="border-y border-white/10 py-3 flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-indigo-400 flex items-center gap-1">
+                        <Sparkles size={12} />
+                        <span>New Table Setup</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsAddingTable(false)}
+                        className="text-zinc-400 hover:text-white cursor-pointer"
+                      >
+                        <X size={12} />
+                      </button>
                     </div>
-                  </div>
 
-                  {/* Shape */}
-                  <div>
-                    <label className="text-[10px] text-slate-400 font-semibold block mb-1">
-                      Table Shape
-                    </label>
-                    <div className="grid grid-cols-2 gap-1">
-                      {TABLE_SHAPES.map(({ shape, label, icon }) => (
-                        <button
-                          key={shape}
-                          type="button"
-                          onClick={() => setNewTableShape(shape)}
-                          className={`flex items-center justify-center gap-1 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
-                            newTableShape === shape
-                              ? "bg-indigo-600 text-white font-black shadow-xs"
-                              : "bg-white/10 hover:bg-white/15 text-slate-300"
-                          }`}
+                    {/* Floor / Section selector */}
+                    {allFloors && allFloors.length > 1 && (
+                      <div>
+                        <label className="text-xs text-zinc-400 font-semibold block mb-1">
+                          Floor / Section
+                        </label>
+                        <select
+                          value={newTableFloorId}
+                          onChange={(e) => setNewTableFloorId(e.target.value)}
+                          className="w-full bg-[#202228] border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
                         >
-                          {icon}
-                          <span>{label}</span>
-                        </button>
-                      ))}
+                          {allFloors.map((fl) => (
+                            <option key={fl.id} value={fl.id}>
+                              {fl.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {/* Table Name */}
+                    <div>
+                      <label className="text-xs text-zinc-400 font-semibold block mb-1">
+                        Table Name
+                      </label>
+                      <input
+                        type="text"
+                        placeholder={`e.g. T-${floor.tables.length + 1}`}
+                        value={newTableName}
+                        onChange={(e) => setNewTableName(e.target.value)}
+                        className="w-full bg-[#202228] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                      />
                     </div>
-                  </div>
 
-                  <button
-                    type="button"
-                    onClick={handleAddNewTable}
-                    className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-lg mt-1 transition-colors"
-                  >
-                    <Plus size={14} />
-                    <span>Place Table on Floor</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-
-
-            {/* Table selection list */}
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                  Tables on floor ({floor.tables.length})
-                </span>
-                {onAutoFitRoom && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onAutoFitRoom();
-                      toast.success("Room fitted tightly to placed tables!");
-                    }}
-                    className="text-[9px] font-bold text-indigo-400 hover:text-indigo-300 flex items-center gap-1 cursor-pointer"
-                  >
-                    <Sparkles size={10} />
-                    <span>Auto-Fit Room</span>
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-col gap-1 max-h-56 overflow-y-auto pr-1">
-                {floor.tables.map((tbl) => {
-                  const dims = getTableDimensions(tbl.capacity, tbl.shape, tbl.width, tbl.depth);
-                  const isSel = selectedTableId === tbl.id;
-                  const isCustom = tbl.width !== undefined || tbl.depth !== undefined;
-                  const isPendingDelete = confirmDeleteTableId === tbl.id;
-                  return (
-                    <div
-                      key={tbl.id}
-                      onClick={() => setSelectedTableId(isSel ? null : tbl.id)}
-                      className={`p-2 rounded-xl border cursor-pointer transition-all ${
-                        isSel
-                          ? "bg-indigo-500/20 border-indigo-500/40 text-white shadow-sm"
-                          : "bg-white/5 border-white/5 text-slate-300 hover:bg-white/10"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1 min-w-0 pr-2">
-                          <div className="text-[11px] font-bold flex items-center gap-1.5">
-                            <span className="truncate">{tbl.name}</span>
-                            <span className="text-[9px] px-1 rounded bg-white/10 text-slate-300 font-semibold shrink-0">
-                              {tbl.capacity} Pax
-                            </span>
-                            {isCustom && (
-                              <span className="text-[8px] px-1 rounded bg-indigo-500/20 text-indigo-300 font-bold shrink-0">
-                                Extended
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[9px] text-slate-500 truncate">
-                            {dims.tableW.toFixed(1)}m × {dims.tableD.toFixed(1)}m · {tbl.shape}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {allFloors && allFloors.length > 1 && (
-                            <select
-                              value={floor.id}
-                              onChange={(e) => {
-                                e.stopPropagation();
-                                handleMoveToFloor(tbl.id, e.target.value);
-                              }}
-                              onClick={(e) => e.stopPropagation()}
-                              className="text-[9px] bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-slate-300 font-bold focus:outline-none focus:border-indigo-500 cursor-pointer"
-                              title="Assign table to floor"
-                            >
-                              {allFloors.map((fl) => (
-                                <option key={fl.id} value={fl.id}>
-                                  {fl.name}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                          <span className="text-[10px] font-mono text-slate-400">
-                            ({tbl.x.toFixed(1)}, {tbl.z.toFixed(1)})
-                          </span>
+                    {/* Pax Capacity */}
+                    <div>
+                      <label className="text-xs text-zinc-400 font-semibold block mb-1">
+                        Capacity (Pax)
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        {[2, 4, 6, 8, 10].map((cap) => (
                           <button
+                            key={cap}
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteTable(tbl.id, tbl.name);
-                            }}
-                            title={`Delete ${tbl.name}`}
-                            className={`p-1 rounded-md text-slate-400 hover:text-red-300 hover:bg-red-500/20 cursor-pointer transition-colors ${
-                              isPendingDelete ? "bg-red-500/30 text-red-300 animate-pulse" : ""
+                            onClick={() => setNewTableCapacity(cap)}
+                            className={`flex-1 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                              newTableCapacity === cap
+                                ? "bg-indigo-600 text-white font-semibold shadow-xs"
+                                : "bg-white/10 hover:bg-white/15 text-zinc-300"
                             }`}
                           >
-                            <Trash2 size={12} />
+                            {cap}p
                           </button>
-                        </div>
+                        ))}
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
 
-            {/* Selected table deep controls */}
-            {selectedTable && (
-              <div className="bg-indigo-500/5 border border-indigo-500/20 rounded-2xl p-3 flex flex-col gap-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="text-[12px] font-black text-indigo-400">
-                    ✏️ {selectedTable.name} Settings
+                    {/* Shape */}
+                    <div>
+                      <label className="text-xs text-zinc-400 font-semibold block mb-1">
+                        Table Shape
+                      </label>
+                      <div className="grid grid-cols-2 gap-1">
+                        {TABLE_SHAPES.map(({ shape, label, icon }) => (
+                          <button
+                            key={shape}
+                            type="button"
+                            onClick={() => setNewTableShape(shape)}
+                            className={`flex items-center justify-center gap-1 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                              newTableShape === shape
+                                ? "bg-indigo-600 text-white font-semibold shadow-xs"
+                                : "bg-white/10 hover:bg-white/15 text-zinc-300"
+                            }`}
+                          >
+                            {icon}
+                            <span>{label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleAddNewTable}
+                      className="w-full py-2 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-lg mt-1 transition-colors"
+                    >
+                      <Plus size={14} />
+                      <span>Place Table on Floor</span>
+                    </button>
                   </div>
-                  <span className="text-[10px] text-slate-400">
-                    Pos: ({selectedTable.x.toFixed(1)}m, {selectedTable.z.toFixed(1)}m)
-                  </span>
+                )}
+              </div>
+
+
+
+              <div>
+                <div className="flex items-center justify-between gap-2 px-1 pb-2">
+                  <h3 className="text-xs font-medium text-zinc-400">
+                    {floor.tables.length} {floor.tables.length === 1 ? "table" : "tables"}
+                  </h3>
+                  {onAutoFitRoom && (
+                    <button type="button" onClick={() => {
+                      onAutoFitRoom();
+                      toast.success("Room fitted to placed tables");
+                    }} className="rounded px-1 text-xs text-zinc-400 hover:text-white">
+                      Fit room
+                    </button>
+                  )}
+                </div>
+                {floor.tables.length === 0 && <p className="px-1 py-3 text-xs text-zinc-400">No tables on this floor.</p>}
+                <ul className="divide-y divide-white/10 border-y border-white/10">
+                  {floor.tables.map((table) => (
+                    <li key={table.id}>
+                      <button type="button" onClick={() => {
+                        setConfirmDeleteTableId(null);
+                        setIsAddingTable(false);
+                        setSelectedTableId(table.id);
+                      }} className="flex min-h-11 w-full items-center gap-2 px-2 py-2 text-left hover:bg-white/5 focus-visible:bg-white/10">
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-100">{table.name}</span>
+                        <span className="shrink-0 text-xs tabular-nums text-zinc-400">{table.capacity} seats</span>
+                        <ChevronRight size={15} className="shrink-0 text-zinc-500" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </>}
+
+            {selectedTable && (
+              <div className="flex flex-col gap-4">
+                <div>
+                  <button type="button" onClick={() => {
+                    setConfirmDeleteTableId(null);
+                    setSelectedTableId(null);
+                  }} className="mb-2 inline-flex items-center gap-1.5 rounded py-1 pr-2 text-xs text-zinc-400 hover:text-white">
+                    <ArrowLeft size={14} /> All tables
+                  </button>
+                  <h3 className="truncate text-base font-semibold text-zinc-100">{selectedTable.name}</h3>
+                  <p className="mt-0.5 text-xs tabular-nums text-zinc-400">
+                    {selectedTable.capacity} seats · {selectedTable.x.toFixed(1)} m, {selectedTable.z.toFixed(1)} m
+                  </p>
                 </div>
 
                 {/* Table Name (Editable) */}
-                <div className="bg-black/30 rounded-xl p-2.5 border border-white/5">
-                  <div className="text-[10px] font-bold text-slate-300 uppercase tracking-wider mb-1">
-                    Table Name
-                  </div>
+                <div className="border-t border-white/10 pt-3">
+                  <label htmlFor="layout-table-name" className="mb-1 block text-xs font-medium text-zinc-300">Table name</label>
                   <input
                     type="text"
+                    id="layout-table-name"
                     value={selectedTable.name}
                     onChange={(e) => onUpdateTable(selectedTable.id, { name: e.target.value })}
-                    className="w-full bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1 text-xs text-white font-bold focus:outline-none focus:border-indigo-500"
+                    className="w-full bg-[#202228] border border-white/10 rounded-lg px-2.5 py-1 text-xs text-white font-bold focus:outline-none focus:border-indigo-500"
                   />
                 </div>
 
                 {/* Move to Floor / Section */}
                 {allFloors && allFloors.length > 1 && (
-                  <div className="bg-black/30 rounded-xl p-2.5 border border-white/5">
+                  <div className="border-t border-white/10 pt-3">
                     <div className="flex items-center justify-between mb-1.5">
-                      <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1">
+                      <span className="text-xs font-bold text-zinc-300 flex items-center gap-1">
                         <Layers size={11} className="text-indigo-400" />
                         <span>Move to Floor / Section</span>
                       </span>
@@ -659,7 +587,7 @@ export default function DineFloorEditor({
                     <select
                       value={floor.id}
                       onChange={(e) => handleMoveToFloor(selectedTable.id, e.target.value)}
-                      className="w-full bg-slate-900 border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white font-bold focus:outline-none focus:border-indigo-500 cursor-pointer"
+                      className="w-full bg-[#202228] border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white font-bold focus:outline-none focus:border-indigo-500 cursor-pointer"
                     >
                       {allFloors.map((fl) => (
                         <option key={fl.id} value={fl.id}>
@@ -671,12 +599,12 @@ export default function DineFloorEditor({
                 )}
 
                 {/* Pax Capacity Changer */}
-                <div className="bg-black/30 rounded-xl p-2.5 border border-white/5">
+                <div className="border-t border-white/10 pt-3">
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">
+                    <span className="text-xs font-bold text-zinc-300">
                       Pax Capacity
                     </span>
-                    <span className="text-[10px] font-mono text-slate-400 font-semibold">
+                    <span className="text-xs font-mono text-zinc-400 font-semibold">
                       {selectedTable.capacity} Guests
                     </span>
                   </div>
@@ -684,17 +612,17 @@ export default function DineFloorEditor({
                     <button
                       type="button"
                       onClick={() => handleCapacityChange(selectedTable.id, selectedTable.capacity, -1)}
-                      className="w-8 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-white font-black text-xs flex items-center justify-center cursor-pointer"
+                      className="w-8 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-xs flex items-center justify-center cursor-pointer"
                     >
                       -
                     </button>
-                    <div className="flex-1 text-center font-black text-[14px] text-white">
+                    <div className="flex-1 text-center font-semibold text-[14px] text-white">
                       {selectedTable.capacity} Guests
                     </div>
                     <button
                       type="button"
                       onClick={() => handleCapacityChange(selectedTable.id, selectedTable.capacity, 1)}
-                      className="w-8 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-white font-black text-xs flex items-center justify-center cursor-pointer"
+                      className="w-8 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-xs flex items-center justify-center cursor-pointer"
                     >
                       +
                     </button>
@@ -709,21 +637,21 @@ export default function DineFloorEditor({
                   const isCustomDims = selectedTable.width !== undefined || selectedTable.depth !== undefined;
 
                   return (
-                    <div className="bg-black/30 rounded-xl p-2.5 border border-white/5 flex flex-col gap-2.5">
+                    <div className="border-t border-white/10 pt-3 flex flex-col gap-2.5">
                       <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-black text-indigo-400 uppercase tracking-wider flex items-center gap-1">
+                        <span className="text-xs font-semibold text-indigo-400 flex items-center gap-1">
                           <Sliders size={12} />
                           <span>Extend Table Sides</span>
                         </span>
                         <div className="flex items-center gap-1.5">
-                          <span className="text-[10px] font-mono text-emerald-400 font-bold">
+                          <span className="text-xs font-mono text-emerald-400 font-bold">
                             {currentW.toFixed(1)}m × {currentD.toFixed(1)}m
                           </span>
                           {isCustomDims && (
                             <button
                               type="button"
                               onClick={() => handleResetDimensions(selectedTable.id)}
-                              className="text-[9px] text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
+                              className="text-xs text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
                             >
                               Reset
                             </button>
@@ -733,8 +661,8 @@ export default function DineFloorEditor({
 
                       {/* Length / Width (X-axis) Side Controls */}
                       <div className="bg-white/5 p-2 rounded-lg flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between text-[10px]">
-                          <span className="text-slate-300 font-bold">Length (X-axis / Width)</span>
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-zinc-300 font-bold">Length (X-axis / Width)</span>
                           <div className="flex items-center gap-1">
                             <input
                               type="number"
@@ -749,9 +677,9 @@ export default function DineFloorEditor({
                                   parseFloat(e.target.value) || baseDims.tableW
                                 )
                               }
-                              className="w-14 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-[10px] font-mono text-white text-right focus:outline-none focus:border-indigo-500"
+                              className="w-14 bg-[#202228] border border-white/10 rounded px-1.5 py-0.5 text-xs font-mono text-white text-right focus:outline-none focus:border-indigo-500"
                             />
-                            <span className="text-slate-400 text-[10px]">m</span>
+                            <span className="text-zinc-400 text-xs">m</span>
                           </div>
                         </div>
                         {/* Range Slider */}
@@ -771,7 +699,7 @@ export default function DineFloorEditor({
                           <button
                             type="button"
                             onClick={() => handleDimensionChange(selectedTable.id, "width", -0.5)}
-                            className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-[9px] cursor-pointer"
+                            className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-xs cursor-pointer"
                             title="Shrink length by 0.5m"
                           >
                             -0.5m
@@ -779,7 +707,7 @@ export default function DineFloorEditor({
                           <button
                             type="button"
                             onClick={() => handleDimensionChange(selectedTable.id, "width", -0.1)}
-                            className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-[9px] cursor-pointer"
+                            className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-xs cursor-pointer"
                             title="Fine shrink by 0.1m"
                           >
                             -0.1m
@@ -787,7 +715,7 @@ export default function DineFloorEditor({
                           <button
                             type="button"
                             onClick={() => handleDimensionChange(selectedTable.id, "width", 0.1)}
-                            className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-[9px] cursor-pointer"
+                            className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-xs cursor-pointer"
                             title="Fine extend by 0.1m"
                           >
                             +0.1m
@@ -795,7 +723,7 @@ export default function DineFloorEditor({
                           <button
                             type="button"
                             onClick={() => handleDimensionChange(selectedTable.id, "width", 0.5)}
-                            className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-[9px] cursor-pointer"
+                            className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-xs cursor-pointer"
                             title="Extend length by 0.5m"
                           >
                             +0.5m
@@ -806,8 +734,8 @@ export default function DineFloorEditor({
                       {/* Depth / Breadth (Z-axis) Side Controls */}
                       {selectedTable.shape !== "round" && (
                         <div className="bg-white/5 p-2 rounded-lg flex flex-col gap-1.5">
-                          <div className="flex items-center justify-between text-[10px]">
-                            <span className="text-slate-300 font-bold">Depth (Z-axis / Breadth)</span>
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-zinc-300 font-bold">Depth (Z-axis / Breadth)</span>
                             <div className="flex items-center gap-1">
                               <input
                                 type="number"
@@ -822,9 +750,9 @@ export default function DineFloorEditor({
                                     parseFloat(e.target.value) || baseDims.tableD
                                   )
                                 }
-                                className="w-14 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-[10px] font-mono text-white text-right focus:outline-none focus:border-indigo-500"
+                                className="w-14 bg-[#202228] border border-white/10 rounded px-1.5 py-0.5 text-xs font-mono text-white text-right focus:outline-none focus:border-indigo-500"
                               />
-                              <span className="text-slate-400 text-[10px]">m</span>
+                              <span className="text-zinc-400 text-xs">m</span>
                             </div>
                           </div>
                           {/* Range Slider */}
@@ -844,7 +772,7 @@ export default function DineFloorEditor({
                             <button
                               type="button"
                               onClick={() => handleDimensionChange(selectedTable.id, "depth", -0.5)}
-                              className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-[9px] cursor-pointer"
+                              className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-xs cursor-pointer"
                               title="Shrink depth by 0.5m"
                             >
                               -0.5m
@@ -852,7 +780,7 @@ export default function DineFloorEditor({
                             <button
                               type="button"
                               onClick={() => handleDimensionChange(selectedTable.id, "depth", -0.1)}
-                              className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-[9px] cursor-pointer"
+                              className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-xs cursor-pointer"
                               title="Fine shrink by 0.1m"
                             >
                               -0.1m
@@ -860,7 +788,7 @@ export default function DineFloorEditor({
                             <button
                               type="button"
                               onClick={() => handleDimensionChange(selectedTable.id, "depth", 0.1)}
-                              className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-[9px] cursor-pointer"
+                              className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-xs cursor-pointer"
                               title="Fine extend by 0.1m"
                             >
                               +0.1m
@@ -868,7 +796,7 @@ export default function DineFloorEditor({
                             <button
                               type="button"
                               onClick={() => handleDimensionChange(selectedTable.id, "depth", 0.5)}
-                              className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-[9px] cursor-pointer"
+                              className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold text-xs cursor-pointer"
                               title="Extend depth by 0.5m"
                             >
                               +0.5m
@@ -879,35 +807,35 @@ export default function DineFloorEditor({
 
                       {/* Quick Dimension Presets */}
                       <div>
-                        <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
+                        <span className="text-xs font-bold text-zinc-400 block mb-1">
                           Quick Sizing Presets
                         </span>
-                        <div className="grid grid-cols-2 gap-1 text-[9px]">
+                        <div className="grid grid-cols-2 gap-1 text-xs">
                           <button
                             type="button"
                             onClick={() => handleApplyPresetDimensions(selectedTable.id, 1.4, 1.1)}
-                            className="py-1 px-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 text-slate-300 font-semibold cursor-pointer text-center"
+                            className="py-1 px-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 text-zinc-300 font-semibold cursor-pointer text-center"
                           >
                             Compact (1.4×1.1m)
                           </button>
                           <button
                             type="button"
                             onClick={() => handleApplyPresetDimensions(selectedTable.id, 2.0, 1.35)}
-                            className="py-1 px-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 text-slate-300 font-semibold cursor-pointer text-center"
+                            className="py-1 px-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 text-zinc-300 font-semibold cursor-pointer text-center"
                           >
                             Standard (2.0×1.35m)
                           </button>
                           <button
                             type="button"
                             onClick={() => handleApplyPresetDimensions(selectedTable.id, 2.8, 1.45)}
-                            className="py-1 px-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 text-slate-300 font-semibold cursor-pointer text-center"
+                            className="py-1 px-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 text-zinc-300 font-semibold cursor-pointer text-center"
                           >
                             Family (2.8×1.45m)
                           </button>
                           <button
                             type="button"
                             onClick={() => handleApplyPresetDimensions(selectedTable.id, 4.0, 1.55)}
-                            className="py-1 px-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 text-slate-300 font-semibold cursor-pointer text-center"
+                            className="py-1 px-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 text-zinc-300 font-semibold cursor-pointer text-center"
                           >
                             Banquet (4.0×1.55m)
                           </button>
@@ -919,17 +847,17 @@ export default function DineFloorEditor({
 
                 {/* Shape Selector */}
                 <div>
-                  <div className="text-[10px] text-slate-400 font-semibold mb-1">Table Shape</div>
+                  <div className="text-xs text-zinc-400 font-semibold mb-1">Table Shape</div>
                   <div className="grid grid-cols-2 gap-1">
                     {TABLE_SHAPES.map(({ shape, label, icon }) => (
                       <button
                         key={shape}
                         type="button"
                         onClick={() => handleShapeChange(selectedTable.id, shape)}
-                        className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                        className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                           selectedTable.shape === shape
-                            ? "bg-indigo-600 text-white font-black shadow-xs"
-                            : "bg-white/10 hover:bg-white/15 text-slate-300"
+                            ? "bg-indigo-600 text-white font-semibold shadow-xs"
+                            : "bg-white/10 hover:bg-white/15 text-zinc-300"
                         }`}
                       >
                         {icon}
@@ -941,13 +869,13 @@ export default function DineFloorEditor({
 
                 {/* Keypad Move Controls */}
                 <div>
-                  <div className="text-[10px] text-slate-400 font-semibold mb-1">Grid Nudge (0.5m)</div>
+                  <div className="text-xs text-zinc-400 font-semibold mb-1">Grid Nudge (0.5m)</div>
                   <div className="grid grid-cols-3 gap-1">
                     <div />
                     <button
                       type="button"
                       onClick={() => handleMoveTable(selectedTable.id, "up")}
-                      className="py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-slate-300 text-[10px] font-bold text-center cursor-pointer"
+                      className="py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-zinc-300 text-xs font-bold text-center cursor-pointer"
                     >
                       ▲
                     </button>
@@ -955,14 +883,14 @@ export default function DineFloorEditor({
                     <button
                       type="button"
                       onClick={() => handleMoveTable(selectedTable.id, "left")}
-                      className="py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-slate-300 text-[10px] font-bold text-center cursor-pointer"
+                      className="py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-zinc-300 text-xs font-bold text-center cursor-pointer"
                     >
                       ◀
                     </button>
                     <button
                       type="button"
                       onClick={() => handleRotateTable(selectedTable.id, selectedTable.rotation)}
-                      className="py-1.5 rounded-lg bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 text-[9px] font-bold text-center cursor-pointer flex items-center justify-center gap-1"
+                      className="py-1.5 rounded-lg bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 text-xs font-bold text-center cursor-pointer flex items-center justify-center gap-1"
                     >
                       <RotateCw size={10} />
                       {selectedTable.rotation}°
@@ -970,7 +898,7 @@ export default function DineFloorEditor({
                     <button
                       type="button"
                       onClick={() => handleMoveTable(selectedTable.id, "right")}
-                      className="py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-slate-300 text-[10px] font-bold text-center cursor-pointer"
+                      className="py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-zinc-300 text-xs font-bold text-center cursor-pointer"
                     >
                       ▶
                     </button>
@@ -978,7 +906,7 @@ export default function DineFloorEditor({
                     <button
                       type="button"
                       onClick={() => handleMoveTable(selectedTable.id, "down")}
-                      className="py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-slate-300 text-[10px] font-bold text-center cursor-pointer"
+                      className="py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-zinc-300 text-xs font-bold text-center cursor-pointer"
                     >
                       ▼
                     </button>
@@ -991,7 +919,7 @@ export default function DineFloorEditor({
                   <button
                     type="button"
                     onClick={() => handleDeleteTable(selectedTable.id, selectedTable.name)}
-                    className={`w-full py-2 px-3 rounded-xl border font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-all ${
+                    className={`w-full py-2 px-3 rounded-md border font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-colors ${
                       confirmDeleteTableId === selectedTable.id
                         ? "bg-red-600 border-red-500 text-white animate-pulse"
                         : "bg-red-500/15 hover:bg-red-500/25 border-red-500/30 text-red-300"
@@ -1000,8 +928,8 @@ export default function DineFloorEditor({
                     <Trash2 size={13} />
                     <span>
                       {confirmDeleteTableId === selectedTable.id
-                        ? "⚠️ Click again to confirm delete"
-                        : `Delete Table ${selectedTable.name}`}
+                        ? "Confirm delete"
+                        : `Delete ${selectedTable.name}`}
                     </span>
                   </button>
                 </div>
@@ -1015,22 +943,22 @@ export default function DineFloorEditor({
           <div className="p-3 flex flex-col gap-3">
             {/* Wall Presets */}
             <div className="flex flex-col gap-1.5">
-              <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+              <div className="text-xs font-bold text-zinc-400">
                 Add Architecture / Partitions
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
                   onClick={() => handleAddWallPreset("solid")}
-                  className="flex flex-col items-center gap-1 p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 text-slate-300 text-[10px] font-bold transition-all cursor-pointer"
+                  className="flex flex-col items-center gap-1 p-2 rounded-md bg-white/5 hover:bg-white/10 border border-white/5 text-zinc-300 text-xs font-bold transition-colors cursor-pointer"
                 >
-                  <span className="text-base">🧱</span>
+                  <Square size={14} />
                   <span>Solid Wall</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleAddWallPreset("doorway")}
-                  className="flex flex-col items-center gap-1 p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 text-slate-300 text-[10px] font-bold transition-all cursor-pointer"
+                  className="flex flex-col items-center gap-1 p-2 rounded-md bg-white/5 hover:bg-white/10 border border-white/5 text-zinc-300 text-xs font-bold transition-colors cursor-pointer"
                 >
                   <DoorOpen size={16} className="text-indigo-400" />
                   <span>Doorway Wall</span>
@@ -1038,15 +966,15 @@ export default function DineFloorEditor({
                 <button
                   type="button"
                   onClick={() => handleAddWallPreset("glass")}
-                  className="flex flex-col items-center gap-1 p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 text-slate-300 text-[10px] font-bold transition-all cursor-pointer"
+                  className="flex flex-col items-center gap-1 p-2 rounded-md bg-white/5 hover:bg-white/10 border border-white/5 text-zinc-300 text-xs font-bold transition-colors cursor-pointer"
                 >
-                  <span className="text-base">🪟</span>
+                  <Layers size={14} />
                   <span>Glass Partition</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleAddWallPreset("half_wall")}
-                  className="flex flex-col items-center gap-1 p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 text-slate-300 text-[10px] font-bold transition-all cursor-pointer"
+                  className="flex flex-col items-center gap-1 p-2 rounded-md bg-white/5 hover:bg-white/10 border border-white/5 text-zinc-300 text-xs font-bold transition-colors cursor-pointer"
                 >
                   <Split size={16} className="text-emerald-400" />
                   <span>Half Divider</span>
@@ -1057,7 +985,7 @@ export default function DineFloorEditor({
             {/* Custom Placed Walls List */}
             {floor.walls.length > 0 && (
               <div className="flex flex-col gap-1.5">
-                <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                <div className="text-xs font-bold text-zinc-400">
                   Placed Walls ({floor.walls.length})
                 </div>
                 <div className="flex flex-col gap-1.5 max-h-48 overflow-y-auto pr-1">
@@ -1071,21 +999,21 @@ export default function DineFloorEditor({
                       <div
                         key={i}
                         onClick={() => setSelectedWallIndex(isSel ? null : i)}
-                        className={`p-2.5 rounded-xl border cursor-pointer transition-all ${
+                        className={`p-2.5 rounded-md border cursor-pointer transition-colors ${
                           isSel
                             ? "bg-indigo-500/20 border-indigo-500/40 text-white shadow-sm"
-                            : "bg-white/5 border-white/5 text-slate-300 hover:bg-white/10"
+                            : "bg-white/5 border-white/5 text-zinc-300 hover:bg-white/10"
                         }`}
                       >
                         <div className="flex items-center justify-between">
                           <div>
-                            <div className="text-[11px] font-bold flex items-center gap-1.5">
+                            <div className="text-xs font-bold flex items-center gap-1.5">
                               <span>Wall #{i + 1}</span>
-                              <span className="text-[9px] px-1 rounded bg-white/10 text-slate-400 capitalize">
+                              <span className="text-xs px-1 rounded bg-white/10 text-zinc-400 capitalize">
                                 {w.style || "solid"}
                               </span>
                             </div>
-                            <div className="text-[9px] text-slate-500">
+                            <div className="text-xs text-zinc-400">
                               Length: {len}m {w.door ? `· Door (${w.door.width}m)` : ""}
                             </div>
                           </div>
@@ -1110,15 +1038,15 @@ export default function DineFloorEditor({
 
             {/* Selected Wall Controls */}
             {selectedWall && selectedWallIndex !== null && (
-              <div className="bg-indigo-500/5 border border-indigo-500/20 rounded-2xl p-3 flex flex-col gap-2.5">
+              <div className="border-t border-white/10 pt-3 flex flex-col gap-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-black text-indigo-400">
+                  <span className="text-xs font-semibold text-indigo-400">
                     Wall #{selectedWallIndex + 1} Controls
                   </span>
                   <button
                     type="button"
                     onClick={() => handleRotateWall(selectedWallIndex)}
-                    className="flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-slate-200 text-[10px] font-bold cursor-pointer"
+                    className="flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-slate-200 text-xs font-bold cursor-pointer"
                   >
                     <RotateCw size={10} />
                     <span>Flip 90°</span>
@@ -1127,13 +1055,13 @@ export default function DineFloorEditor({
 
                 {/* Move Wall Nudge */}
                 <div>
-                  <div className="text-[10px] text-slate-400 font-semibold mb-1">Position (0.5m)</div>
+                  <div className="text-xs text-zinc-400 font-semibold mb-1">Position (0.5m)</div>
                   <div className="grid grid-cols-3 gap-1">
                     <div />
                     <button
                       type="button"
                       onClick={() => handleMoveWall(selectedWallIndex, "up")}
-                      className="py-1 rounded bg-white/10 hover:bg-white/15 text-slate-300 text-[10px] font-bold text-center cursor-pointer"
+                      className="py-1 rounded bg-white/10 hover:bg-white/15 text-zinc-300 text-xs font-bold text-center cursor-pointer"
                     >
                       ▲
                     </button>
@@ -1141,17 +1069,17 @@ export default function DineFloorEditor({
                     <button
                       type="button"
                       onClick={() => handleMoveWall(selectedWallIndex, "left")}
-                      className="py-1 rounded bg-white/10 hover:bg-white/15 text-slate-300 text-[10px] font-bold text-center cursor-pointer"
+                      className="py-1 rounded bg-white/10 hover:bg-white/15 text-zinc-300 text-xs font-bold text-center cursor-pointer"
                     >
                       ◀
                     </button>
-                    <div className="text-center text-[9px] text-slate-500 flex items-center justify-center">
+                    <div className="text-center text-xs text-zinc-400 flex items-center justify-center">
                       Wall
                     </div>
                     <button
                       type="button"
                       onClick={() => handleMoveWall(selectedWallIndex, "right")}
-                      className="py-1 rounded bg-white/10 hover:bg-white/15 text-slate-300 text-[10px] font-bold text-center cursor-pointer"
+                      className="py-1 rounded bg-white/10 hover:bg-white/15 text-zinc-300 text-xs font-bold text-center cursor-pointer"
                     >
                       ▶
                     </button>
@@ -1159,7 +1087,7 @@ export default function DineFloorEditor({
                     <button
                       type="button"
                       onClick={() => handleMoveWall(selectedWallIndex, "down")}
-                      className="py-1 rounded bg-white/10 hover:bg-white/15 text-slate-300 text-[10px] font-bold text-center cursor-pointer"
+                      className="py-1 rounded bg-white/10 hover:bg-white/15 text-zinc-300 text-xs font-bold text-center cursor-pointer"
                     >
                       ▼
                     </button>
@@ -1170,7 +1098,7 @@ export default function DineFloorEditor({
                 {/* Doorway Cutout Settings */}
                 <div className="border-t border-white/5 pt-2">
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-[10px] font-bold text-slate-300">Door Cutout</span>
+                    <span className="text-xs font-bold text-zinc-300">Door Cutout</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -1179,10 +1107,10 @@ export default function DineFloorEditor({
                           door: hasDoor ? undefined : { at: 1.5, width: 2.0 },
                         });
                       }}
-                      className={`text-[9px] font-bold px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
+                      className={`text-xs font-bold px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
                         selectedWall.door
                           ? "bg-indigo-600 text-white font-bold"
-                          : "bg-white/10 text-slate-400"
+                          : "bg-white/10 text-zinc-400"
                       }`}
                     >
                       {selectedWall.door ? "Door Enabled" : "+ Add Door"}
@@ -1197,31 +1125,26 @@ export default function DineFloorEditor({
         {/* ── DECOR TAB ──────────────────────────────────────── */}
         {activeTab === "decor" && (
           <div className="p-3 flex flex-col gap-3">
-            <div className="text-[10px] text-slate-400">
-              Add plants, lounge seating, or bar counters to complete your restaurant layout.
-            </div>
-
             <div className="flex flex-col gap-1.5">
-              <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+              <div className="text-xs font-bold text-zinc-400">
                 Add Decorations
               </div>
-              {DECORATION_OPTIONS.map(({ type, label, emoji }) => (
+              {DECORATION_OPTIONS.map(({ type, label }) => (
                 <button
                   key={type}
                   type="button"
                   onClick={() => handleAddDecor(type)}
-                  className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 text-slate-300 text-[11px] font-semibold transition-all cursor-pointer"
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-md bg-white/5 hover:bg-white/10 border border-white/5 text-zinc-300 text-xs font-semibold transition-colors cursor-pointer"
                 >
-                  <span className="text-base">{emoji}</span>
                   <span>{label}</span>
-                  <Plus size={12} className="ml-auto text-slate-500" />
+                  <Plus size={12} className="ml-auto text-zinc-400" />
                 </button>
               ))}
             </div>
 
             {floor.decorations.length > 0 && (
               <div>
-                <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+                <div className="text-xs font-bold text-zinc-400 mb-1.5">
                   Placed Items ({floor.decorations.length})
                 </div>
                 <div className="flex flex-col gap-1 max-h-40 overflow-y-auto pr-1">
@@ -1230,7 +1153,7 @@ export default function DineFloorEditor({
                       key={i}
                       className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/5"
                     >
-                      <span className="text-[10px] text-slate-400 capitalize">
+                      <span className="text-xs text-zinc-400 capitalize">
                         {d.type.replace("_", " ")} ({d.x.toFixed(1)}, {d.z.toFixed(1)})
                       </span>
                       <button
@@ -1253,39 +1176,39 @@ export default function DineFloorEditor({
           <div className="p-3 flex flex-col gap-3">
             {/* Section / Area Name */}
             <div>
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
+              <label className="text-xs font-bold text-zinc-400 block mb-1.5">
                 Section Name
               </label>
               <input
                 type="text"
                 value={floor.name}
                 onChange={(e) => onUpdateFloorMeta({ name: e.target.value })}
-                className="w-full bg-white/5 border border-white/10 rounded-xl px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
+                className="w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
                 placeholder="e.g. Ground Floor, 1st Floor, Terrace"
               />
             </div>
 
             {/* Theme / Atmosphere (Minimal Icons) */}
             <div>
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
+              <label className="text-xs font-bold text-zinc-400 block mb-1.5">
                 Theme / Atmosphere
               </label>
-              <div className="grid grid-cols-4 gap-1.5">
-                {THEME_OPTIONS.map(({ value, icon, label }) => {
-                  const isSelected = (floor.theme || "city_daylight") === value;
+              <div className="grid grid-cols-2 gap-1.5">
+                {THEME_OPTIONS.map(({ value, label }) => {
+                  const isSelected = (floor.theme || "dark_modern") === value;
                   return (
                     <button
                       key={value}
                       type="button"
                       title={label}
-                      onClick={() => onUpdateFloorMeta({ theme: value as any })}
-                      className={`h-10 rounded-xl flex items-center justify-center text-lg transition-all cursor-pointer ${
+                      onClick={() => onUpdateFloorMeta({ theme: value })}
+                      className={`min-h-9 rounded-md px-2 text-xs font-medium transition-colors cursor-pointer ${
                         isSelected
                           ? "bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 shadow-sm ring-1 ring-indigo-500/30"
-                          : "bg-white/5 border border-white/5 text-slate-400 hover:text-white hover:bg-white/10"
+                          : "bg-white/5 border border-white/5 text-zinc-400 hover:text-white hover:bg-white/10"
                       }`}
                     >
-                      <span role="img" aria-label={label}>{icon}</span>
+                      {label}
                     </button>
                   );
                 })}
@@ -1293,16 +1216,16 @@ export default function DineFloorEditor({
             </div>
 
             {/* Entrance & Host / Billing Counter Setup */}
-            <div className="bg-slate-800/40 border border-white/5 rounded-2xl p-3 flex flex-col gap-2">
-              <div className="text-[10px] font-bold text-slate-300 uppercase tracking-wider flex items-center justify-between">
+            <div className="bg-slate-800/40 border border-white/5 rounded-lg p-3 flex flex-col gap-2">
+              <div className="text-xs font-bold text-zinc-300 flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <Sparkles size={12} className="text-indigo-400" />
                   <span>Entrance & Billing Setup</span>
                 </div>
-                <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${
+                <span className={`text-xs px-1.5 py-0.5 rounded-full font-bold ${
                   floor.hasEntranceCounter !== false
                     ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                    : "bg-slate-700/50 text-slate-400"
+                    : "bg-slate-700/50 text-zinc-400"
                 }`}>
                   {floor.hasEntranceCounter !== false ? "Active" : "Hidden"}
                 </span>
@@ -1314,10 +1237,10 @@ export default function DineFloorEditor({
                   onUpdateFloorMeta({ hasEntranceCounter: nextVal });
                   toast.success(nextVal ? "Entrance & Host Counter enabled!" : "Entrance & Counter hidden!");
                 }}
-                className={`py-1.5 px-3 rounded-xl text-[10px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`py-1.5 px-3 rounded-md text-xs font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
                   floor.hasEntranceCounter !== false
                     ? "bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30"
-                    : "bg-white/10 hover:bg-white/15 text-slate-300 border border-white/10"
+                    : "bg-white/10 hover:bg-white/15 text-zinc-300 border border-white/10"
                 }`}
               >
                 <span>{floor.hasEntranceCounter !== false ? "✓ Entrance & Counter Active" : "+ Add Entrance & Counter"}</span>
@@ -1325,8 +1248,8 @@ export default function DineFloorEditor({
             </div>
 
             {/* Smart Auto-Arrange */}
-            <div className="bg-slate-800/40 border border-white/5 rounded-2xl p-3 flex flex-col gap-2">
-              <div className="text-[10px] font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+            <div className="bg-slate-800/40 border border-white/5 rounded-lg p-3 flex flex-col gap-2">
+              <div className="text-xs font-bold text-zinc-300 flex items-center gap-1.5">
                 <Sparkles size={12} className="text-indigo-400" />
                 <span>Smart Auto-Arrange</span>
               </div>
@@ -1338,7 +1261,7 @@ export default function DineFloorEditor({
                       onAutoFitRoom();
                       toast.success("Room fitted tightly to placed tables!");
                     }}
-                    className="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold text-[10px] transition-all cursor-pointer text-center"
+                    className="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md bg-white/10 hover:bg-white/15 text-white font-bold text-xs transition-colors cursor-pointer text-center"
                   >
                     <Sparkles size={11} className="text-indigo-400" />
                     <span>Auto-Fit Room</span>
@@ -1351,7 +1274,7 @@ export default function DineFloorEditor({
                       onAutoOrganizeFloor();
                       toast.success("Tables auto-arranged in clean columns!");
                     }}
-                    className="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold text-[10px] transition-all cursor-pointer text-center"
+                    className="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md bg-white/10 hover:bg-white/15 text-white font-bold text-xs transition-colors cursor-pointer text-center"
                   >
                     <Layers size={11} className="text-indigo-400" />
                     <span>Auto-Grid</span>
@@ -1363,16 +1286,16 @@ export default function DineFloorEditor({
             {/* Room Dimensions with Steppers */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                <label className="text-xs font-bold text-zinc-400 block">
                   Room Dimensions (Scale)
                 </label>
-                <span className="text-[10px] font-mono text-indigo-400 font-bold">
+                <span className="text-xs font-mono text-indigo-400 font-bold">
                   {floor.room_width}m × {floor.room_depth}m
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <div className="bg-white/5 border border-white/5 rounded-xl p-2">
-                  <div className="text-[10px] text-slate-400 mb-1 flex items-center justify-between">
+                <div className="bg-white/5 border border-white/5 rounded-md p-2">
+                  <div className="text-xs text-zinc-400 mb-1 flex items-center justify-between">
                     <span>Width (X)</span>
                     <span className="font-mono text-white font-bold">{floor.room_width}m</span>
                   </div>
@@ -1392,7 +1315,7 @@ export default function DineFloorEditor({
                       onChange={(e) =>
                         onUpdateFloorMeta({ room_width: Math.max(8, Number(e.target.value)) })
                       }
-                      className="flex-1 min-w-0 bg-black/40 border border-white/10 rounded px-1.5 py-1 text-[11px] text-center text-white focus:outline-none"
+                      className="flex-1 min-w-0 bg-black/40 border border-white/10 rounded px-1.5 py-1 text-xs text-center text-white focus:outline-none"
                     />
                     <button
                       type="button"
@@ -1404,8 +1327,8 @@ export default function DineFloorEditor({
                   </div>
                 </div>
 
-                <div className="bg-white/5 border border-white/5 rounded-xl p-2">
-                  <div className="text-[10px] text-slate-400 mb-1 flex items-center justify-between">
+                <div className="bg-white/5 border border-white/5 rounded-md p-2">
+                  <div className="text-xs text-zinc-400 mb-1 flex items-center justify-between">
                     <span>Depth (Z)</span>
                     <span className="font-mono text-white font-bold">{floor.room_depth}m</span>
                   </div>
@@ -1425,7 +1348,7 @@ export default function DineFloorEditor({
                       onChange={(e) =>
                         onUpdateFloorMeta({ room_depth: Math.max(8, Number(e.target.value)) })
                       }
-                      className="flex-1 min-w-0 bg-black/40 border border-white/10 rounded px-1.5 py-1 text-[11px] text-center text-white focus:outline-none"
+                      className="flex-1 min-w-0 bg-black/40 border border-white/10 rounded px-1.5 py-1 text-xs text-center text-white focus:outline-none"
                     />
                     <button
                       type="button"
@@ -1441,6 +1364,6 @@ export default function DineFloorEditor({
           </div>
         )}
       </div>
-    </div>
+    </aside>
   );
 }

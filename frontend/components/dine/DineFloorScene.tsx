@@ -2,10 +2,9 @@
 
 import React, { useRef, useState, useEffect, useMemo, useCallback } from "react";
 import { Html } from "@react-three/drei";
-import { useThree } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { FloorLayout, FloorTable, DecorationItem, WallSegment } from "./hooks/useFloorLayout";
-import { ServingToken } from "@/types/api";
+import { FloorLayout, FloorTable } from "./hooks/useFloorLayout";
 import { TableOccupancy } from "./hooks/use3DTableState";
 
 // ─── Theme palettes ───────────────────────────────────────────────────────────
@@ -25,18 +24,17 @@ const THEMES = {
     road: "#475569",
   },
   dark_modern: {
-    // Upgraded daylight architectural palette so existing floors are bright & readable
-    floor: "#f5f2eb",
-    floorLine: "#dfd8cc",
-    wall: "#dfd7c6",
-    wallCap: "#c5bcab",
-    wallBase: "#beb5a2",
-    ambient: 0.95,
-    directional: 1.45,
-    sky: "#dbe3ed",
-    fog: "#dbe3ed",
-    ground: "#cbd5e1",
-    road: "#475569",
+    floor: "#26212a",
+    floorLine: "#624a3e",
+    wall: "#362b36",
+    wallCap: "#65483a",
+    wallBase: "#1b161d",
+    ambient: 0.82,
+    directional: 1.05,
+    sky: "#110e16",
+    fog: "#110e16",
+    ground: "#211b27",
+    road: "#211b27",
   },
   warm_bistro: {
     floor: "#f0e6d6",
@@ -68,6 +66,9 @@ const THEMES = {
 
 interface SceneProps {
   floors?: FloorLayout[];
+  sectionFloorId?: string;
+  recommendedTableIds: ReadonlySet<number>;
+  blockedTableIds: ReadonlySet<number>;
   activeFloorId?: string;
   onSwitchFloor?: (id: string) => void;
   viewMode?: "single_block" | "avenue";
@@ -92,66 +93,7 @@ interface SceneProps {
 
 // ─── Dynamic Table Dimensions based on Pax / Capacity & Custom Sizing ───────
 
-export function getTableDimensions(
-  capacity: number,
-  shape: FloorTable["shape"],
-  customWidth?: number,
-  customDepth?: number
-): { tableW: number; tableD: number; isRound: boolean } {
-  const isRound = shape === "round";
-
-  if (customWidth && customDepth) {
-    return {
-      tableW: customWidth,
-      tableD: isRound ? customWidth : customDepth,
-      isRound,
-    };
-  } else if (customWidth) {
-    return {
-      tableW: customWidth,
-      tableD: isRound ? customWidth : Math.max(1.0, customWidth * 0.72),
-      isRound,
-    };
-  } else if (customDepth) {
-    return {
-      tableW: isRound ? customDepth : Math.max(1.4, customDepth * 1.4),
-      tableD: customDepth,
-      isRound,
-    };
-  }
-
-  if (isRound) {
-    if (capacity <= 2) return { tableW: 1.35, tableD: 1.35, isRound: true };
-    if (capacity <= 4) return { tableW: 1.85, tableD: 1.85, isRound: true };
-    if (capacity <= 6) return { tableW: 2.35, tableD: 2.35, isRound: true };
-    if (capacity <= 8) return { tableW: 2.85, tableD: 2.85, isRound: true };
-    const diameter = Math.max(2.85, 1.4 + Math.sqrt(capacity) * 0.55);
-    return { tableW: diameter, tableD: diameter, isRound: true };
-  }
-
-  // Rectangular / Square / Banquet / Booth
-  if (shape === "square" && capacity <= 2) {
-    return { tableW: 1.35, tableD: 1.35, isRound: false };
-  }
-
-  if (capacity <= 2) {
-    return { tableW: 1.45, tableD: 1.2, isRound: false };
-  } else if (capacity <= 4) {
-    return { tableW: 2.0, tableD: 1.35, isRound: false };
-  } else if (capacity <= 6) {
-    return { tableW: 2.75, tableD: 1.45, isRound: false };
-  } else if (capacity <= 8) {
-    return { tableW: 3.55, tableD: 1.5, isRound: false };
-  } else if (capacity <= 10) {
-    return { tableW: 4.3, tableD: 1.55, isRound: false };
-  } else {
-    // Large banquet / VIP long table
-    const sideChairs = Math.ceil(capacity / 2);
-    const length = Math.max(4.0, 1.0 + sideChairs * 0.75);
-    return { tableW: length, tableD: 1.55, isRound: false };
-  }
-}
-
+import { getTableDimensions } from "./tableDimensions";
 // ─── Precise Chair Slot Distribution ─────────────────────────────────────────
 
 interface ChairSlot {
@@ -216,126 +158,59 @@ export function getChairSlots(
 
 // ─── Chair sub-component ────────────────────────────────────────────────────
 
-function Chair({
-  position,
-  rotation,
-  isSeated,
-  color,
-}: {
-  position: [number, number, number];
-  rotation: number;
-  isSeated: boolean;
-  color: string;
+function FurnitureInstances({ count, matrices, offset, color, children }: {
+  count: number; matrices: THREE.Matrix4[]; offset: THREE.Matrix4; color: string; children: React.ReactNode;
 }) {
-  return (
-    <group position={position} rotation={[0, rotation, 0]}>
-      {/* Seat cushion */}
-      <mesh position={[0, 0.45, 0]}>
-        <boxGeometry args={[0.38, 0.05, 0.38]} />
-        <meshStandardMaterial color={isSeated ? color : "#303445"} roughness={0.7} />
-      </mesh>
-      {/* Backrest */}
-      <mesh position={[0, 0.72, -0.17]}>
-        <boxGeometry args={[0.38, 0.5, 0.04]} />
-        <meshStandardMaterial color={isSeated ? color : "#303445"} roughness={0.7} />
-      </mesh>
-      {/* Sleek central post */}
-      <mesh position={[0, 0.22, 0]}>
-        <cylinderGeometry args={[0.025, 0.035, 0.44, 8]} />
-        <meshStandardMaterial color="#1a1c24" metalness={0.4} roughness={0.5} />
-      </mesh>
-      {/* Floor glide disc */}
-      <mesh position={[0, 0.015, 0]}>
-        <cylinderGeometry args={[0.15, 0.15, 0.03, 10]} />
-        <meshStandardMaterial color="#14161c" metalness={0.3} />
-      </mesh>
-    </group>
-  );
+  const mesh = useRef<THREE.InstancedMesh>(null);
+  const invalidate = useThree(state => state.invalidate);
+  React.useLayoutEffect(() => {
+    if (!mesh.current) return;
+    const matrix = new THREE.Matrix4();
+    for (let i = 0; i < count; i++) mesh.current.setMatrixAt(i, matrix.multiplyMatrices(matrices[i], offset));
+    mesh.current.instanceMatrix.needsUpdate = true;
+    mesh.current.computeBoundingSphere();
+    invalidate();
+  }, [matrices, count, offset, color, invalidate]);
+  return <instancedMesh ref={mesh} args={[undefined, undefined, count]}>
+    {children}<meshStandardMaterial color={color} roughness={0.8} />
+  </instancedMesh>;
 }
 
-// ─── Stylized 3D Avatar (Distinct colorful shirts & natural skin tones) ───────
-
-const AVATAR_COLORS = [
-  "#16a34a", // Vibrant Emerald Green (like in demo screenshot)
-  "#2563eb", // Royal Blue
-  "#ea580c", // Burnt Terracotta Orange
-  "#9333ea", // Vivid Purple
-  "#0891b2", // Cyan / Teal
-  "#d97706", // Amber Gold
-  "#dc2626", // Crimson Red
-  "#4f46e5", // Indigo
-];
-
-const AVATAR_SKIN_TONES = ["#f2be9b", "#e0ac69", "#c68642", "#8d5524"];
-
-function DineAvatar3D({
-  position,
-  rotation,
-  colorIndex,
-}: {
-  position: [number, number, number];
-  rotation: number;
-  colorIndex: number;
+function TableFurniture({ slots, seated, color }: {
+  slots: ReturnType<typeof getChairSlots>;
+  seated: number;
+  color: string;
 }) {
-  const shirtColor = AVATAR_COLORS[colorIndex % AVATAR_COLORS.length];
-  const skinColor = AVATAR_SKIN_TONES[colorIndex % AVATAR_SKIN_TONES.length];
-  const hairColor = colorIndex % 2 === 0 ? "#1c1917" : "#451a03";
+  const matrices = useMemo(() => {
+    const transform = new THREE.Object3D();
+    return slots.map(({ position, rotation }) => {
+      transform.position.set(...position);
+      transform.rotation.y = rotation;
+      transform.updateMatrix();
+      return transform.matrix.clone();
+    });
+  }, [slots]);
 
   return (
-    <group position={position} rotation={[0, rotation, 0]}>
-      {/* Seated Legs (slate dark trousers) */}
-      <mesh position={[-0.06, 0.38, 0.1]} castShadow>
-        <boxGeometry args={[0.09, 0.09, 0.26]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.8} />
-      </mesh>
-      <mesh position={[0.06, 0.38, 0.1]} castShadow>
-        <boxGeometry args={[0.09, 0.09, 0.26]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.8} />
-      </mesh>
-      {/* Lower legs / shins */}
-      <mesh position={[-0.06, 0.2, 0.21]} castShadow>
-        <boxGeometry args={[0.08, 0.28, 0.08]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.8} />
-      </mesh>
-      <mesh position={[0.06, 0.2, 0.21]} castShadow>
-        <boxGeometry args={[0.08, 0.28, 0.08]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.8} />
-      </mesh>
-
-      {/* Torso / Vibrant Shirt */}
-      <mesh position={[0, 0.58, 0]} castShadow>
-        <boxGeometry args={[0.26, 0.32, 0.18]} />
-        <meshStandardMaterial color={shirtColor} roughness={0.6} />
-      </mesh>
-
-      {/* Arms resting forward */}
-      <mesh position={[-0.15, 0.52, 0.06]} castShadow>
-        <boxGeometry args={[0.06, 0.24, 0.16]} />
-        <meshStandardMaterial color={shirtColor} roughness={0.6} />
-      </mesh>
-      <mesh position={[0.15, 0.52, 0.06]} castShadow>
-        <boxGeometry args={[0.06, 0.24, 0.16]} />
-        <meshStandardMaterial color={shirtColor} roughness={0.6} />
-      </mesh>
-
-      {/* Neck */}
-      <mesh position={[0, 0.76, 0]}>
-        <cylinderGeometry args={[0.05, 0.06, 0.08, 8]} />
-        <meshStandardMaterial color={skinColor} roughness={0.6} />
-      </mesh>
-
-      {/* Head */}
-      <mesh position={[0, 0.88, 0]} castShadow>
-        <sphereGeometry args={[0.12, 10, 10]} />
-        <meshStandardMaterial color={skinColor} roughness={0.6} />
-      </mesh>
-
-      {/* Stylized hair */}
-      <mesh position={[0, 0.94, -0.02]} castShadow>
-        <sphereGeometry args={[0.125, 8, 8]} />
-        <meshStandardMaterial color={hairColor} roughness={0.8} />
-      </mesh>
-    </group>
+    <>
+      {[
+        { at: [0, 0.45, 0], size: [0.52, 0.14, 0.52], color, occupied: false },
+        { at: [0, 0.78, -0.24], size: [0.5, 0.6, 0.13], color, occupied: false },
+        { at: [0, 0.22, 0], size: [0.1, 0.44, 0.1], color: "#292531", occupied: false },
+        { at: [0, 0.68, 0.04], size: [0.28, 0.42, 0.23], color: "#82768b", occupied: true },
+        { at: [0, 0.99, 0.04], size: [0.23, 0.23, 0.23], color: "#b49a8d", occupied: true },
+      ].map(({ at, size, color: tone, occupied }, index) => {
+        const count = occupied ? Math.min(seated, slots.length) : slots.length;
+        if (!count) return null;
+        const offset = new THREE.Matrix4().makeTranslation(at[0], at[1], at[2]);
+        if (index === 1) offset.multiply(new THREE.Matrix4().makeRotationX(-0.13));
+        if (index === 3) offset.scale(new THREE.Vector3(0.19, 0.24, 0.14));
+        return <FurnitureInstances key={index} count={count} matrices={matrices} offset={offset} color={tone}>
+          {index === 3 ? <sphereGeometry args={[1, 12, 8]} /> : index === 4 ? <sphereGeometry args={[0.115, 8, 6]} /> :
+            <boxGeometry args={[size[0], size[1], size[2]]} />}
+        </FurnitureInstances>;
+      })}
+    </>
   );
 }
 
@@ -429,11 +304,7 @@ function SofaLounge({
       ))}
 
       {/* Seated avatar on sofa */}
-      <DineAvatar3D
-        position={[0.2, 0.05, -0.05]}
-        rotation={0}
-        colorIndex={colorIndex + 1}
-      />
+      <TableFurniture slots={[{ position: [0.2, 0.05, -0.05], rotation: 0 }]} seated={1} color={fabricColor} />
     </group>
   );
 }
@@ -505,7 +376,9 @@ function PottedPalm({ position }: { position: [number, number, number] }) {
 const DineTable3D = React.memo(function DineTable3D({
   table,
   occupancy,
-  prefix,
+  recommended,
+  blocked,
+  dimmed,
   isHovered,
   isSelected,
   isDraggingThis,
@@ -518,7 +391,9 @@ const DineTable3D = React.memo(function DineTable3D({
 }: {
   table: FloorTable;
   occupancy: TableOccupancy;
-  prefix: string;
+  recommended: boolean;
+  blocked: boolean;
+  dimmed: boolean;
   isHovered: boolean;
   isSelected: boolean;
   isDraggingThis: boolean;
@@ -529,20 +404,20 @@ const DineTable3D = React.memo(function DineTable3D({
   onUpdateTable?: (tableId: number, updates: Partial<FloorTable>) => void;
   onDeleteTable?: (tableId: number) => void;
 }) {
-  const {
-    tokens,
-    seatedPax,
-    spareSeats,
-    isVacant,
-    isShared,
-    primaryToken,
-    elapsedMins,
-    isLingering,
-    isExtended,
-    isPartiallyOccupied,
-  } = occupancy;
+  const { seatedPax, isVacant, isLingering } = occupancy;
+  const pin = useRef<THREE.Group>(null);
+  const rim = useRef<THREE.MeshBasicMaterial>(null);
+  const reducedMotion = useMemo(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches, []);
+  useFrame(({ clock, invalidate }) => {
+    if (reducedMotion || dimmed || (!isSelected && !isLingering)) return;
+    const wave = Math.sin(clock.elapsedTime * 3);
+    if (pin.current) pin.current.position.y = 2 + wave * 0.13;
+    if (rim.current && isLingering) rim.current.opacity = 0.55 + wave * 0.25;
+    invalidate();
+  });
 
   const handlePointerDown = useCallback((e: any) => {
+    if (!isEditorMode) return;
     e.stopPropagation();
     const cx = e.nativeEvent?.clientX ?? e.clientX ?? 0;
     const cy = e.nativeEvent?.clientY ?? e.clientY ?? 0;
@@ -563,26 +438,8 @@ const DineTable3D = React.memo(function DineTable3D({
     onTableHover(null);
   }, [onTableHover]);
 
-  // Status glow color
-  const glowColor = isVacant
-    ? "#22c55e"
-    : isLingering
-      ? "#ef4444"
-      : isExtended
-        ? "#f59e0b"
-        : isShared
-          ? "#14b8a6"
-          : isPartiallyOccupied
-            ? "#06b6d4"
-            : "#6366f1";
-
-  const glowIntensity = isHovered
-    ? 2.5
-    : isLingering
-      ? 1.5
-      : isVacant
-        ? 0.3
-        : 0.9;
+  const glowColor = dimmed ? "#45404a" : isSelected ? "#fb7185" : (isLingering || blocked) ? "#ef4444" :
+    recommended ? "#f59e0b" : isVacant ? "#34d399" : "#64748b";
 
   // Dynamic table dimensions based on capacity, shape, and custom extensions
   const { tableW, tableD, isRound } = getTableDimensions(
@@ -593,16 +450,13 @@ const DineTable3D = React.memo(function DineTable3D({
   );
   const tableH = 0.08;
   const tableY = 0.76;
-  const tableColor = "#b88654";
+  const tableColor = dimmed ? "#39323d" : isSelected ? "#f43f5e" : recommended ? "#f59e0b" : isVacant && !blocked ? "#e6dac9" : "#4b4d60";
 
   // Chair slots distributed around the dynamic table
-  const chairSlots = getChairSlots(table.capacity, table.shape, tableW, tableD);
+  const chairSlots = useMemo(() => getChairSlots(table.capacity, table.shape, tableW, tableD), [table.capacity, table.shape, tableW, tableD]);
 
   // Elevation lifted when actively dragging
   const elevatedY = isDraggingThis ? 0.28 : 0;
-
-  // Performance: only render heavy 2D/3D DOM Html billboard when occupied or actively hovered/selected/dragged
-  const showBillboard = !isVacant || isHovered || isSelected || isDraggingThis;
 
   return (
     <group
@@ -618,13 +472,7 @@ const DineTable3D = React.memo(function DineTable3D({
             28,
           ]}
         />
-        <meshStandardMaterial
-          color={isDraggingThis ? "#f59e0b" : glowColor}
-          emissive={isDraggingThis ? "#f59e0b" : glowColor}
-          emissiveIntensity={isDraggingThis ? 2.5 : glowIntensity}
-          transparent
-          opacity={isDraggingThis ? 0.9 : isHovered ? 0.85 : isVacant ? 0.25 : 0.55}
-        />
+        <meshBasicMaterial ref={rim} color={glowColor} transparent opacity={isSelected || isLingering ? 0.33 : 0} />
       </mesh>
 
       {/* Table surface */}
@@ -679,51 +527,16 @@ const DineTable3D = React.memo(function DineTable3D({
         </>
       )}
 
-      {/* Chairs positioned realistically based on capacity */}
-      {table.shape !== "booth" &&
-        chairSlots.map((slot, i) => {
-          const chairColor = i < seatedPax ? glowColor : "#303445";
-          return (
-            <Chair
-              key={i}
-              position={slot.position}
-              rotation={slot.rotation}
-              isSeated={i < seatedPax}
-              color={chairColor}
-            />
-          );
-        })}
-
-      {/* Seated avatars positioned in matching chair slots */}
-      {tokens.flatMap((token, ti) =>
-        Array.from({ length: Math.min(token.pax_count || 1, table.capacity) }).map((_, pi) => {
-          const globalIdx =
-            tokens.slice(0, ti).reduce((s, t) => s + Math.min(t.pax_count || 1, 4), 0) + pi;
-          const slot = chairSlots[globalIdx % Math.max(chairSlots.length, 1)];
-          if (!slot) return null;
-          return (
-            <DineAvatar3D
-              key={`${token.id}-${pi}`}
-              position={slot.position}
-              rotation={slot.rotation + Math.PI}
-              colorIndex={ti}
-            />
-          );
-        })
-      )}
-
-      {/* Overhead 3D Billboard / In-scene editor controls */}
-      <Html
-        key={`table-hud-${table.id}`}
-        position={[0, isEditorMode && isSelected ? 2.3 : 2.4, 0]}
-        center
-        distanceFactor={isEditorMode && isSelected ? 14 : 16}
-        style={{
-          pointerEvents: isEditorMode && isSelected ? "auto" : "none",
-          display: (isEditorMode && isSelected) || showBillboard ? "block" : "none",
-        }}
-      >
-        {isEditorMode && isSelected ? (
+      <TableFurniture slots={chairSlots} seated={seatedPax} color={tableColor} />
+      <SceneLabel text={`T${table.id}`} position={[0, tableY + 0.045, 0]} size={1.2}
+        color={isVacant && !dimmed && !blocked ? "#241620" : "#f3e9df"} flat />
+      {isSelected && !isEditorMode && <group ref={pin} position={[0, 2, 0]}>
+        <mesh rotation={[Math.PI, 0, 0]}>
+          <coneGeometry args={[0.26, 0.42, 12]} />
+          <meshBasicMaterial color="#fb7185" />
+        </mesh>
+      </group>}
+      {isEditorMode && isSelected && <Html position={[0, 2.3, 0]} center distanceFactor={14}>
           <div
             className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-slate-950/95 border border-indigo-500/50 shadow-2xl backdrop-blur-md select-none text-white min-w-[210px]"
             onClick={(e) => e.stopPropagation()}
@@ -819,83 +632,17 @@ const DineTable3D = React.memo(function DineTable3D({
               </button>
             </div>
           </div>
-        ) : (
-          <div className="flex flex-col items-center select-none pointer-events-none">
-            {/* Active drag coordinate badge */}
-            {isDraggingThis ? (
-              <div className="px-3 py-1 rounded-full bg-indigo-600 text-white font-bold text-[11px] shadow-xl flex items-center gap-1.5 animate-bounce">
-                <span>📍 {table.name} ({table.x.toFixed(1)}m, {table.z.toFixed(1)}m)</span>
-                <span className="text-[9px] font-bold text-white/70">(Snap 0.5m)</span>
-              </div>
-            ) : (
-              <>
-                <div
-                  className={`
-                    flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold
-                    bg-slate-950/92 border shadow-xl whitespace-nowrap
-                    ${isVacant
-                      ? "border-emerald-500/50 text-emerald-300"
-                      : isLingering
-                        ? "border-red-500/60 text-red-300 animate-pulse"
-                        : isShared
-                          ? "border-teal-500/50 text-teal-200"
-                          : isExtended
-                            ? "border-amber-500/50 text-amber-200"
-                            : "border-indigo-500/50 text-white"
-                    }
-                  `}
-                >
-                  <span
-                    className={`w-2 h-2 rounded-full ${isVacant
-                      ? "bg-emerald-400"
-                      : isLingering
-                        ? "bg-red-400 animate-ping"
-                        : isShared
-                          ? "bg-teal-400"
-                          : isExtended
-                            ? "bg-amber-400"
-                            : "bg-indigo-400"
-                      }`}
-                  />
-                  {isVacant ? (
-                    <span>{table.name} • {table.capacity}p</span>
-                  ) : isShared ? (
-                    <span>{table.name} • {tokens.length} Parties • {seatedPax}p</span>
-                  ) : (
-                    <div className="flex items-center gap-1.5">
-                      <span>
-                        #{prefix}{primaryToken!.token_number} • {primaryToken!.customer_name || "Guest"} • {seatedPax}p • {elapsedMins}m
-                      </span>
-                      {primaryToken?.payment_status === "unpaid" && (
-                        <span className="px-1.5 py-0.2 rounded-full text-[8.5px] font-black bg-amber-500 text-slate-950 uppercase tracking-wider">
-                          Unpaid
-                        </span>
-                      )}
-                      {primaryToken?.payment_status === "paid" && (
-                        <span className="px-1.5 py-0.2 rounded-full text-[8.5px] font-black bg-emerald-500 text-slate-950 uppercase tracking-wider">
-                          Paid ✓
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-                {isPartiallyOccupied && !isShared && (
-                  <div className="mt-0.5">
-                    <span className="px-1.5 py-0.5 rounded-md text-[9px] font-bold bg-teal-950/92 border border-teal-500/50 text-teal-300 shadow">
-                      +{spareSeats} seat{spareSeats > 1 ? "s" : ""} free
-                    </span>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        )}
-      </Html>
+      </Html>}
 
       {/* Raycast hitbox scaled to table dimensions */}
       <mesh
         position={[0, 1.0, 0]}
         onPointerDown={handlePointerDown}
+        onClick={(event) => {
+          if (isEditorMode || event.delta > 7) return;
+          event.stopPropagation();
+          onTableClick(table.id, event.clientX, event.clientY);
+        }}
         onPointerOver={handlePointerOver}
         onPointerOut={handlePointerOut}
         visible={true}
@@ -1097,213 +844,6 @@ function WallMesh({
 
 // ─── Permanent Perimeter Walls (Frames room with front cutaway entrance) ─────
 
-function PerimeterWalls({
-  width,
-  depth,
-  wallColor,
-  capColor,
-  baseColor,
-}: {
-  width: number;
-  depth: number;
-  wallColor: string;
-  capColor: string;
-  baseColor: string;
-}) {
-  const wallH = 2.4;
-  const cutawayH = 1.25;
-  const doorWidth = Math.min(3.6, width * 0.35);
-  const doorStart = (width - doorWidth) / 2;
-
-  return (
-    <group>
-      {/* North / Back wall: solid full-height wall */}
-      <WallMesh
-        from={[0, 0]}
-        to={[width, 0]}
-        color={wallColor}
-        capColor={capColor}
-        baseColor={baseColor}
-        height={wallH}
-      />
-
-      {/* West / Left wall: full-height wall */}
-      <WallMesh
-        from={[0, 0]}
-        to={[0, depth]}
-        color={wallColor}
-        capColor={capColor}
-        baseColor={baseColor}
-        height={wallH}
-      />
-
-      {/* East / Right wall: full-height wall */}
-      <WallMesh
-        from={[width, 0]}
-        to={[width, depth]}
-        color={wallColor}
-        capColor={capColor}
-        baseColor={baseColor}
-        height={wallH}
-      />
-
-      {/* South / Front wall: Lowered architectural cutaway with wide entrance */}
-      {doorStart > 0.4 && (
-        <WallMesh
-          from={[0, depth]}
-          to={[doorStart, depth]}
-          color={wallColor}
-          capColor={capColor}
-          baseColor={baseColor}
-          height={cutawayH}
-        />
-      )}
-      {width - (doorStart + doorWidth) > 0.4 && (
-        <WallMesh
-          from={[doorStart + doorWidth, depth]}
-          to={[width, depth]}
-          color={wallColor}
-          capColor={capColor}
-          baseColor={baseColor}
-          height={cutawayH}
-        />
-      )}
-
-      {/* ─── Seamless Corner & Doorway Pier Columns (Eliminates any wall break/seam) ─── */}
-      {/* North-West Corner Pier */}
-      <mesh position={[0, wallH / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.34, wallH, 0.34]} />
-        <meshStandardMaterial color={wallColor} roughness={0.88} />
-      </mesh>
-      <mesh position={[0, wallH + 0.03, 0]} castShadow>
-        <boxGeometry args={[0.38, 0.06, 0.38]} />
-        <meshStandardMaterial color={capColor} roughness={0.75} />
-      </mesh>
-
-      {/* North-East Corner Pier */}
-      <mesh position={[width, wallH / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.34, wallH, 0.34]} />
-        <meshStandardMaterial color={wallColor} roughness={0.88} />
-      </mesh>
-      <mesh position={[width, wallH + 0.03, 0]} castShadow>
-        <boxGeometry args={[0.38, 0.06, 0.38]} />
-        <meshStandardMaterial color={capColor} roughness={0.75} />
-      </mesh>
-
-      {/* South-West Corner Pier */}
-      <mesh position={[0, cutawayH / 2, depth]} castShadow receiveShadow>
-        <boxGeometry args={[0.34, cutawayH, 0.34]} />
-        <meshStandardMaterial color={wallColor} roughness={0.88} />
-      </mesh>
-      <mesh position={[0, cutawayH + 0.03, depth]} castShadow>
-        <boxGeometry args={[0.38, 0.06, 0.38]} />
-        <meshStandardMaterial color={capColor} roughness={0.75} />
-      </mesh>
-
-      {/* South-East Corner Pier */}
-      <mesh position={[width, cutawayH / 2, depth]} castShadow receiveShadow>
-        <boxGeometry args={[0.34, cutawayH, 0.34]} />
-        <meshStandardMaterial color={wallColor} roughness={0.88} />
-      </mesh>
-      <mesh position={[width, cutawayH + 0.03, depth]} castShadow>
-        <boxGeometry args={[0.38, 0.06, 0.38]} />
-        <meshStandardMaterial color={capColor} roughness={0.75} />
-      </mesh>
-
-      {/* Entrance Door Left Jamb Pier */}
-      <mesh position={[doorStart, cutawayH / 2, depth]} castShadow receiveShadow>
-        <boxGeometry args={[0.32, cutawayH, 0.32]} />
-        <meshStandardMaterial color={wallColor} roughness={0.88} />
-      </mesh>
-
-      {/* Entrance Door Right Jamb Pier */}
-      <mesh position={[doorStart + doorWidth, cutawayH / 2, depth]} castShadow receiveShadow>
-        <boxGeometry args={[0.32, cutawayH, 0.32]} />
-        <meshStandardMaterial color={wallColor} roughness={0.88} />
-      </mesh>
-    </group>
-  );
-}
-
-// ─── Front Entrance Portal (Welcome Mat, Glass Doors, Canopy) ────────────────
-
-function EntrancePortal3D({
-  doorStart,
-  doorWidth,
-  depth,
-  wallColor,
-}: {
-  doorStart: number;
-  doorWidth: number;
-  depth: number;
-  wallColor: string;
-}) {
-  const cx = doorStart + doorWidth / 2;
-
-  return (
-    <group position={[cx, 0, depth]}>
-      {/* Welcome Entrance Mat */}
-      <mesh position={[0, 0.015, 0.6]} receiveShadow>
-        <boxGeometry args={[Math.min(doorWidth - 0.2, 2.6), 0.02, 1.4]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.85} />
-      </mesh>
-      {/* Gold Welcome Mat Accent Border */}
-      <mesh position={[0, 0.022, 0.6]}>
-        <boxGeometry args={[Math.min(doorWidth - 0.3, 2.4), 0.005, 1.2]} />
-        <meshStandardMaterial color="#f59e0b" roughness={0.5} />
-      </mesh>
-      <mesh position={[0, 0.025, 0.6]}>
-        <boxGeometry args={[Math.min(doorWidth - 0.5, 2.2), 0.005, 1.0]} />
-        <meshStandardMaterial color="#0f172a" roughness={0.9} />
-      </mesh>
-
-      {/* Double Glass Doors */}
-      {[-doorWidth * 0.25, doorWidth * 0.25].map((dx, i) => (
-        <group key={i} position={[dx, 1.05, 0]}>
-          <mesh castShadow receiveShadow>
-            <boxGeometry args={[doorWidth * 0.46, 2.05, 0.05]} />
-            <meshStandardMaterial
-              color="#9ac3db"
-              transparent
-              opacity={0.35}
-              roughness={0.1}
-              metalness={0.2}
-            />
-          </mesh>
-          {/* Vertical stainless steel door pull handle */}
-          <mesh position={[i === 0 ? doorWidth * 0.18 : -doorWidth * 0.18, 0, 0.05]}>
-            <cylinderGeometry args={[0.015, 0.015, 0.7, 8]} />
-            <meshStandardMaterial color="#cbd5e1" metalness={0.9} roughness={0.2} />
-          </mesh>
-        </group>
-      ))}
-
-      {/* Architectural Entrance Overhead Canopy */}
-      <mesh position={[0, 2.2, 0.65]} castShadow>
-        <boxGeometry args={[doorWidth + 0.6, 0.08, 1.3]} />
-        <meshStandardMaterial color="#334155" metalness={0.6} roughness={0.3} />
-      </mesh>
-      {/* Slim canopy support struts */}
-      {[-doorWidth / 2 - 0.2, doorWidth / 2 + 0.2].map((sx, i) => (
-        <mesh key={i} position={[sx, 2.1, 0.65]}>
-          <cylinderGeometry args={[0.025, 0.025, 0.2, 8]} />
-          <meshStandardMaterial color="#1e293b" metalness={0.8} />
-        </mesh>
-      ))}
-
-      {/* Illuminated "ENTRANCE" badge */}
-      <Html key="entrance-badge" position={[0, 2.5, 0.7]} center distanceFactor={14} style={{ pointerEvents: "none" }}>
-        <div className="px-2 py-0.5 rounded-full bg-slate-950/90 border border-emerald-500/50 text-emerald-300 text-[9px] font-black tracking-wider uppercase shadow-lg select-none whitespace-nowrap flex items-center gap-1">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          <span>Entrance</span>
-        </div>
-      </Html>
-    </group>
-  );
-}
-
-// ─── Front Host / Reception & Billing Counter Setup ─────────────────────────
-
 function HostBillingCounter3D({
   position,
   rotation = 0,
@@ -1396,12 +936,7 @@ function HostBillingCounter3D({
       </group>
 
       {/* Overhead Badge */}
-      <Html key="host-billing-badge" position={[0, 2.15, 0]} center distanceFactor={14} style={{ pointerEvents: "none" }}>
-        <div className="px-2 py-0.5 rounded-full bg-slate-950/90 border border-indigo-500/50 text-indigo-200 text-[9px] font-bold shadow-lg select-none whitespace-nowrap flex items-center gap-1">
-          <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
-          <span>Host & Billing Counter</span>
-        </div>
-      </Html>
+      <SceneLabel text="Host Stand" position={[0, 2.15, 0]} size={1.1} />
     </group>
   );
 }
@@ -1758,33 +1293,6 @@ const CityRoadsEnvironment3D = React.memo(function CityRoadsEnvironment3D({
 
 // ─── Back Wall Branding Sign ─────────────────────────────────────────────────
 
-function BackWallBranding3D({
-  width,
-  prefix,
-  floorName,
-}: {
-  width: number;
-  prefix: string;
-  floorName: string;
-}) {
-  const brandTitle = floorName ? floorName.toUpperCase() : (prefix ? `${prefix.toUpperCase()} DINING` : "DINING FLOOR");
-
-  return (
-    <group position={[width / 2, 2.05, 0.08]}>
-      {/* HTML crisp typography on wall */}
-      <Html key={`branding-badge-${floorName || prefix}`} position={[0, 0, 0.06]} center distanceFactor={14} style={{ pointerEvents: "none" }}>
-        <div className="flex items-center gap-2 select-none whitespace-nowrap">
-          <span className="font-extrabold text-[13px] tracking-widest text-slate-700/80 uppercase font-sans">
-            {brandTitle}
-          </span>
-        </div>
-      </Html>
-    </group>
-  );
-}
-
-// ─── Merge beam between joined tables ───────────────────────────────────────
-
 function MergeBeam({
   fromPos,
   toPos,
@@ -1807,16 +1315,122 @@ function MergeBeam({
   );
 }
 
+function HallWall({ length, position, rotation, sign }: {
+  length: number; position: [number, number, number]; rotation: number; sign?: string;
+}) {
+  const group = useRef<THREE.Group>(null);
+  const local = useMemo(() => new THREE.Vector3(), []);
+  useFrame(({ camera }) => {
+    if (group.current) group.current.visible = group.current.worldToLocal(local.copy(camera.position)).z >= 0;
+  });
+  return <group ref={group} position={position} rotation={[0,rotation,0]}>
+    <mesh position={[0,2.25,-0.09]}><boxGeometry args={[length,4.5,0.18]} /><meshStandardMaterial color="#422c28" /></mesh>
+    {Array.from({length: Math.floor(length/0.38)}, (_,i) => <mesh key={i} position={[-length/2+0.19+i*0.38,2.25,0.035]}>
+      <boxGeometry args={[0.065,4.5,0.07]} /><meshStandardMaterial color="#624336" /></mesh>)}
+    {[-0.34,0.34].map(f => <group key={f} position={[f*length,2.7,0.12]}>
+      <mesh><boxGeometry args={[0.12,0.95,0.1]} /><meshBasicMaterial color="#ffce84" /></mesh>
+      <pointLight color="#ffad61" intensity={4} distance={3.5} decay={2} />
+    </group>)}
+    {sign && sign !== "EXIT" && <group position={[0,1.05,0.33]}>
+      <mesh><boxGeometry args={[length*0.48,1.9,0.48]} /><meshStandardMaterial color="#503830" /></mesh>
+      <mesh position={[0,0.96,0]}><boxGeometry args={[length*0.5,0.1,0.68]} /><meshStandardMaterial color="#d5bc99" /></mesh>
+      <mesh position={[0,0.84,0.26]}><boxGeometry args={[length*0.45,0.045,0.04]} /><meshBasicMaterial color="#ffd296" /></mesh>
+    </group>}
+    {sign === "EXIT" && <mesh position={[0,1.13,0.095]}><boxGeometry args={[1.18,2.26,0.09]} /><meshStandardMaterial color="#231e21" /></mesh>}
+    {sign && <group position={[0,2.5,0.14]}>
+      <mesh><boxGeometry args={[sign === "EXIT" ? 1 : Math.min(length*0.55,6),sign === "EXIT" ? 0.42 : 1.35,0.16]} /><meshStandardMaterial color="#241c21" /></mesh>
+      <SceneLabel text={sign} position={[0,0,0.1]} size={sign === "EXIT" ? 0.65 : 1.65} color={sign === "EXIT" ? "#82e8af" : "#ffe7bb"} />
+    </group>}
+  </group>;
+}
+
+function HallWalls({ width, depth, name }: {width:number; depth:number; name:string}) {
+  return <>
+    <HallWall length={width} position={[width/2,0,0]} rotation={0} sign={name} />
+    <HallWall length={depth} position={[0,0,depth/2]} rotation={Math.PI/2} sign="EXIT" />
+    <HallWall length={depth} position={[width,0,depth/2]} rotation={-Math.PI/2} />
+  </>;
+}
+
+function HallCarpet({ width, depth }: { width: number; depth: number }) {
+  const { gl } = useThree();
+  const pattern = useMemo(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 512;
+    const context = canvas.getContext("2d");
+    if (context) {
+      for (let i = 0; i < 512; i += 4) {
+        context.fillStyle = "rgba(163,112,100,0.13)";
+        context.fillRect(i,0,1,512);
+        context.fillRect(0,i,512,1);
+        context.fillStyle = "#7c5248";
+        context.fillRect((i*73)%509,(i*41)%503,2,1);
+      }
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.anisotropy = gl.capabilities.getMaxAnisotropy();
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.generateMipmaps = true;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(Math.max(1, Math.round(width)), Math.max(1, Math.round(depth)));
+    return texture;
+  }, [width, depth, gl]);
+  useEffect(() => () => pattern.dispose(), [pattern]);
+
+  return <mesh position={[width / 2, 0.006, depth / 2]} rotation={[-Math.PI / 2, 0, 0]}>
+    <planeGeometry args={[width, depth]} />
+    <meshBasicMaterial map={pattern} transparent depthWrite={false} />
+  </mesh>;
+}
+
+function SceneLabel({ text, position, size, color = "#f8ddb3", flat = false }: {
+  text: string;
+  position: [number, number, number];
+  size: number;
+  color?: string;
+  flat?: boolean;
+}) {
+  const { gl } = useThree();
+  const texture = useMemo(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1024;
+    canvas.height = 256;
+    const context = canvas.getContext("2d");
+    if (context) {
+      context.font = "800 184px sans-serif";
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillStyle = color;
+      context.fillText(text.toUpperCase(), 512, 128, 1000);
+    }
+    const map = new THREE.CanvasTexture(canvas);
+    map.anisotropy = gl.capabilities.getMaxAnisotropy();
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.magFilter = THREE.LinearFilter;
+    map.generateMipmaps = true;
+    map.colorSpace = THREE.SRGBColorSpace;
+    return map;
+  }, [text, color, gl]);
+  useEffect(() => () => texture.dispose(), [texture]);
+  return <mesh position={position} rotation={flat ? [-Math.PI / 2, 0, 0] : undefined}>
+    <planeGeometry args={[size * 2.7, size * 0.5]} />
+    <meshBasicMaterial map={texture} transparent depthWrite={false} toneMapped={false} />
+  </mesh>;
+}
+
 // ─── Main scene component (exported) ─────────────────────────────────────────
 
 export default function DineFloorScene({
   floors = [],
   activeFloorId,
-  onSwitchFloor,
+  sectionFloorId,
+  recommendedTableIds,
+  blockedTableIds,
   viewMode = "single_block",
   floor,
   getOccupancy,
-  prefix,
   hoveredTableId,
   selectedTableId,
   isEditorMode,
@@ -1833,10 +1447,10 @@ export default function DineFloorScene({
   setIsDragging,
 }: SceneProps) {
   // Ensure we have a valid floors list
-  const allFloors = floors.length > 0 ? floors : [floor];
+  const allFloors = useMemo(() => floors.length > 0 ? floors : [floor], [floors, floor]);
   const curActiveFloorId = activeFloorId || floor.id;
   const activeFloor = allFloors.find((f) => f.id === curActiveFloorId) || allFloors[0] || floor;
-  const theme = THEMES[activeFloor.theme as keyof typeof THEMES] || THEMES.city_daylight;
+  const theme = THEMES[activeFloor.theme as keyof typeof THEMES] || THEMES.dark_modern;
 
   const isAvenue = viewMode === "avenue" && allFloors.length > 1;
   const displayFloors = isAvenue ? allFloors : [activeFloor];
@@ -1845,16 +1459,11 @@ export default function DineFloorScene({
   const [draggingTableId, setDraggingTableId] = useState<number | null>(null);
   const [draggingDecorIndex, setDraggingDecorIndex] = useState<number | null>(null);
   const [draggingWallIndex, setDraggingWallIndex] = useState<number | null>(null);
-  const [selectedWallIndex, setSelectedWallIndex] = useState<number | null>(null);
+  const [wallSelection, setWallSelection] = useState<{ floorId: string; index: number } | null>(null);
+  const selectedWallIndex = wallSelection?.floorId === activeFloor.id && wallSelection.index < activeFloor.walls.length ? wallSelection.index : null;
+  const setSelectedWallIndex = (index: number | null) => setWallSelection(index === null ? null : { floorId: activeFloor.id, index });
   const [hoveredWallIndex, setHoveredWallIndex] = useState<number | null>(null);
   const wallDragOffsetRef = useRef<{ dx: number; dz: number }>({ dx: 0, dz: 0 });
-
-  // Auto-cleanup selected wall if wall deleted or floor switched
-  useEffect(() => {
-    if (selectedWallIndex !== null && selectedWallIndex >= (activeFloor.walls?.length || 0)) {
-      setSelectedWallIndex(null);
-    }
-  }, [activeFloor.walls?.length, selectedWallIndex]);
 
   // Compute horizontal offsets so floors sit side-by-side if in avenue mode
   const floorOffsets = useMemo(() => {
@@ -2095,7 +1704,7 @@ export default function DineFloorScene({
 
   const handleStartDrag = useCallback(
     (id: number) => {
-      setSelectedWallIndex(null);
+      setWallSelection(null);
       setIsDragging(true);
       setDraggingTableId(id);
     },
@@ -2129,25 +1738,30 @@ export default function DineFloorScene({
       />
 
       {/* 4-Sided Roads & Surrounding City Environment (Matching reference image) */}
-      <CityRoadsEnvironment3D
+      {activeFloor.theme !== "dark_modern" && <CityRoadsEnvironment3D
         curX={isAvenue ? 0 : 0}
         curW={isAvenue ? totalWidth : activeFloor.room_width}
         curD={maxDepth}
-      />
+      />}
 
       {/* Render each Floor Square Plot (active floor in center, or adjacent floors if in avenue mode) */}
       {displayFloors.map((floorItem, fIdx) => {
         const isActive = floorItem.id === curActiveFloorId;
+        const dimmed = !!sectionFloorId && floorItem.id !== sectionFloorId && !isEditorMode;
+        const palette = THEMES[floorItem.theme] ?? THEMES.dark_modern;
+        const theme = dimmed ? {
+          ...palette, wall: "#241e29", wallCap: "#3b2e33", wallBase: "#16131c",
+        } : palette;
         const offsetX = floorOffsets[fIdx] ?? 0;
         const W = floorItem.room_width;
         const D = floorItem.room_depth;
         const doorWidth = Math.min(3.6, W * 0.35);
-        const doorStart = (W - doorWidth) / 2;
+
 
         return (
           <group key={floorItem.id} position={[offsetX, 0, 0]}>
             {/* Connecting Garden Walkway to next floor (if in avenue mode and another floor follows) */}
-            {isAvenue && fIdx < displayFloors.length - 1 && (
+            {isAvenue && floorItem.theme !== "dark_modern" && fIdx < displayFloors.length - 1 && (
               <group position={[W, 0, D * 0.5]}>
                 {/* Paved flagstone walkway between the two square buildings */}
                 <mesh position={[6.0, 0.02, 0]} receiveShadow>
@@ -2173,53 +1787,12 @@ export default function DineFloorScene({
               </group>
             )}
 
-            {/* Inactive floor click-catcher to switch floor (when in avenue mode) */}
-            {!isActive && (
-              <mesh
-                position={[W / 2, 0.5, D / 2]}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSwitchFloor?.(floorItem.id);
-                }}
-              >
-                <boxGeometry args={[W + 2, 2, D + 2]} />
-                <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-              </mesh>
-            )}
-
-            {/* Floor Headline Badge */}
-            {isAvenue && (
-              <Html
-                key={`floor-badge-${floorItem.id}`}
-                position={[W / 2, 3.2, D / 2]}
-                center
-                distanceFactor={18}
-                style={{ pointerEvents: isActive ? "none" : "auto" }}
-              >
-                {isActive ? (
-                  <div className="px-3 py-1 rounded-full bg-slate-950/90 border border-indigo-500/60 text-indigo-200 font-bold text-[10px] shadow-2xl backdrop-blur-md select-none flex items-center gap-1.5 whitespace-nowrap">
-                    <span className="w-2 h-2 rounded-full bg-indigo-400 animate-ping" />
-                    <span>📍 {floorItem.name} (Active Floor)</span>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onSwitchFloor?.(floorItem.id)}
-                    className="px-3 py-1 rounded-full bg-slate-900/95 border border-indigo-500/50 hover:border-indigo-400 text-white font-bold text-[10px] shadow-2xl backdrop-blur-md cursor-pointer transition-all hover:scale-105 flex items-center gap-1.5 whitespace-nowrap"
-                  >
-                    <span className="w-2 h-2 rounded-full bg-indigo-400" />
-                    <span>🏢 {floorItem.name} • {floorItem.tables.length} Tables (Click to Switch)</span>
-                  </button>
-                )}
-              </Html>
-            )}
-
             {/* Square Floor Limestone Plane */}
             <mesh
               position={[W / 2, 0, D / 2]}
               rotation={[-Math.PI / 2, 0, 0]}
               receiveShadow
-              onPointerDown={(e) => {
+              onPointerDown={() => {
                 if (isActive && isEditorMode) {
                   setSelectedWallIndex(null);
                 }
@@ -2227,46 +1800,28 @@ export default function DineFloorScene({
             >
               <planeGeometry args={[W, D, 16, 16]} />
               <meshStandardMaterial
-                color={theme.floor}
+                color={dimmed ? "#16141b" : theme.floor}
                 roughness={0.9}
                 opacity={isActive ? 1.0 : 0.85}
               />
             </mesh>
 
-            {/* Floor tile grid seam markings */}
-            <gridHelper
-              args={[Math.max(W, D), Math.max(W, D), theme.floorLine, theme.floorLine]}
-              position={[W / 2, 0.005, D / 2]}
-            />
-
-            {/* Architectural Outer Perimeter Walls (North wall high, South wall cutaway entrance) */}
-            <PerimeterWalls
-              width={W}
-              depth={D}
-              wallColor={theme.wall}
-              capColor={theme.wallCap || "#c5bcab"}
-              baseColor={theme.wallBase || "#beb5a2"}
-            />
-
-            {/* Back Wall Branding Sign */}
-            <BackWallBranding3D
-              width={W}
-              prefix={prefix}
-              floorName={floorItem.name}
-            />
+            {floorItem.theme === "dark_modern" && <HallCarpet width={W} depth={D} />}
+            {isEditorMode && <gridHelper args={[Math.min(W,D), Math.ceil(Math.min(W,D)), theme.floorLine, theme.floorLine]} position={[W/2,0.012,D/2]} />}
+            <HallWalls width={W} depth={D} name={floorItem.id === "ground" && /^ground floor/i.test(floorItem.name) ? (floorItem.tables[0]?.section?.replace(/^ground$/i, "Main Dining") || "Main Dining") : floorItem.name} />
+            {[1.4, W - 1.4].map(x => <mesh key={x} position={[x,0.018,D/2]}>
+              <boxGeometry args={[0.035,0.016,D-1]} /><meshBasicMaterial color="#d4a373" />
+            </mesh>)}
 
             {/* Front Entrance Portal (Welcome Mat, Glass Doors, Canopy) */}
-            <EntrancePortal3D
-              doorStart={doorStart}
-              doorWidth={doorWidth}
-              depth={D}
-              wallColor={theme.wall}
-            />
+            <mesh position={[W/2,0.025,D-0.35]}>
+              <boxGeometry args={[doorWidth,0.04,0.55]} /><meshStandardMaterial color="#ad8966" />
+            </mesh>
 
             {/* Front Reception & Billing Counter Setup (if enabled) */}
             {floorItem.hasEntranceCounter !== false && (
               <HostBillingCounter3D
-                position={[Math.max(2.4, doorStart - 2.8), 0, D - 2.0]}
+                position={[2.4, 0, D - 1.4]}
                 rotation={0}
               />
             )}
@@ -2527,58 +2082,28 @@ export default function DineFloorScene({
 
             {/* Tables */}
             {/* Tables (Strictly contained inside the building perimeter) */}
-            {isActive
-              ? floorItem.tables.map((tbl) => {
+            {floorItem.tables.map((tbl) => {
                 const occ = getOccupancy(tbl.id, tbl.capacity);
                 const isDraggingThisTable = isDragging && draggingTableId === tbl.id;
-
-                // Defensive boundary clamp: ensure NO table is ever rendered outside the room boundaries!
-                const safeX = Math.max(3.2, Math.min(W - 3.2, tbl.x));
-                const safeZ = Math.max(3.2, Math.min(D - 5.0, tbl.z));
-                const safeTable = tbl.x !== safeX || tbl.z !== safeZ ? { ...tbl, x: safeX, z: safeZ } : tbl;
 
                 return (
                   <DineTable3D
                     key={tbl.id}
-                    table={safeTable}
+                    table={tbl}
                     occupancy={occ}
-                    prefix={prefix}
+                    recommended={recommendedTableIds.has(tbl.id)}
+                    blocked={blockedTableIds.has(tbl.id)}
+                    dimmed={dimmed}
                     isHovered={hoveredTableId === tbl.id}
                     isSelected={selectedTableId === tbl.id}
                     isDraggingThis={isDraggingThisTable}
-                    isEditorMode={isEditorMode}
+                    isEditorMode={isEditorMode && isActive}
                     onTableClick={onTableClick}
                     onTableHover={onTableHover}
                     onStartDrag={handleStartDrag}
                     onUpdateTable={onUpdateTable}
                     onDeleteTable={onDeleteTable}
                   />
-                );
-              })
-              : floorItem.tables.map((tbl) => {
-                const { tableW, tableD, isRound } = getTableDimensions(
-                  tbl.capacity,
-                  tbl.shape,
-                  tbl.width,
-                  tbl.depth
-                );
-                const safeX = Math.max(3.2, Math.min(W - 3.2, tbl.x));
-                const safeZ = Math.max(3.2, Math.min(D - 5.0, tbl.z));
-                return (
-                  <group key={tbl.id} position={[safeX, 0, safeZ]}>
-                    <mesh position={[0, 0.76, 0]} castShadow>
-                      {isRound ? (
-                        <cylinderGeometry args={[tableW / 2, tableW / 2, 0.08, 16]} />
-                      ) : (
-                        <boxGeometry args={[tableW, 0.08, tableD]} />
-                      )}
-                      <meshStandardMaterial color="#b88654" roughness={0.7} />
-                    </mesh>
-                    <mesh position={[0, 0.38, 0]}>
-                      <cylinderGeometry args={[0.07, 0.09, 0.76, 8]} />
-                      <meshStandardMaterial color="#334155" />
-                    </mesh>
-                  </group>
                 );
               })}
           </group>

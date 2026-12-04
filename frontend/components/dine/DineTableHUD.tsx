@@ -1,33 +1,25 @@
 "use client";
 
-import React, { useRef, useState, useEffect } from "react";
-import {
-  Check,
-  FastForward,
-  Link2,
-  Users,
-  Clock,
-  AlertTriangle,
-  X,
-  ClipboardList,
-  Sparkles,
-  ChevronRight,
-  CreditCard,
-  Edit2,
-} from "lucide-react";
+import React from "react";
+import { Check, Clock, Edit2, Link2, X } from "lucide-react";
 import { ServingToken, WaitingToken, TableConfig } from "@/types/api";
 import { TableOccupancy, getTokenPax } from "./hooks/use3DTableState";
 
 interface Props {
   tableId: number;
   tables: TableConfig[];
-  tableTokensMap: Map<number, ServingToken[]>;
   getOccupancy: (tableId: number, capacity: number) => TableOccupancy;
   waitingTokens: WaitingToken[];
   prefix: string;
-  anchorPos: { x: number; y: number };
+  onAssignTable: (table: TableConfig) => void;
+  onWalkIn: (tableId: number) => void;
+  skippedToken?: WaitingToken;
+  onRecall: (tokenNumber: number) => void;
   isReadOnly: boolean;
   isPaused: boolean;
+  isBlocked: boolean;
+  canEditLayout: boolean;
+  sectionName?: string;
   onFreeTable: (tableId: number, tableName: string) => void;
   onFreeSingleParty: (token: ServingToken, tableId: number, tableName: string) => void;
   onSkipTable: (tableId: number) => void;
@@ -40,32 +32,24 @@ interface Props {
   onClose: () => void;
 }
 
-function ElapsedBadge({ mins, isLingering, isExtended }: { mins: number; isLingering: boolean; isExtended: boolean }) {
-  if (mins === 0) return null;
-  return (
-    <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
-      isLingering
-        ? "bg-red-500/20 text-red-300 border border-red-500/30 animate-pulse"
-        : isExtended
-          ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-          : "bg-white/10 text-slate-300 border border-white/10"
-    }`}>
-      <Clock size={9} />
-      {mins}m
-    </span>
-  );
-}
+const actionClass = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/15 px-2.5 text-xs font-medium text-zinc-100 hover:bg-white/10 disabled:opacity-45";
+const primaryClass = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-indigo-500 px-3 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-45";
 
 export default function DineTableHUD({
   tableId,
   tables,
-  tableTokensMap,
   getOccupancy,
   waitingTokens,
   prefix,
-  anchorPos,
+  onAssignTable,
+  onWalkIn,
+  skippedToken,
+  onRecall,
   isReadOnly,
   isPaused,
+  isBlocked,
+  canEditLayout,
+  sectionName,
   onFreeTable,
   onFreeSingleParty,
   onSkipTable,
@@ -80,375 +64,135 @@ export default function DineTableHUD({
   const table = tables.find((t) => t.id === tableId);
   if (!table) return null;
 
-  const occ = getOccupancy(tableId, table.capacity);
   const {
-    tokens,
-    seatedPax,
-    spareSeats,
-    isVacant,
-    isShared,
-    isMerged,
-    primaryToken,
-    elapsedMins,
-    isLingering,
-    isExtended,
-    isPartiallyOccupied,
-    tokenTables,
-  } = occ;
+    tokens, seatedPax, spareSeats, isVacant, isShared, isMerged, primaryToken,
+    elapsedMins, isLingering, isExtended, isPartiallyOccupied, tokenTables,
+  } = getOccupancy(tableId, table.capacity);
 
   const tableName = table.name || `Table ${table.id}`;
-
-  // Best match waiting token that fits
-  const bestMatchToken = waitingTokens.find(
-    (w) => getTokenPax(w) <= table.capacity
-  );
-
-  // Fit for spare seat share
-  const shareMatchToken = isPartiallyOccupied && !isShared
-    ? waitingTokens.find((w) => getTokenPax(w) <= spareSeats)
-    : null;
-
-  const [isMobile, setIsMobile] = useState(false);
-
-  useEffect(() => {
-    const checkMobile = () => {
-      setIsMobile(typeof window !== "undefined" && window.innerWidth < 640);
-    };
-    checkMobile();
-    window.addEventListener("resize", checkMobile);
-    return () => window.removeEventListener("resize", checkMobile);
-  }, []);
-
-  // Smart screen-edge clamping
-  const LEFT_OFFSET = 16;
-  const TOP_OFFSET = 16;
-  const HUD_W = 310;
-  const HUD_H = 380;
-  const winW = typeof window !== "undefined" ? window.innerWidth : 1200;
-  const winH = typeof window !== "undefined" ? window.innerHeight : 800;
-
-  const left = Math.max(16, Math.min(anchorPos.x + LEFT_OFFSET, winW - HUD_W - 16));
-  const top = Math.max(50, Math.min(anchorPos.y - TOP_OFFSET, winH - HUD_H - 16));
+  const section = sectionName && sectionName !== "Ground Floor" ? sectionName : table.section || "Main Dining";
+  const bestMatch = waitingTokens.find(token => getTokenPax(token) <= table.capacity);
+  const shareMatch = isPartiallyOccupied && !isShared
+    ? waitingTokens.find(token => getTokenPax(token) <= spareSeats)
+    : undefined;
+  const status = isVacant ? (isBlocked ? "Unavailable" : "Ready")
+    : isLingering ? "Lingering" : isShared ? "Shared" : "Occupied";
+  const statusColor = isBlocked || isLingering ? "text-amber-300"
+    : isVacant ? "text-emerald-300" : "text-zinc-300";
 
   return (
-    <div
-      className={`fixed z-50 pointer-events-auto transition-all ${
-        isMobile
-          ? "inset-x-3 bottom-10 max-w-sm mx-auto animate-in slide-in-from-bottom-4 duration-200"
-          : "animate-in fade-in zoom-in-95 duration-150"
-      }`}
-      style={isMobile ? undefined : { left, top, width: HUD_W }}
-    >
-      <div className="bg-slate-900/95 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl overflow-hidden ring-1 ring-black/40 max-h-[82vh] overflow-y-auto">
-        {/* ── Header ─────────────────────────────────────────── */}
-        <div className={`px-4 pt-4 pb-3 border-b border-white/5 ${
-          isLingering
-            ? "bg-red-500/10"
-            : isShared
-              ? "bg-teal-500/10"
-              : isVacant
-                ? "bg-emerald-500/10"
-                : "bg-indigo-500/10"
-        }`}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={(e) => { onOpenCapacityEdit(table, e); onClose(); }}
-                  disabled={isReadOnly}
-                  title={isReadOnly ? undefined : "Click to edit table name and details"}
-                  className="flex items-center gap-1.5 text-[13px] font-black text-white tracking-tight hover:text-indigo-400 transition-colors cursor-pointer group/hudname text-left"
-                >
-                  <span>{tableName}</span>
-                  {!isReadOnly && (
-                    <Edit2
-                      size={10.5}
-                      className="text-slate-400 group-hover/hudname:text-indigo-400 opacity-60 group-hover/hudname:opacity-100 transition-opacity shrink-0"
-                    />
-                  )}
-                </button>
-                {isLingering && (
-                  <span className="flex items-center gap-1 text-[10px] font-bold text-red-300 bg-red-500/20 border border-red-500/30 px-1.5 py-0.5 rounded-full animate-pulse">
-                    <AlertTriangle size={9} />
-                    LINGERING
-                  </span>
-                )}
-                {isShared && (
-                  <span className="text-[10px] font-bold text-teal-300 bg-teal-500/20 border border-teal-500/30 px-1.5 py-0.5 rounded-full">
-                    🤝 Shared
-                  </span>
-                )}
-                {isMerged && (
-                  <span className="text-[10px] font-bold text-slate-300 bg-white/10 border border-white/10 px-1.5 py-0.5 rounded-full">
-                    🔗 {tokenTables.map((id) => `T${id}`).join("+")}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2 mt-0.5">
-                <span className={`flex items-center gap-1 text-[11px] font-semibold ${
-                  isVacant ? "text-emerald-400" : "text-slate-400"
-                }`}>
-                  <Users size={10} />
-                  {isVacant ? `0 / ${table.capacity}p` : `${seatedPax} / ${table.capacity}p`}
-                </span>
-                {!isVacant && (
-                  <ElapsedBadge mins={elapsedMins} isLingering={isLingering} isExtended={isExtended} />
-                )}
-                {isPartiallyOccupied && !isShared && (
-                  <span className="text-[10px] font-bold text-teal-400">
-                    +{spareSeats} seat free
-                  </span>
-                )}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-8 h-8 -mr-1 -mt-1 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
-              title="Close details"
-            >
-              <X size={15} />
-            </button>
+    <section aria-label={`${tableName} details`}
+      className="pointer-events-auto flex max-h-full min-h-0 w-full flex-col overflow-hidden rounded-xl border border-white/15 bg-[#181a1f] text-zinc-100 shadow-xl sm:w-[27rem]">
+      <header className="flex shrink-0 items-start gap-2 border-b border-white/10 px-3 py-2.5">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <h3 className="truncate text-sm font-semibold">{tableName}</h3>
+            <span role="status" className={`shrink-0 text-xs font-medium ${statusColor}`}>{status}</span>
           </div>
+          <p className="mt-0.5 truncate text-xs text-zinc-400">
+            {section} · {isVacant ? `${table.capacity} seats` : `${seatedPax}/${table.capacity} seats`}
+            {isMerged && ` · Joined ${tokenTables.map(id => `T${id}`).join(" + ")}`}
+          </p>
         </div>
+        {canEditLayout && !isReadOnly && (
+          <button type="button" aria-label="Edit table details" title="Edit table details"
+            onClick={(event) => { onOpenCapacityEdit(table, event); onClose(); }}
+            className="grid size-8 shrink-0 place-items-center rounded-md text-zinc-400 hover:bg-white/10 hover:text-white">
+            <Edit2 size={14} />
+          </button>
+        )}
+        <button type="button" aria-label="Close table details" onClick={onClose}
+          className="grid size-8 shrink-0 place-items-center rounded-md text-zinc-400 hover:bg-white/10 hover:text-white">
+          <X size={16} />
+        </button>
+      </header>
 
-        {/* ── Body ────────────────────────────────────────────── */}
-        <div className="px-4 py-3 flex flex-col gap-3">
-          {/* VACANT TABLE */}
-          {isVacant && (
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-2 text-emerald-400">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="text-[12px] font-bold">Available · Seats {table.capacity} guests</span>
-              </div>
-
-              {waitingTokens.length > 0 && !isReadOnly && (
-                <div className="flex flex-col gap-1.5">
-                  {bestMatchToken && (
-                    <button
-                      type="button"
-                      onClick={() => { onSeatNext(tableId, table.capacity); onClose(); }}
-                      disabled={isPaused}
-                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold transition-all disabled:opacity-50 cursor-pointer"
-                    >
-                      <span className="flex items-center gap-1.5">
-                        <Sparkles size={11} />
-                        Seat #{prefix}{bestMatchToken.token_number} ({getTokenPax(bestMatchToken)}p)
-                      </span>
-                      <ChevronRight size={12} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => { if (bestMatchToken) onOpenAssignModal(bestMatchToken); onClose(); }}
-                    disabled={isPaused || !bestMatchToken}
-                    className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-slate-300 text-[11px] font-semibold transition-all disabled:opacity-40 cursor-pointer"
-                  >
-                    <ClipboardList size={11} />
-                    Choose from Waitlist ({waitingTokens.length})
-                  </button>
-                </div>
-              )}
-
-              {waitingTokens.length === 0 && (
-                <div className="text-[11px] text-slate-500 text-center py-2">
-                  No parties waiting
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* SHARED TABLE — multiple parties */}
-          {isShared && !isVacant && (
-            <div className="flex flex-col gap-1.5">
-              <div className="text-[11px] font-bold text-teal-400 mb-0.5">
-                {tokens.length} Parties Seated
-              </div>
-              {tokens.map((t) => (
-                <div
-                  key={t.id || t.token_number}
-                  className="flex items-center justify-between p-2.5 rounded-xl bg-white/5 border border-white/5"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[12px] font-black text-white">
-                        #{prefix}{t.token_number}
-                      </span>
-                      <span className="text-[11px] text-slate-400 truncate">
-                        {t.customer_name || "Guest"}
-                      </span>
-                      <span className="text-[10px] font-bold text-slate-400 bg-white/10 px-1 rounded">
-                        {getTokenPax(t)}p
-                      </span>
-                    </div>
-                  </div>
-                  {!isReadOnly && (
-                    <button
-                      type="button"
-                      onClick={() => { onFreeSingleParty(t, tableId, tableName); onClose(); }}
-                      className="text-[10px] font-bold px-2 py-1 rounded-lg text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 hover:bg-emerald-500/20 transition-colors shrink-0 cursor-pointer"
-                    >
-                      Free
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* SINGLE OCCUPIED TABLE */}
-          {!isShared && !isVacant && primaryToken && (
-            <div className="flex flex-col gap-2">
-              {/* Token info */}
-              <div className="p-3 rounded-xl bg-white/5 border border-white/5">
-                <div className="text-[24px] font-black text-white leading-none mb-1">
-                  <span className="text-slate-500 font-semibold text-base">{prefix}</span>
-                  {primaryToken.token_number}
-                </div>
-                <div className="text-[12px] text-slate-300 font-medium">
-                  {primaryToken.customer_name || "Guest"}
-                </div>
-                {primaryToken.customer_phone && (
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    {primaryToken.customer_phone}
-                  </div>
-                )}
-                <div className="flex items-center gap-2 mt-2 flex-wrap">
-                  <span className="flex items-center gap-1 text-[10px] font-bold text-slate-400 bg-white/10 px-1.5 py-0.5 rounded">
-                    <Users size={9} />
-                    {seatedPax}p
-                  </span>
-                  <ElapsedBadge mins={elapsedMins} isLingering={isLingering} isExtended={isExtended} />
-                  {primaryToken.payment_status === "unpaid" && (
-                    <span className="flex items-center gap-1 text-[10px] font-bold text-amber-300 bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 rounded-full animate-pulse">
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                      Unpaid
+      {!isVacant && (
+        <ul className="min-h-0 divide-y divide-white/10 overflow-y-auto overscroll-contain px-3">
+          {tokens.map(token => (
+            <li key={token.id || token.token_number} className="flex min-w-0 items-center gap-2 py-2">
+              <span className="shrink-0 rounded bg-white/10 px-1.5 py-1 text-xs font-semibold tabular-nums">
+                #{prefix}{token.token_number}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium" title={token.customer_name || undefined}>{token.customer_name || "Guest"}</p>
+                <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-zinc-400">
+                  <span>{getTokenPax(token)} guests</span>
+                  {token.customer_phone && <span>{token.customer_phone}</span>}
+                  {token === primaryToken && elapsedMins > 0 && (
+                    <span className={`inline-flex items-center gap-1 ${isExtended || isLingering ? "text-amber-300" : ""}`}>
+                      <Clock size={11} /> {elapsedMins}m
                     </span>
                   )}
-                  {primaryToken.payment_status === "paid" && (
-                    <span className="flex items-center gap-1 text-[10px] font-bold text-emerald-300 bg-emerald-500/20 border border-emerald-500/40 px-1.5 py-0.5 rounded-full">
-                      <Check size={9} strokeWidth={2.5} />
-                      Paid
+                  {token.payment_status && token.payment_status !== "pending" && (
+                    <span className={token.payment_status === "paid" ? "text-emerald-300" : "text-amber-300"}>
+                      {token.payment_status === "paid" ? "Paid" : "Unpaid"}
                     </span>
                   )}
-                  {isMerged && (
-                    <span className="flex items-center gap-1 text-[10px] font-bold text-slate-400 bg-white/10 px-1.5 py-0.5 rounded">
-                      <Link2 size={9} />
-                      {tokenTables.map((id) => `T${id}`).join("+")}
-                    </span>
-                  )}
-                </div>
+                </p>
               </div>
-
-              {/* Spare seat share prompt */}
-              {isPartiallyOccupied && shareMatchToken && !isReadOnly && (
-                <div className="p-2.5 rounded-xl bg-teal-500/10 border border-teal-500/20">
-                  <div className="text-[11px] font-bold text-teal-300 mb-1.5">
-                    ⚡ {spareSeats} spare seat{spareSeats > 1 ? "s" : ""} — Share with next party?
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => { onOpenAssignModal(shareMatchToken); onClose(); }}
-                    disabled={isPaused}
-                    className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold transition-all disabled:opacity-50 cursor-pointer"
-                  >
-                    Share Table with #{prefix}{shareMatchToken.token_number} ({getTokenPax(shareMatchToken)}p)
-                  </button>
-                </div>
+              {isShared && !isReadOnly && (
+                <button type="button" aria-label={`Free party ${prefix}${token.token_number}`} className={actionClass}
+                  onClick={() => { onFreeSingleParty(token, tableId, tableName); onClose(); }}>
+                  Free party
+                </button>
               )}
-            </div>
-          )}
-        </div>
+            </li>
+          ))}
+        </ul>
+      )}
 
-        {/* ── Action Footer ─────────────────────────────────────── */}
-        {!isVacant && !isReadOnly && (
-          <div className="px-4 pb-4 flex flex-col gap-2">
-            <div className="border-t border-white/5 pt-3 flex items-center gap-2">
-              {/* Skip */}
-              <button
-                type="button"
-                onClick={() => { onSkipTable(tableId); onClose(); }}
-                disabled={isPaused}
-                title={isPaused ? "Queue is paused" : "Skip current token"}
-                className="flex-1 flex items-center justify-center gap-1.5 h-8 rounded-xl bg-white/10 hover:bg-white/15 text-slate-300 text-[11px] font-semibold transition-all disabled:opacity-40 cursor-pointer"
-              >
-                <FastForward size={11} />
+      {!isReadOnly && (!isVacant || !isBlocked || skippedToken) && (
+        <footer className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-white/10 p-2.5">
+          {isVacant && !isBlocked && (
+            <>
+              <button type="button" disabled={isPaused} className={primaryClass} onClick={() => onAssignTable(table)}>Assign customer</button>
+              <button type="button" disabled={isPaused} className={actionClass} onClick={() => onWalkIn(tableId)}>Walk-in</button>
+              {bestMatch && (
+                <button type="button" disabled={isPaused} className={actionClass}
+                  onClick={() => { onSeatNext(tableId, table.capacity); onClose(); }}>
+                  Seat next #{prefix}{bestMatch.token_number}
+                </button>
+              )}
+            </>
+          )}
+          {skippedToken && (
+            <button type="button" disabled={isPaused} className={actionClass} onClick={() => onRecall(skippedToken.token_number)}>
+              Recall #{prefix}{skippedToken.token_number}
+            </button>
+          )}
+          {!isVacant && (
+            <>
+              <button type="button" className={primaryClass} onClick={() => { onFreeTable(tableId, tableName); onClose(); }}>
+                <Check size={14} /> {isMerged ? "Free joined" : "Free table"}
+              </button>
+              {primaryToken && onUpdatePaymentStatus && (
+                <button type="button" disabled={isPaused} className={actionClass} onClick={() => {
+                  void onUpdatePaymentStatus(primaryToken.id, primaryToken.payment_status === "paid" ? "unpaid" : "paid");
+                }}>
+                  {primaryToken.payment_status === "paid" ? "Mark unpaid" : "Mark paid"}
+                </button>
+              )}
+              <button type="button" disabled={isPaused} className={actionClass}
+                onClick={() => { onSkipTable(tableId); onClose(); }}>
                 Skip
               </button>
-
-              {/* Payment toggle */}
-              {primaryToken && onUpdatePaymentStatus && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = primaryToken.payment_status === "paid" ? "unpaid" : "paid";
-                    onUpdatePaymentStatus(primaryToken.id, next);
-                    onClose();
-                  }}
-                  disabled={isPaused}
-                  className={`flex-1 flex items-center justify-center gap-1 h-8 rounded-xl text-[11px] font-bold transition-all cursor-pointer truncate ${
-                    primaryToken.payment_status === "paid"
-                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/30"
-                      : "bg-amber-500 hover:bg-amber-600 text-slate-950 font-black shadow-xs"
-                  }`}
-                  title={primaryToken.payment_status === "paid" ? "Click to revert to Unpaid" : "Mark as Paid"}
-                >
-                  <CreditCard size={11} className="shrink-0" />
-                  <span className="truncate">{primaryToken.payment_status === "paid" ? "Paid ✓" : "Mark Paid"}</span>
-                </button>
-              )}
-
-              {/* Join extra table */}
               {vacantTables.length > 0 && !isShared && primaryToken && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onJoinTable(primaryToken, tableId, tableName);
-                    onClose();
-                  }}
-                  disabled={isPaused}
-                  className="w-8 h-8 flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/15 text-slate-300 transition-all shrink-0 disabled:opacity-40 cursor-pointer"
-                  title="Join another vacant table to this party"
-                >
-                  <Link2 size={12} />
+                <button type="button" disabled={isPaused} className={actionClass}
+                  onClick={() => { onJoinTable(primaryToken, tableId, tableName); onClose(); }}>
+                  <Link2 size={13} /> Join table
                 </button>
               )}
-
-              {/* Free / Clear table */}
-              <button
-                type="button"
-                onClick={() => { onFreeTable(tableId, tableName); onClose(); }}
-                className="flex-[1.4] flex items-center justify-center gap-1.5 h-8 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold shadow-sm shadow-indigo-500/20 transition-all cursor-pointer"
-              >
-                <Check size={12} strokeWidth={2.5} />
-                {isMerged ? "Free Joined" : "Free Table"}
-              </button>
-            </div>
-
-            {/* Edit table details */}
-            <button
-              type="button"
-              onClick={(e) => { onOpenCapacityEdit(table, e); onClose(); }}
-              className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[10px] font-semibold text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors cursor-pointer"
-            >
-              ✏️ Edit Table Details ({tableName}, {table.capacity}p)
-            </button>
-          </div>
-        )}
-
-        {isVacant && !isReadOnly && (
-          <div className="px-4 pb-4">
-            <button
-              type="button"
-              onClick={(e) => { onOpenCapacityEdit(table, e); onClose(); }}
-              className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[10px] font-semibold text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors cursor-pointer"
-            >
-              ✏️ Edit Table Details ({tableName}, {table.capacity}p)
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
+              {shareMatch && (
+                <button type="button" disabled={isPaused} className={actionClass}
+                  onClick={() => { onOpenAssignModal(shareMatch); onClose(); }}>
+                  Share with #{prefix}{shareMatch.token_number}
+                </button>
+              )}
+            </>
+          )}
+        </footer>
+      )}
+    </section>
   );
 }

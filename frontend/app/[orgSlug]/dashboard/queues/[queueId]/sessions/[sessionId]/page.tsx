@@ -98,6 +98,24 @@ const QD_STYLES = `
     scrollbar-width: none !important;
   }
 
+  .qd-session-content {
+    scrollbar-gutter: stable;
+    overscroll-behavior-y: contain;
+    overflow-anchor: none;
+  }
+  .qd-session-content::-webkit-scrollbar {
+    width: 12px;
+  }
+  .qd-session-content::-webkit-scrollbar-track {
+    background: rgb(148 163 184 / 0.12);
+  }
+  .qd-session-content::-webkit-scrollbar-thumb {
+    background: rgb(100 116 139 / 0.65);
+    background-clip: padding-box;
+    border: 2px solid transparent;
+    border-radius: 8px;
+  }
+
   /* ── Sidebar ── */
   .qd-sidebar {
     display: flex;
@@ -378,7 +396,7 @@ export default function QueueDetailPage({ params }: PageProps) {
     const canConfigureQueue = canManageQueue && !isStaff;
     const { toast } = useToast();
     const tz = useBranchTimezone();
-    const { branchType: ctxBranchType, loading: ctxBranchLoading, is3DViewEnabled } = useBranch();
+    const { branchType: ctxBranchType, loading: ctxBranchLoading } = useBranch();
 
     const handleNewCustomer = useCallback((data: import("@/lib/websocket").NewCustomerEvent) => {
         sonnerToast.custom((t) => (
@@ -592,6 +610,22 @@ export default function QueueDetailPage({ params }: PageProps) {
     }, []);
 
     const [activeSection, setActiveSection] = useState<ActiveSection>("queues");
+    const sessionContentRef = useRef<HTMLDivElement>(null);
+    const scrollContentToTop = useCallback(() => {
+        if (sessionContentRef.current) sessionContentRef.current.scrollTop = 0;
+        lastScrollY.current = 0;
+        setIsScrollingDown(false);
+    }, []);
+
+    React.useLayoutEffect(() => {
+        scrollContentToTop();
+    }, [sessionId, scrollContentToTop]);
+
+    const openSection = (section: ActiveSection) => {
+        scrollContentToTop();
+        setActiveSection(section);
+    };
+
 
     // TV Pairing state
     const [pairingCodeInput, setPairingCodeInput] = useState("");
@@ -824,10 +858,10 @@ export default function QueueDetailPage({ params }: PageProps) {
     }, [isTodaySession, state?.recent_tokens, staticSessionTokens]);
 
     const dineTables: TableConfig[] = React.useMemo(() => {
-        if (Array.isArray(state?.table_config) && state.table_config.length > 0) {
+        if (Array.isArray(state?.table_config) && (state.table_config.length > 0 || state.floor_layout)) {
             return state.table_config;
         }
-        if (Array.isArray(initialQueue?.table_config) && initialQueue.table_config.length > 0) {
+        if (Array.isArray(initialQueue?.table_config) && (initialQueue.table_config.length > 0 || initialQueue.floor_layout)) {
             return initialQueue.table_config;
         }
         const count = Math.max(initialQueue?.service_lines || state?.service_lines || 1, 1);
@@ -837,7 +871,7 @@ export default function QueueDetailPage({ params }: PageProps) {
             capacity: 4,
             section: "Main Dining",
         }));
-    }, [state?.table_config, initialQueue?.table_config, initialQueue?.service_lines, state?.service_lines]);
+    }, [state?.table_config, initialQueue?.table_config, state?.floor_layout, initialQueue?.floor_layout, initialQueue?.service_lines, state?.service_lines]);
 
     const filteredWaiting = React.useMemo(() => {
         if (!effectiveWaitingTokens) return [];
@@ -1689,7 +1723,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                                     const isActiveItem = activeSection === item.id;
                                     const isResolvingFirstTwo = !isModeResolved && (item.id === "queues" || item.id === "waiting_list");
                                     return (
-                                        <button key={item.id} onClick={() => { setActiveSection(item.id); setMobileMenuOpen(false); }} className={`flex items-center gap-3 px-3 py-2 text-sm rounded-lg transition-all text-left ${isActiveItem ? "font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60" : "font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"}`}>
+                                        <button key={item.id} onClick={() => { openSection(item.id); setMobileMenuOpen(false); }} className={`flex items-center gap-3 px-3 py-2 text-sm rounded-lg transition-all text-left ${isActiveItem ? "font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60" : "font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"}`}>
                                             <span className={`flex-shrink-0 ${isActiveItem ? "text-indigo-600 dark:text-indigo-400" : "text-slate-400"}`}>
                                                 {isResolvingFirstTwo ? <span className="inline-block w-4 h-4 bg-slate-200 dark:bg-slate-700/60 rounded animate-pulse" /> : item.icon}
                                             </span>
@@ -1783,7 +1817,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                                 return (
                                     <button
                                         key={item.id}
-                                        onClick={() => setActiveSection(item.id)}
+                                        onClick={() => openSection(item.id)}
                                         title={sidebarCollapsed ? (isResolvingFirstTwo ? "Loading…" : item.label) : undefined}
                                         className={`flex items-center gap-3 py-2 text-sm rounded-lg transition-all text-left ${sidebarCollapsed ? "justify-center w-10 h-10 px-0" : "px-3 w-full"} ${isActiveItem
                                             ? "font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60"
@@ -1817,7 +1851,9 @@ export default function QueueDetailPage({ params }: PageProps) {
                 </aside>
 
                 {/* ── Main Content ──────────────────────────────────── */}
-                <div className={`bg-gray-50 dark:bg-transparent ${(!isModeResolved || isDineMode) ? "hide-scrollbar [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : ""}`} style={{ flex: 1, overflowY: "auto" }} onScroll={handleScroll}>
+                <div ref={sessionContentRef} role="region" aria-label="Queue session content" tabIndex={0}
+                    className="qd-session-content min-h-0 min-w-0 flex-1 overflow-y-auto bg-gray-50 dark:bg-transparent"
+                    onScroll={handleScroll}>
                     <div className="px-4 py-6 md:px-7 md:py-7 w-full" style={{ maxWidth: (!isModeResolved || isDineMode) ? "100%" : 1160, margin: "0 auto", display: "flex", flexDirection: "column", gap: 24 }}>
 
                         {/* ═══════════════════════════════════════════
@@ -1992,11 +2028,11 @@ export default function QueueDetailPage({ params }: PageProps) {
 
                                 {/* Main Layout (Full-width for Dine / Hotel queues or while resolving; 2-col for Counter queues) */}
                                 <div className={(!isModeResolved || isDineMode) 
-                                    ? "w-full flex flex-col gap-4 lg:h-[calc(100vh-theme(spacing.36))]" 
+                                    ? "w-full min-w-0 flex flex-col gap-4"
                                     : "grid grid-cols-1 lg:grid-cols-3 gap-5 lg:h-[calc(100vh-theme(spacing.36))]"
                                 }>
                                     {/* Left: Serving + Actions (Full width in Dine Mode or while resolving) */}
-                                    <div className={`${(!isModeResolved || isDineMode) ? "w-full flex-1 hide-scrollbar [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pr-0" : "lg:col-span-2 scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-slate-700 pr-1"} flex flex-col gap-4 lg:overflow-y-auto pb-4 relative`}>
+                                    <div className={`${(!isModeResolved || isDineMode) ? "w-full min-w-0" : "lg:col-span-2 lg:overflow-y-auto scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-slate-700 pr-1"} flex flex-col gap-4 pb-4 relative`}>
 
                                         {/* Hero – Now Serving, Dine Tables, or Service Lanes Grid */}
                                         {(() => {
@@ -2026,9 +2062,13 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                         prefix={state?.prefix ?? initialQueue?.prefix ?? ""}
                                                         onUpdate={refresh}
                                                         isPaused={(state?.is_paused ?? initialQueue?.is_paused) === true}
-                                                        isReadOnly={isReadOnly}
+                                                        isReadOnly={!canManageQueue || !isTodaySession || !isActive || state?.is_past_session === true || (!!state?.session_id && state.session_id !== sessionId)}
                                                         waitingTokens={effectiveWaitingTokens}
-                                                        is3DViewEnabled={is3DViewEnabled}
+                                                        branchSlug={orgSlug ?? ""}
+                                                        skippedTokens={effectiveSkippedTokens}
+                                                        onRecall={handleRecallFlow}
+                                                        sharedLayout={state?.floor_layout !== undefined ? state.floor_layout : initialQueue?.floor_layout}
+                                                        canEditLayout={canConfigureQueue && isTodaySession && isActive && state?.is_past_session !== true && (!state?.session_id || state.session_id === sessionId)}
                                                     />
                                                 );
                                             }

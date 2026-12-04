@@ -1,8 +1,10 @@
 "use client";
 
-import React, { Suspense, useState, useMemo, useRef, useEffect } from "react";
-import { Canvas, useThree } from "@react-three/fiber";
-import { MapControls } from "@react-three/drei";
+import React, { Suspense, useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback } from "react";
+import { Canvas, useFrame, useThree, type RootState } from "@react-three/fiber";
+import { OrbitControls } from "@react-three/drei";
+import { ACESFilmicToneMapping, Vector3 } from "three";
+import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import DineFloorScene from "./DineFloorScene";
 import { FloorLayout, FloorTable } from "./hooks/useFloorLayout";
 import { TableOccupancy } from "./hooks/use3DTableState";
@@ -13,7 +15,11 @@ interface Props {
   onSwitchFloor?: (id: string) => void;
   viewMode?: "single_block" | "avenue";
   cameraPreset?: "isometric" | "top_down" | "front";
-  cameraResetKey?: number;
+  focusTableId?: number;
+  sectionFloorId?: string;
+  recommendedTableIds: ReadonlySet<number>;
+  blockedTableIds: ReadonlySet<number>;
+  onContextLost: () => void;
   floor: FloorLayout;
   getOccupancy: (tableId: number, capacity: number) => TableOccupancy;
   prefix: string;
@@ -31,93 +37,63 @@ interface Props {
   onDeleteTable?: (tableId: number) => void;
 }
 
-function CameraController({
-  target,
-  camPos,
-  activeFloorId,
-  viewMode,
-  roomWidth,
-  roomDepth,
-  cameraPreset,
-  cameraResetKey,
-}: {
-  target: [number, number, number];
-  camPos: [number, number, number];
-  activeFloorId: string;
-  viewMode?: string;
-  roomWidth: number;
-  roomDepth: number;
-  cameraPreset?: string;
-  cameraResetKey?: number;
+function CameraController({ target, position, request, onContextLost }: {
+  target: Vector3;
+  position: Vector3;
+  request: string;
+  onContextLost: () => void;
 }) {
-  const { camera, size, controls } = useThree();
-  const prevRef = useRef({
-    floorId: activeFloorId,
-    viewMode,
-    roomWidth,
-    roomDepth,
-    preset: cameraPreset,
-    resetKey: cameraResetKey,
-    width: size.width,
-    height: size.height,
-  });
+  const { camera, controls, gl, invalidate, size } = useThree();
+  const orbit = controls as OrbitControlsImpl | null;
+  const destination = useRef({ target, position });
+  const moving = useRef(false);
+  const latest = useRef({ target, position });
+  useEffect(() => { latest.current = { target, position }; }, [target, position]);
 
   useEffect(() => {
-    const sizeChanged =
-      Math.abs(prevRef.current.width - size.width) > 60 ||
-      Math.abs(prevRef.current.height - size.height) > 60;
+    const next = latest.current;
+    const aspect = size.width / Math.max(1, size.height);
+    const scale = Math.max(1, Math.min(1.7, 1.2 / aspect));
+    destination.current = {
+      target: next.target,
+      position: next.position.clone().sub(next.target).multiplyScalar(scale).add(next.target),
+    };
+    moving.current = true;
+    invalidate();
+  }, [request, orbit, invalidate, size.width, size.height]);
 
-    if (
-      prevRef.current.floorId !== activeFloorId ||
-      prevRef.current.viewMode !== viewMode ||
-      prevRef.current.roomWidth !== roomWidth ||
-      prevRef.current.roomDepth !== roomDepth ||
-      prevRef.current.preset !== cameraPreset ||
-      prevRef.current.resetKey !== cameraResetKey ||
-      sizeChanged
-    ) {
-      prevRef.current = {
-        floorId: activeFloorId,
-        viewMode,
-        roomWidth,
-        roomDepth,
-        preset: cameraPreset,
-        resetKey: cameraResetKey,
-        width: size.width,
-        height: size.height,
-      };
+  useEffect(() => {
+    const stop = () => { moving.current = false; };
+    const lost = (event: Event) => {
+      event.preventDefault();
+      onContextLost();
+    };
+    const redraw = () => invalidate();
+    orbit?.addEventListener("change", redraw);
+    orbit?.addEventListener("start", stop);
+    gl.domElement.addEventListener("webglcontextlost", lost);
+    return () => {
+      orbit?.removeEventListener("change", redraw);
+      orbit?.removeEventListener("start", stop);
+      gl.domElement.removeEventListener("webglcontextlost", lost);
+    };
+  }, [gl, orbit, onContextLost, invalidate]);
 
-      // Aspect ratio compensation for mobile/tablet screens
-      const aspect = size.width / Math.max(1, size.height);
-      const responsiveScale =
-        aspect < 1.25 ? Math.min(1.75, 1.25 / Math.max(0.65, aspect)) : 1.0;
-
-      const relX = (camPos[0] - target[0]) * responsiveScale;
-      const relY = (camPos[1] - target[1]) * responsiveScale;
-      const relZ = (camPos[2] - target[2]) * responsiveScale;
-
-      camera.position.set(target[0] + relX, target[1] + relY, target[2] + relZ);
-      camera.lookAt(target[0], target[1], target[2]);
-
-      if (controls && (controls as any).target) {
-        (controls as any).target.set(target[0], target[1], target[2]);
-        (controls as any).update?.();
-      }
+  useFrame((_, delta) => {
+    if (!orbit || !moving.current) return;
+    const next = destination.current;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const blend = reduced ? 1 : 1 - Math.exp(-8 * Math.min(delta, 0.05));
+    camera.position.lerp(next.position, blend);
+    orbit.target.lerp(next.target, blend);
+    if (camera.position.distanceToSquared(next.position) + orbit.target.distanceToSquared(next.target) < 0.0004) {
+      camera.position.copy(next.position);
+      orbit.target.copy(next.target);
+      moving.current = false;
     }
-  }, [
-    activeFloorId,
-    viewMode,
-    roomWidth,
-    roomDepth,
-    cameraPreset,
-    cameraResetKey,
-    camPos,
-    target,
-    camera,
-    controls,
-    size.width,
-    size.height,
-  ]);
+    orbit.update();
+    if (moving.current) invalidate();
+  });
 
   return null;
 }
@@ -128,7 +104,7 @@ export default function DineFloorCanvas({
   onSwitchFloor,
   viewMode = "single_block",
   cameraPreset = "isometric",
-  cameraResetKey = 0,
+  focusTableId, sectionFloorId, recommendedTableIds, blockedTableIds, onContextLost,
   floor,
   getOccupancy,
   prefix,
@@ -147,7 +123,7 @@ export default function DineFloorCanvas({
 }: Props) {
   const [isDragging, setIsDragging] = useState(false);
 
-  const allFloors = floors.length > 0 ? floors : [floor];
+  const allFloors = useMemo(() => floors.length > 0 ? floors : [floor], [floors, floor]);
   const curActiveFloorId = activeFloorId || floor.id;
   const activeFloor = allFloors.find((f) => f.id === curActiveFloorId) || allFloors[0] || floor;
   const isAvenue = viewMode === "avenue" && allFloors.length > 1;
@@ -169,38 +145,56 @@ export default function DineFloorCanvas({
     : 0;
   const activeOffsetX = floorOffsets[activeIndex] ?? 0;
 
-  // Center camera comfortably based on active floor's square plot
-  const maxDim = Math.max(activeFloor.room_width, activeFloor.room_depth);
-  const targetX = activeOffsetX + activeFloor.room_width * 0.5;
-  const targetZ = activeFloor.room_depth * 0.5;
+  const focusedFloorIndex = allFloors.findIndex((entry) => entry.tables.some((table) => table.id === focusTableId));
+  const focusedTable = allFloors[focusedFloorIndex]?.tables.find((table) => table.id === focusTableId);
+  const hallWidth = isAvenue ? (floorOffsets.at(-1) ?? 0) + allFloors[allFloors.length - 1].room_width : activeFloor.room_width;
+  const hallDepth = isAvenue ? Math.max(...allFloors.map((entry) => entry.room_depth)) : activeFloor.room_depth;
+  const entireHall = !sectionFloorId && !isEditorMode;
+  const sectionTables = sectionFloorId ? activeFloor.tables : [];
+  const bounds = sectionTables.length ? {
+    left: Math.min(...sectionTables.map((table) => table.x)),
+    right: Math.max(...sectionTables.map((table) => table.x)),
+    front: Math.min(...sectionTables.map((table) => table.z)),
+    rear: Math.max(...sectionTables.map((table) => table.z)),
+  } : null;
+  const targetX = focusedTable ? (floorOffsets[focusedFloorIndex] ?? 0) + focusedTable.x :
+    entireHall ? hallWidth / 2 : activeOffsetX + (bounds ? (bounds.left + bounds.right) / 2 : activeFloor.room_width / 2);
+  const targetZ = focusedTable?.z ?? (entireHall ? hallDepth / 2 :
+    bounds ? (bounds.front + bounds.rear) / 2 : activeFloor.room_depth / 2);
+  const sectionSize = bounds ? Math.max(bounds.right - bounds.left, bounds.rear - bounds.front) + 7 :
+    Math.max(activeFloor.room_width, activeFloor.room_depth);
+  const scale = focusedTable ? Math.max(5, (focusedTable.width ?? 2) * 2.5) :
+    entireHall ? Math.max(hallWidth, hallDepth) : sectionSize;
+  const target = new Vector3(targetX, focusedTable ? 0.65 : 1.5, targetZ);
+  const angle = focusedTable ? "isometric" : cameraPreset;
+  const position = angle === "top_down" ? new Vector3(targetX, scale * 1.8, targetZ + 0.025) :
+    angle === "front" ? new Vector3(targetX, Math.max(4, scale * 0.27), targetZ + scale * 1.15) :
+    new Vector3(targetX + scale * 0.42, scale * 0.65, targetZ + scale * 1.05);
+  const [initialCamera] = useState(() => ({ position: position.toArray(), fov: 32, near: 0.1, far: 800 }));
+  const requestFrame = useRef<RootState["invalidate"] | null>(null);
+  const handleCanvasCreated = useCallback(({ invalidate }: RootState) => {
+    requestFrame.current = invalidate;
+    invalidate();
+  }, []);
 
-  // Hero framing: frames the restaurant occupying ~75-85% of viewport
-  let camX = targetX + maxDim * 0.36;
-  let camY = Math.max(9.5, maxDim * 0.62);
-  let camZ = targetZ + maxDim * 0.68;
-
-  if (cameraPreset === "top_down") {
-    camX = targetX;
-    camY = Math.max(14, maxDim * 1.15);
-    camZ = targetZ + 0.001;
-  } else if (cameraPreset === "front") {
-    camX = targetX;
-    camY = Math.max(6, maxDim * 0.36);
-    camZ = targetZ + maxDim * 0.86;
-  }
+  useLayoutEffect(() => {
+    requestFrame.current?.();
+  }, [
+    allFloors, activeFloor, getOccupancy, selectedTableId, hoveredTableId,
+    isEditorMode, blockedTableIds, recommendedTableIds,
+  ]);
 
   return (
     <Canvas
-      camera={{
-        position: [camX, camY, camZ],
-        fov: 34,
-        near: 0.2,
-        far: 500,
-      }}
-      shadows="basic"
-      dpr={[1, Math.min(typeof window !== "undefined" ? window.devicePixelRatio : 1, 1.25)]}
+      fallback={<div role="alert" className="p-6 text-white">3D rendering is unavailable. Use 2D Map above.</div>}
+      camera={initialCamera}
+      onCreated={handleCanvasCreated}
+      shadows={isEditorMode}
+      dpr={[1, 2]}
       frameloop={isDragging ? "always" : "demand"}
       gl={{
+        toneMapping: ACESFilmicToneMapping,
+        toneMappingExposure: 1.08,
         antialias: true,
         alpha: false,
         powerPreference: "high-performance",
@@ -216,18 +210,14 @@ export default function DineFloorCanvas({
       }}
     >
       <Suspense fallback={null}>
-        <CameraController
-          target={[targetX, 0, targetZ]}
-          camPos={[camX, camY, camZ]}
-          activeFloorId={curActiveFloorId}
-          viewMode={viewMode}
-          roomWidth={activeFloor.room_width}
-          roomDepth={activeFloor.room_depth}
-          cameraPreset={cameraPreset}
-          cameraResetKey={cameraResetKey}
-        />
+        <CameraController target={target} position={position}
+          request={`${isEditorMode}:${viewMode}:${isEditorMode ? curActiveFloorId : sectionFloorId ?? "all"}:${focusTableId ?? "hall"}:${cameraPreset}:${scale}:${targetX}:${targetZ}`}
+          onContextLost={onContextLost} />
         <DineFloorScene
           floors={allFloors}
+          sectionFloorId={sectionFloorId}
+          recommendedTableIds={recommendedTableIds}
+          blockedTableIds={blockedTableIds}
           activeFloorId={curActiveFloorId}
           onSwitchFloor={onSwitchFloor}
           viewMode={viewMode}
@@ -249,16 +239,15 @@ export default function DineFloorCanvas({
           isDragging={isDragging}
           setIsDragging={setIsDragging}
         />
-        <MapControls
+        <OrbitControls
           makeDefault
           enabled={!isDragging}
-          target={[targetX, 0, targetZ]}
-          minPolarAngle={Math.PI / 16}
+          minPolarAngle={0}
           maxPolarAngle={Math.PI / 2.15}
           enableDamping
           dampingFactor={0.08}
           minDistance={4}
-          maxDistance={70}
+          maxDistance={Math.max(70, hallWidth * 3)}
         />
       </Suspense>
     </Canvas>

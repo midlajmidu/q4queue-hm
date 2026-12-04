@@ -17,6 +17,7 @@ import {
     AlertTriangle,
     List,
     LayoutGrid,
+    Box,
     ClipboardList,
     Search,
     Edit3,
@@ -45,7 +46,7 @@ import ServerRotationBar from "./ServerRotationBar";
 import DineFloatingViewToggle from "./DineFloatingViewToggle";
 import ModalPortal from "@/components/ui/ModalPortal";
 import { useSmartSeatingMatcher } from "./hooks/useSmartSeatingMatcher";
-import { useBranch } from "@/context/BranchContext";
+import { reconcileTables, createEmptyFloor, parseLayout, readLegacyFloorLayout, type RestaurantLayout } from "./hooks/useFloorLayout";
 import {
     EnhancedTableConfig,
     TableLifecycleStatus,
@@ -62,7 +63,11 @@ interface Props {
     isPaused?: boolean;
     isReadOnly?: boolean;
     waitingTokens?: WaitingToken[];
-    is3DViewEnabled?: boolean;
+    branchSlug: string;
+    sharedLayout?: RestaurantLayout | null;
+    canEditLayout: boolean;
+    skippedTokens?: WaitingToken[];
+    onRecall: (tokenNumber: number) => void;
 }
 
 function getElapsedMinutes(isoString?: string | null): number {
@@ -142,12 +147,30 @@ export default function DineTableGrid({
     isPaused = false,
     isReadOnly = false,
     waitingTokens = [],
-    is3DViewEnabled: propIs3DViewEnabled,
+    branchSlug,
+    sharedLayout,
+    canEditLayout,
+    skippedTokens = [],
+    onRecall,
 }: Props) {
-    const { is3DViewEnabled: ctxIs3DViewEnabled } = useBranch();
-    const is3DViewEnabled = propIs3DViewEnabled !== undefined ? propIs3DViewEnabled : (ctxIs3DViewEnabled ?? true);
+    const preferenceKey = `dine_floor_view_${branchSlug}`;
+    const [viewMode, setViewMode] = useState<"2d" | "3d" | "paper">("2d");
+    useEffect(() => {
+        try {
+            const saved = localStorage.getItem(preferenceKey);
+            setViewMode(saved === "3d" || saved === "paper" ? saved : "2d");
+        } catch {
+            setViewMode("2d");
+        }
+    }, [preferenceKey]);
 
-    const [viewMode, setViewMode] = useState<"floor" | "paper">("floor");
+    const selectView = (view: typeof viewMode) => {
+        setViewMode(view);
+        try {
+            localStorage.setItem(preferenceKey, view);
+        } catch {}
+    };
+
     const [loadingTable, setLoadingTable] = useState<number | null>(null);
     const [mobileExpandAll, setMobileExpandAll] = useState(false);
     const [expandedTable, setExpandedTable] = useState<number | null>(null);
@@ -221,37 +244,50 @@ export default function DineTableGrid({
         }
     }, [queueId]);
 
-    const handleAddZone = (newSec: string) => {
-        const trimmed = newSec.trim();
-        if (!trimmed) return;
-        setCustomZones((prev) => {
-            if (prev.some((z) => z.toLowerCase() === trimmed.toLowerCase())) {
-                toast.info(`Zone "${trimmed}" already exists`);
-                return prev;
-            }
-            const updated = [...prev, trimmed];
-            try {
-                localStorage.setItem(`dining_custom_zones_${queueId}`, JSON.stringify(updated));
-            } catch {}
-            return updated;
-        });
-        setSelectedSection(trimmed);
-        toast.success(`Zone "${trimmed}" added`);
+    const [pendingZoneLayout, setPendingZoneLayout] = useState<RestaurantLayout | null>(null);
+    const [savingZone, setSavingZone] = useState(false);
+    const layoutVersion = JSON.stringify(sharedLayout ?? null);
+    const currentLayout = pendingZoneLayout ?? sharedLayout;
+    const changeZone = async (name: string, remove: boolean) => {
+        const zone = name.trim();
+        if (!canEditLayout || savingZone || !zone || zone.toLowerCase() === "all") return;
+        const layout = currentLayout ?? readLegacyFloorLayout(queueId) ?? parseLayout(null, tables);
+        const floor = layout.floors.find((entry) => entry.id.toLowerCase() === zone.toLowerCase());
+        if (remove && (floor?.tables.length || layout.floors.length <= 1)) return;
+        if (!remove && availableSections.some((section) => section.toLowerCase() === zone.toLowerCase())) {
+            toast.info(`Zone "${zone}" already exists`);
+            return;
+        }
+        if (remove && !floor) {
+            const updated = customZones.filter((section) => section.toLowerCase() !== zone.toLowerCase());
+            setCustomZones(updated);
+            try { localStorage.setItem(`dining_custom_zones_${queueId}`, JSON.stringify(updated)); } catch {}
+            if (selectedSection === zone) setSelectedSection("all");
+            return;
+        }
+        const next = {
+            ...layout,
+            floors: remove ? layout.floors.filter((entry) => entry !== floor) : [...layout.floors, createEmptyFloor(zone, zone)],
+        };
+        setSavingZone(true);
+        try {
+            const updated = await api.updateQueue(queueId, { floor_layout: next });
+            setPendingZoneLayout(updated.floor_layout ?? next);
+            setSelectedSection(remove ? "all" : zone);
+            onUpdate();
+        } catch {
+            toast.error(remove ? "Could not remove the zone" : "Could not add the zone");
+        } finally {
+            setSavingZone(false);
+        }
     };
 
-    const handleDeleteZone = (secToDelete: string) => {
-        setCustomZones((prev) => {
-            const updated = prev.filter((z) => z.toLowerCase() !== secToDelete.toLowerCase());
-            try {
-                localStorage.setItem(`dining_custom_zones_${queueId}`, JSON.stringify(updated));
-            } catch {}
-            return updated;
-        });
-        if (selectedSection.toLowerCase() === secToDelete.toLowerCase()) {
-            setSelectedSection("all");
+    useEffect(() => {
+        if (pendingZoneLayout && sharedLayout) {
+            // The staff snapshot supersedes the immediate response once refreshed.
+            setPendingZoneLayout(null);
         }
-        toast.success(`Zone "${secToDelete}" removed`);
-    };
+    }, [layoutVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Join extra table from floor view
     const [joinTargetTable, setJoinTargetTable] = useState<{ token: ServingToken; currentTableId: number; currentTableName: string } | null>(null);
@@ -359,8 +395,8 @@ export default function DineTableGrid({
 
     // Vacant tables (0 occupants)
     const vacantTables = useMemo(() => {
-        return tables.filter(t => (tableTokensMap.get(t.id)?.length ?? 0) === 0);
-    }, [tables, tableTokensMap]);
+        return tables.filter(t => resolveTableStatus({ ...t, status: tableStatusOverrides[t.id] }, tableTokensMap.get(t.id) ?? []) === "available");
+    }, [tables, tableTokensMap, tableStatusOverrides]);
 
     // Tables that have at least 1 spare seat (vacant + partially occupied)
     const availableTables = useMemo(() => {
@@ -370,53 +406,7 @@ export default function DineTableGrid({
         });
     }, [tables, tableTokensMap]);
 
-    // Sub-view toggle state under Floor View: "3d" (spatial model) vs "plain" (2D responsive grid)
-    const [floorSubView, setFloorSubView] = useState<"3d" | "plain">("3d");
     const [selectedSection, setSelectedSection] = useState<string>("all");
-    const activeFloorSubView = is3DViewEnabled ? floorSubView : "plain";
-
-    // Load and persist floor subview in localStorage (keys: dine_floor_subview_preference, q4q_dine_floor_subview)
-    useEffect(() => {
-        if (!is3DViewEnabled) {
-            setFloorSubView("plain");
-            return;
-        }
-        if (typeof window !== "undefined") {
-            try {
-                const saved = localStorage.getItem("dine_floor_subview_preference") || localStorage.getItem("q4q_dine_floor_subview");
-                if (saved === "3d" || saved === "plain") {
-                    setFloorSubView(saved);
-                }
-            } catch {}
-        }
-    }, [is3DViewEnabled]);
-
-    const handleSetFloorSubView = (subView: "3d" | "plain") => {
-        if (!is3DViewEnabled && subView === "3d") return;
-        setFloorSubView(subView);
-        if (typeof window !== "undefined") {
-            try {
-                localStorage.setItem("dine_floor_subview_preference", subView);
-                localStorage.setItem("q4q_dine_floor_subview", subView);
-            } catch {}
-        }
-    };
-
-    // Keyboard shortcut: Press 'v' or 'V' to toggle between 2D Table Cards and 3D Spatial Model
-    useEffect(() => {
-        if (!is3DViewEnabled || viewMode !== "floor") return;
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || (e.target as HTMLElement)?.isContentEditable) {
-                return;
-            }
-            if (e.key === "v" || e.key === "V") {
-                e.preventDefault();
-                handleSetFloorSubView(activeFloorSubView === "3d" ? "plain" : "3d");
-            }
-        };
-        window.addEventListener("keydown", handleKeyDown);
-        return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [is3DViewEnabled, viewMode, activeFloorSubView]);
 
     // Available sections from tables, custom zones, and stored multi-floor layout
     const availableSections = useMemo(() => {
@@ -431,25 +421,18 @@ export default function DineTableGrid({
                 set.add(z.trim());
             }
         }
-        if (typeof window !== "undefined") {
-            try {
-                const stored = localStorage.getItem(`floor_layout_${queueId}`);
-                if (stored) {
-                    const parsed = JSON.parse(stored);
-                    if (parsed?.floors && Array.isArray(parsed.floors)) {
-                        for (const f of parsed.floors) {
-                            if (f.name && f.name.trim()) set.add(f.name.trim());
-                        }
-                    }
-                }
-            } catch {}
+        for (const floor of currentLayout?.floors ?? []) {
+            if (floor.id !== "ground") set.add(floor.id);
         }
         const hasUnassigned = tables.some((t) => !t.section || !t.section.trim());
         if (set.size === 0 || hasUnassigned) {
             set.add("Main Dining");
         }
         return Array.from(set);
-    }, [tables, customZones, queueId]);
+    }, [tables, customZones, currentLayout]);
+
+    const section = availableSections.some((item) => item.toLowerCase() === selectedSection.toLowerCase())
+        ? selectedSection : "all";
 
     const enhancedTables = useMemo<EnhancedTableConfig[]>(() => {
         return tables.map(t => {
@@ -476,10 +459,10 @@ export default function DineTableGrid({
 
     const filteredTables = useMemo(() => {
         let result = enhancedTables;
-        if (selectedSection !== "all") {
+        if (section !== "all") {
             result = result.filter(t => {
                 const sec = t.section && t.section.trim() ? t.section.trim() : "Main Dining";
-                return sec.toLowerCase() === selectedSection.toLowerCase();
+                return sec.toLowerCase() === section.toLowerCase();
             });
         }
         if (activeStatusFilter === "unpaid") {
@@ -495,11 +478,11 @@ export default function DineTableGrid({
             });
         }
         return result;
-    }, [enhancedTables, selectedSection, activeStatusFilter, tableTokensMap]);
+    }, [enhancedTables, section, activeStatusFilter, tableTokensMap]);
 
     const displayZones = useMemo(() => {
-        if (selectedSection !== "all") {
-            return [selectedSection];
+        if (section !== "all") {
+            return [section];
         }
         const zones = [...availableSections];
         zones.sort((a, b) => {
@@ -508,7 +491,7 @@ export default function DineTableGrid({
             return a.localeCompare(b);
         });
         return zones;
-    }, [selectedSection, availableSections]);
+    }, [section, availableSections]);
 
     // Pax counts for filter buttons
     const paxStats = useMemo(() => {
@@ -738,6 +721,7 @@ export default function DineTableGrid({
 
     // Skip current party on table
     const skipTable = async (tableId: number) => {
+        if (isReadOnly || isPaused) return;
         setLoadingTable(tableId);
         try {
             const res = await api.callNext(queueId, "skipped", tableId);
@@ -763,6 +747,10 @@ export default function DineTableGrid({
             return;
         }
 
+        if ((tableTokensMap.get(targetTableId)?.length ?? 0) > 0) {
+            toast.error("This table is now occupied. Choose another table.");
+            return false;
+        }
         setSeatingTokenId(token.id);
         try {
             await api.serveSpecificToken(queueId, token.token_number, targetTableId);
@@ -775,6 +763,7 @@ export default function DineTableGrid({
             const tableName = targetTable?.name || `Table ${targetTableId}`;
             toast.success(`Seated #${prefix}${token.token_number} (${token.customer_name || "Guest"}) at ${tableName}`);
             onUpdate();
+            return true;
         } catch (err: unknown) {
             const msg = err instanceof ApiError ? err.detail : `Failed to seat customer at Table ${targetTableId}`;
             toast.error(msg);
@@ -790,7 +779,7 @@ export default function DineTableGrid({
         focusField: "name" | "capacity" | "section" = "name"
     ) => {
         e.stopPropagation();
-        if (isReadOnly) return;
+        if (!canEditLayout) return;
         setEditingCapacityTable({
             id: tbl.id,
             name: tbl.name || `Table ${tbl.id}`,
@@ -830,7 +819,8 @@ export default function DineTableGrid({
                     }
                     : t
             );
-            await api.updateQueue(queueId, { table_config: updatedTables });
+            const layout = currentLayout ?? readLegacyFloorLayout(queueId) ?? parseLayout(null, tables);
+            await api.updateQueue(queueId, { table_config: updatedTables, floor_layout: reconcileTables(layout, updatedTables) });
             toast.success(`Updated table to "${trimmedName}"`);
             setEditingCapacityTable(null);
             onUpdate();
@@ -987,13 +977,13 @@ export default function DineTableGrid({
     const occupiedCount = allServingTokens.length;
 
     return (
-        <div className="w-full flex flex-col flex-1 pb-1">
+        <div className="group/dine-workspace w-full flex flex-col flex-1 pb-1">
             {/* Top Bar: Title, Counts, and View Mode Toggle */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
                 <div>
                     <div className="flex items-center gap-2.5">
                         <h2 className="text-lg font-bold text-slate-900 dark:text-white m-0">
-                            {viewMode === "floor" ? "Floor Tables" : "Host Stand Waitlist Register"}
+                            {viewMode !== "paper" ? "Floor Tables" : "Host Stand Waitlist Register"}
                         </h2>
                         {viewMode === "paper" && (
                             <span className="text-[10.5px] font-bold tracking-wide bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700">
@@ -1020,70 +1010,15 @@ export default function DineTableGrid({
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
-                    {/* Container 1: Top-Level View Switcher (Floor View vs Paper View) */}
-                    <div
-                        role="tablist"
-                        aria-label="View Switcher"
-                        className="h-9 p-0.5 flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800/80 rounded-xl border border-slate-200/80 dark:border-slate-700/80 shadow-2xs relative select-none"
-                    >
-                        {/* Floor View */}
-                        <button
-                            type="button"
-                            role="tab"
-                            aria-selected={viewMode === "floor"}
-                            onClick={() => setViewMode("floor")}
-                            className={`relative h-8 flex items-center gap-1.5 px-3 text-xs font-bold rounded-lg transition-colors cursor-pointer z-10 ${
-                                viewMode === "floor"
-                                    ? "text-slate-900 dark:text-white"
-                                    : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                            }`}
-                            title="Floor View"
-                        >
-                            {viewMode === "floor" && (
-                                <motion.div
-                                    layoutId="activeTopBarViewTab"
-                                    transition={{ type: "spring", stiffness: 450, damping: 35 }}
-                                    className="absolute inset-0 bg-white dark:bg-slate-900 rounded-lg shadow-xs -z-10"
-                                />
-                            )}
-                            <LayoutGrid size={13.5} className="shrink-0 opacity-80" />
-                            <span>Floor View</span>
-                        </button>
-
-                        {/* Paper View */}
-                        <button
-                            type="button"
-                            role="tab"
-                            aria-selected={viewMode === "paper"}
-                            onClick={() => setViewMode("paper")}
-                            className={`relative h-8 flex items-center gap-1.5 px-3 text-xs font-bold rounded-lg transition-colors cursor-pointer z-10 ${
-                                viewMode === "paper"
-                                    ? "text-slate-900 dark:text-white"
-                                    : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                            }`}
-                            title="Host Stand Waitlist Register & Table Turns"
-                        >
-                            {viewMode === "paper" && (
-                                <motion.div
-                                    layoutId="activeTopBarViewTab"
-                                    transition={{ type: "spring", stiffness: 450, damping: 35 }}
-                                    className="absolute inset-0 bg-white dark:bg-slate-900 rounded-lg shadow-xs -z-10"
-                                />
-                            )}
-                            <ClipboardList size={13.5} className="shrink-0 opacity-80" />
-                            <span>Paper View</span>
-                            {waitingTokens.length > 0 && (
-                                <span
-                                    className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full transition-colors ${
-                                        viewMode === "paper"
-                                            ? "bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200"
-                                            : "bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
-                                    }`}
-                                >
-                                    {waitingTokens.length}
-                                </span>
-                            )}
-                        </button>
+                    <div aria-label="Floor view" role="group" className="flex flex-wrap gap-0.5 rounded-xl border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+                        {([{ id: "2d", label: "2D Map", Icon: LayoutGrid }, { id: "3d", label: "3D View", Icon: Box }, { id: "paper", label: "Paper View", Icon: ClipboardList }] as const).map(({ id, label, Icon }) => (
+                            <button key={id} type="button" aria-pressed={viewMode === id} onClick={() => selectView(id)}
+                                className="relative isolate flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                                {viewMode === id && <motion.span layoutId="activeTopBarViewTab" transition={{ type: "spring", stiffness: 450, damping: 38 }}
+                                    className="absolute inset-0 -z-10 rounded-lg bg-white shadow-sm dark:bg-slate-950" />}
+                                <Icon size={14} /> {label}
+                            </button>
+                        ))}
                     </div>
 
                     {/* Waitlist Peek Drawer Toggle Button */}
@@ -1094,7 +1029,7 @@ export default function DineTableGrid({
                     />
 
                     {/* Mobile Expand Toggle (2D Plain Grid View only) */}
-                    {viewMode === "floor" && activeFloorSubView === "plain" && (
+                    {viewMode === "2d" && (
                         <button
                             type="button"
                             onClick={() => { setMobileExpandAll(prev => !prev); setExpandedTable(null); }}
@@ -1110,10 +1045,42 @@ export default function DineTableGrid({
             {/* ========================================================================= */}
             {/* VIEW MODE 1A: 3D SPATIAL INTERACTIVE MODEL */}
             {/* ========================================================================= */}
-            {viewMode === "floor" && is3DViewEnabled && activeFloorSubView === "3d" && (
+            {viewMode !== "paper" && (
+                <ServerRotationBar
+                        tables={enhancedTables}
+                        tableTokensMap={tableTokensMap}
+                        availableSections={availableSections}
+                        sectionLabels={Object.fromEntries((currentLayout?.floors ?? []).map((floor) => [floor.id, floor.name]))}
+                        selectedSection={section}
+                        onSelectSection={setSelectedSection}
+                        onAddSection={(name) => void changeZone(name, false)}
+                        onDeleteSection={(name) => void changeZone(name, true)}
+                        isReadOnly={!canEditLayout || savingZone}
+                    />
+            )}
+            {viewMode === "3d" && (
+                <section aria-label="Live dining hall" className="min-w-0 space-y-2">
                 <DineFloor3D
                     queueId={queueId}
-                    tables={tables}
+                    sharedLayout={currentLayout}
+                    skippedTokens={skippedTokens}
+                    onRecall={onRecall}
+                    blockedTableIds={new Set(enhancedTables.filter((table) => table.status === "held" || table.status === "blocked").map((table) => table.id))}
+                    recommendedTableIds={new Set(vacantTables.filter((table) => matcher.getMatchForTable(table.id)).map((table) => table.id))}
+                    selectedSection={section}
+                    onSelectSection={setSelectedSection}
+                    canEditLayout={canEditLayout}
+                    onFallback={() => selectView("2d")}
+                    onAssignTable={(table) => {
+                        setAssigningTargetTable(enhancedTables.find((item) => item.id === table.id) ?? table);
+                        setAssignModalSearch("");
+                        setAssignModalFilter("fits");
+                    }}
+                    onWalkIn={(tableId) => {
+                        setWalkInTargetTableId(tableId);
+                        setIsWalkInModalOpen(true);
+                    }}
+                    tables={enhancedTables}
                     allServingTokens={allServingTokens}
                     prefix={prefix}
                     onUpdate={onUpdate}
@@ -1141,24 +1108,14 @@ export default function DineTableGrid({
                     onOpenCapacityEdit={handleOpenCapacityEdit}
                     onUpdatePaymentStatus={handleUpdatePaymentStatus}
                 />
+                </section>
             )}
 
             {/* ========================================================================= */}
             {/* VIEW MODE 1B: 2D PLAIN CARD GRID VIEW */}
             {/* ========================================================================= */}
-            {viewMode === "floor" && activeFloorSubView === "plain" && (
+            {viewMode === "2d" && (
                 <>
-                    {/* Section & Server Rotation Balancer */}
-                    <ServerRotationBar
-                        tables={enhancedTables}
-                        tableTokensMap={tableTokensMap}
-                        availableSections={availableSections}
-                        selectedSection={selectedSection}
-                        onSelectSection={setSelectedSection}
-                        onAddSection={handleAddZone}
-                        onDeleteSection={handleDeleteZone}
-                        isReadOnly={isReadOnly}
-                    />
                     {/* Zone-Grouped Layout or Empty State */}
                     {displayZones.length === 0 ? (
                         <div className="py-12 flex flex-col items-center justify-center text-center p-6 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 mb-6">
@@ -2767,11 +2724,13 @@ export default function DineTableGrid({
                                                         type="button"
                                                         onClick={async () => {
                                                             const targetTableId = assigningTargetTable.id;
-                                                            setAssigningTargetTable(null);
-                                                            setAssignModalSearch("");
-                                                            await handleSeatWaitingToken(token, targetTableId);
+                                                            const seated = await handleSeatWaitingToken(token, targetTableId);
+                                                            if (seated) {
+                                                                setAssigningTargetTable(null);
+                                                                setAssignModalSearch("");
+                                                            }
                                                         }}
-                                                        disabled={isBeingSeated || isReadOnly}
+                                                        disabled={isBeingSeated || isReadOnly || isPaused || !vacantTables.some((table) => table.id === assigningTargetTable.id)}
                                                         className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer shrink-0 disabled:opacity-50"
                                                     >
                                                         {isBeingSeated ? (
@@ -2834,20 +2793,20 @@ export default function DineTableGrid({
             {/* ========================================================================= */}
             {/* DRAGGABLE CORNER-SNAPPING FLOATING ACTIONS (Walk-In & 2D/3D View Switcher) */}
             {/* ========================================================================= */}
-            <DineFloatingViewToggle
-                onToggleWalkIn={() => {
-                    setWalkInTargetTableId(null);
-                    setIsWalkInModalOpen((prev) => !prev);
-                }}
-                isWalkInOpen={isWalkInModalOpen}
-                showViewToggle={viewMode === "floor" && is3DViewEnabled}
-                activeFloorSubView={activeFloorSubView}
-                onToggleView={() => handleSetFloorSubView(activeFloorSubView === "3d" ? "plain" : "3d")}
-                nextParty={waitingTokens[0] || null}
-                onPageNextParty={handlePageNextParty}
-                prefix={prefix}
-                isReadOnly={isReadOnly}
-            />
+            <div className="group-has-[[data-floor-editor]]/dine-workspace:hidden group-has-[[data-table-details]]/dine-workspace:hidden">
+                <DineFloatingViewToggle
+                    onToggleWalkIn={() => {
+                        setWalkInTargetTableId(null);
+                        setIsWalkInModalOpen((prev) => !prev);
+                    }}
+                    isWalkInOpen={isWalkInModalOpen}
+                    showViewToggle={false}
+                    nextParty={waitingTokens[0] || null}
+                    onPageNextParty={handlePageNextParty}
+                    prefix={prefix}
+                    isReadOnly={isReadOnly}
+                />
+            </div>
         </div>
     );
 }

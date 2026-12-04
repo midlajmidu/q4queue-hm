@@ -543,6 +543,7 @@ export interface QueueCreate {
     zone_duration_mins?: number | null;
     custom_fields?: CustomField[] | null;
     table_config?: TableConfig[];
+    floor_layout?: import("@/components/dine/hooks/useFloorLayout").RestaurantLayout | null;
     appointment_enabled?: boolean;
     slot_duration?: number;
     slot_capacity?: number;
@@ -579,6 +580,7 @@ export interface QueueResponse {
     created_at: string;
     custom_fields?: CustomField[] | null;
     table_config?: TableConfig[];
+    floor_layout?: import("@/components/dine/hooks/useFloorLayout").RestaurantLayout | null;
     appointment_enabled?: boolean;
     slot_duration?: number;
     slot_capacity?: number;
@@ -839,6 +841,7 @@ export interface QueueSnapshot {
     max_capacity?: number;
     zone_duration_mins?: number | null;
     table_config?: TableConfig[];
+    floor_layout?: import("@/components/dine/hooks/useFloorLayout").RestaurantLayout | null;
     branch_type?: "standard" | "dine";
     open_time?: string;
     close_time?: string;
@@ -1559,6 +1562,7 @@ export interface TrackingResponse {
     branch_type?: "standard" | "dine";
     ai_overview_enabled?: boolean;
     table_config?: TableConfig[];
+    floor_layout?: import("@/components/dine/hooks/useFloorLayout").RestaurantLayout | null;
     pax_count?: number;
     queue_type?: "normal" | "service_lines" | "zone";
     max_capacity?: number;

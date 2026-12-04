@@ -438,6 +438,7 @@ async def build_queue_snapshot(
         "queue_type": getattr(queue, "queue_type", "normal") or "normal",
         "max_capacity": getattr(queue, "max_capacity", 0) or 0,
         "zone_duration_mins": getattr(queue, "zone_duration_mins", None),
+        **({"floor_layout": queue.floor_layout} if is_admin else {}),
         "table_config": getattr(queue, "table_config", []) or [],
         "branch_type": getattr(org, "branch_type", "standard") or "standard",
         "open_time": queue.open_time,

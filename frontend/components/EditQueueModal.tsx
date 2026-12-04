@@ -1,5 +1,6 @@
 "use client";
 
+import { createEmptyFloor, reconcileTables, readLegacyFloorLayout } from "./dine/hooks/useFloorLayout";
 import React, { useState, useRef, useEffect } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { QueueResponse, TableConfig } from "@/types/api";
@@ -55,20 +56,8 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
             setAppointmentEnabled(!!queue.appointment_enabled);
             if (queue.table_config && queue.table_config.length > 0) {
                 // Discover floors from localStorage or from existing table sections
-                let detectedFloors: Array<{ id: string; name: string }> = [];
-                try {
-                    const stored = localStorage.getItem(`floor_layout_${queue.id}`);
-                    if (stored) {
-                        const parsed = JSON.parse(stored);
-                        if (Array.isArray(parsed.floors) && parsed.floors.length > 0) {
-                            detectedFloors = parsed.floors.map((f: any) => ({
-                                id: String(f.id),
-                                name: String(f.name || (f.id === "ground" ? "Ground Floor" : f.id)),
-                            }));
-                        }
-                    }
-                } catch (_) {}
-
+                const saved = queue.floor_layout ?? readLegacyFloorLayout(queue.id);
+                const detectedFloors = saved?.floors.map(({ id, name }) => ({ id, name })) ?? [];
                 const rawSections = Array.from(new Set(queue.table_config.map(t => t.section).filter(Boolean))) as string[];
                 if (detectedFloors.length > 0) {
                     rawSections.forEach(sec => {
@@ -181,7 +170,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
             if (pool.length < totalNeeded) {
                 const diff = totalNeeded - pool.length;
                 for (let i = 0; i < diff; i++) {
-                    const nid = pool.length + 1;
+                    const nid = Math.max(0, ...pool.map(table => table.id)) + 1;
                     pool.push({ id: nid, name: `Table ${nid}`, capacity: 4, section: "ground" });
                 }
             } else if (pool.length > totalNeeded) {
@@ -195,7 +184,6 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                 for (let i = 0; i < targetC && startIdx < pool.length; i++, startIdx++) {
                     updated.push({
                         ...pool[startIdx],
-                        id: updated.length + 1,
                         section: fl.id,
                     });
                 }
@@ -219,7 +207,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
         }
         setTables(prev => [
             ...prev,
-            { id: prev.length + 1, name: `Table ${prev.length + 1}`, capacity: 4, section: activeSetupFloorId }
+            { id: Math.max(0, ...prev.map(table => table.id)) + 1, name: `Table ${prev.length + 1}`, capacity: 4, section: activeSetupFloorId }
         ]);
     };
 
@@ -238,7 +226,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
         }
         setTables(prev => {
             const filtered = prev.filter((_, i) => i !== index);
-            return filtered.map((t, i) => ({ ...t, id: i + 1 }));
+            return filtered;
         });
     };
 
@@ -260,7 +248,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
 
             if (isDineQueue) {
                 const formattedTables = tables.map((t, idx) => ({
-                    id: idx + 1,
+                    ...t,
                     name: t.name.trim() || `Table ${idx + 1}`,
                     capacity: Number(t.capacity) || 4,
                     section: t.section || "ground",
@@ -268,69 +256,11 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                 payload.table_config = formattedTables;
                 payload.service_lines = formattedTables.length;
 
-                // Sync localStorage floor layout so 3D scene renders updated multi-floor assignments
-                try {
-                    const storedKey = `floor_layout_${queue.id}`;
-                    const existingRaw = localStorage.getItem(storedKey);
-                    let currentLayout = existingRaw ? JSON.parse(existingRaw) : null;
-                    if (!currentLayout || !Array.isArray(currentLayout.floors)) {
-                        currentLayout = {
-                            version: 2,
-                            floors: floorsSetup.map((fl, fIdx) => ({
-                                id: fl.id,
-                                name: fl.name,
-                                floor_number: fIdx + 1,
-                                room_width: 28,
-                                room_depth: 28,
-                                theme: fIdx === 0 ? "city_daylight" : "dark_modern",
-                                tables: [],
-                                walls: [],
-                                decorations: [],
-                            })),
-                        };
-                    }
-
-                    const updatedFloors = floorsSetup.map((fl, fIdx) => {
-                        const existingFloor = currentLayout.floors.find((f: any) => f.id === fl.id);
-                        const floorTables = formattedTables.filter(t => (t.section || "ground") === fl.id);
-                        const autoPlaced = floorTables.map((t, idx) => {
-                            const cols = Math.min(5, Math.ceil(Math.sqrt(floorTables.length)));
-                            const col = idx % cols;
-                            const row = Math.floor(idx / cols);
-                            const stepX = 28 / (cols + 1);
-                            const stepZ = 28 / (Math.ceil(floorTables.length / cols) + 1);
-                            return {
-                                id: t.id,
-                                name: t.name,
-                                capacity: t.capacity,
-                                section: fl.id,
-                                shape: (t.capacity >= 8 ? "banquet" : t.capacity >= 6 ? "round" : "square") as any,
-                                x: Math.round((stepX * (col + 1)) * 10) / 10,
-                                z: Math.round((stepZ * (row + 1)) * 10) / 10,
-                                rotation: 0,
-                            };
-                        });
-
-                        return {
-                            id: fl.id,
-                            name: fl.name,
-                            floor_number: fIdx + 1,
-                            room_width: existingFloor?.room_width || 28,
-                            room_depth: existingFloor?.room_depth || 28,
-                            theme: existingFloor?.theme || (fIdx === 0 ? "city_daylight" : "dark_modern"),
-                            tables: autoPlaced,
-                            walls: existingFloor?.walls || [],
-                            decorations: existingFloor?.decorations || [],
-                            hasEntranceCounter: existingFloor?.hasEntranceCounter ?? (fIdx === 0),
-                        };
-                    });
-
-                    localStorage.setItem(storedKey, JSON.stringify({
-                        version: 2,
-                        floors: updatedFloors,
-                        selectedFloorId: floorsSetup[0].id,
-                    }));
-                } catch (_) {}
+                const saved = queue.floor_layout ?? readLegacyFloorLayout(queue.id);
+                const floors = floorsSetup.map(({ id, name }) => ({
+                    ...(saved?.floors.find(floor => floor.id === id) ?? createEmptyFloor(id, name)), name,
+                }));
+                payload.floor_layout = reconcileTables({ ...saved, floors }, formattedTables);
             } else {
                 payload.queue_type = queueType;
                 payload.service_lines = queueType === "service_lines" ? serviceLines : 0;

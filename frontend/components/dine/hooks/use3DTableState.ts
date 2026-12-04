@@ -28,7 +28,7 @@ function getElapsedMinutes(isoString?: string | null): number {
 
 export function getTokenPax(token: WaitingToken | ServingToken): number {
   if (token.pax_count && token.pax_count > 0) return token.pax_count;
-  const cd = (token as any).custom_data;
+  const cd = "custom_data" in token ? token.custom_data : undefined;
   if (cd && typeof cd === "object") {
     const val = cd.pax ?? cd.pax_count ?? cd.no_of_pax ?? cd.number_of_pax;
     if (val !== undefined && val !== null) {
@@ -70,11 +70,28 @@ export function use3DTableState(
     return map;
   }, [allServingTokens]);
 
+  const seatedByTable = useMemo(() => {
+    const capacities = new Map(tables.map((table) => [table.id, table.capacity]));
+    const seated = new Map<number, number>();
+    for (const token of allServingTokens) {
+      const lines = new Set([token.assigned_line, ...(token.shared_lines ?? [])]);
+      let remaining = getTokenPax(token);
+      for (const line of lines) {
+        if (line == null || token.completed_lines?.includes(line) || remaining <= 0) continue;
+        const occupied = seated.get(line) ?? 0;
+        const assigned = Math.min(remaining, Math.max(0, (capacities.get(line) ?? 0) - occupied));
+        seated.set(line, occupied + assigned);
+        remaining -= assigned;
+      }
+    }
+    return seated;
+  }, [tables, allServingTokens]);
+
   // Compute occupancy for a single table
   const getOccupancy = (tableId: number, capacity: number): TableOccupancy => {
     const tokens = tableTokensMap.get(tableId) || [];
     const primaryToken = tokens[0] ?? null;
-    const seatedPax = tokens.reduce((sum, t) => sum + (t.pax_count || 1), 0);
+    const seatedPax = seatedByTable.get(tableId) ?? 0;
     const spareSeats = Math.max(0, capacity - seatedPax);
     const isVacant = tokens.length === 0;
     const isFull = seatedPax >= capacity;
@@ -131,19 +148,9 @@ export function use3DTableState(
     [tables, tableTokensMap]
   );
 
-  const availableTables = useMemo(
-    () =>
-      tables.filter((t) => {
-        const occ = getOccupancy(t.id, t.capacity);
-        return occ.isVacant || occ.spareSeats > 0;
-      }),
-    [tables, tableTokensMap]
-  );
-
   return {
     tableTokensMap,
     getOccupancy,
     vacantTables,
-    availableTables,
   };
 }

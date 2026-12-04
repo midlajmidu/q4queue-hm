@@ -14,6 +14,7 @@ export interface ServerRotationBarProps {
   tables: EnhancedTableConfig[];
   tableTokensMap?: Map<number, ServingToken[]>;
   availableSections: string[];
+  sectionLabels?: Record<string, string>;
   selectedSection: string;
   onSelectSection: (section: string) => void;
   onAddSection?: (name: string) => void;
@@ -27,6 +28,7 @@ export default function ServerRotationBar({
   tables,
   tableTokensMap,
   availableSections = [],
+  sectionLabels,
   selectedSection = "all",
   onSelectSection,
   onAddSection,
@@ -35,11 +37,6 @@ export default function ServerRotationBar({
 }: ServerRotationBarProps) {
   const [showAddSectionModal, setShowAddSectionModal] = useState(false);
   const [newSectionName, setNewSectionName] = useState("");
-  const [, setIsMounted] = useState(false);
-
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
 
   useEffect(() => {
     if (!showAddSectionModal) return;
@@ -135,7 +132,7 @@ export default function ServerRotationBar({
                       : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200/90 dark:border-slate-800 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-slate-700"
                   }`}
                 >
-                  <span>{sec}</span>
+                  <span>{sectionLabels?.[sec] ?? sec}</span>
                   <span
                     className={`text-[10px] font-black px-1.5 py-0.2 rounded-full ${
                       isSelected

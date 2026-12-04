@@ -1,13 +1,15 @@
 "use client";
 
-import React, { useState, useCallback, Suspense, useEffect, useRef } from "react";
+import type { RestaurantLayout } from "./hooks/useFloorLayout";
+
+import React, { useState, useCallback, useEffect, useId, useRef } from "react";
 import { ServingToken, WaitingToken, TableConfig } from "@/types/api";
-import { use3DTableState, TableOccupancy } from "./hooks/use3DTableState";
-import { useFloorLayout, FloorTable } from "./hooks/useFloorLayout";
+import { use3DTableState } from "./hooks/use3DTableState";
+import { useFloorLayout } from "./hooks/useFloorLayout";
 import DineFloorTabs from "./DineFloorTabs";
 import DineTableHUD from "./DineTableHUD";
 import DineFloorEditor from "./DineFloorEditor";
-import { Users, Utensils, AlertTriangle, Eye, RefreshCw } from "lucide-react";
+import { Eye } from "lucide-react";
 
 // Lazy-load the 3D Canvas container only in browser (avoids SSR issues)
 import dynamic from "next/dynamic";
@@ -27,6 +29,17 @@ const DineFloorCanvas = dynamic(() => import("./DineFloorCanvas"), {
 
 interface Props {
   queueId: string;
+  sharedLayout?: RestaurantLayout | null;
+  selectedSection: string;
+  onSelectSection: (section: string) => void;
+  canEditLayout: boolean;
+  onFallback: () => void;
+  onAssignTable: (table: TableConfig) => void;
+  onWalkIn: (tableId: number) => void;
+  recommendedTableIds: ReadonlySet<number>;
+  blockedTableIds: ReadonlySet<number>;
+  skippedTokens: WaitingToken[];
+  onRecall: (tokenNumber: number) => void;
   tables: TableConfig[];
   allServingTokens: ServingToken[];
   prefix: string;
@@ -56,71 +69,17 @@ function hasWebGL(): boolean {
   try {
     const canvas = document.createElement("canvas");
     return !!(
-      canvas.getContext("webgl") ||
-      canvas.getContext("experimental-webgl")
+      canvas.getContext("webgl2")
     );
   } catch {
     return false;
   }
 }
 
-// ─── Stats bar ───────────────────────────────────────────────────────────────
-
-function StatsBar({
-  tables,
-  occupied,
-  vacant,
-  waiting,
-  lingering,
-}: {
-  tables: number;
-  occupied: number;
-  vacant: number;
-  waiting: number;
-  lingering: number;
-}) {
-  return (
-    <div className="absolute bottom-0 left-0 right-0 z-20 flex items-center gap-2.5 sm:gap-4 px-2.5 sm:px-4 py-1 sm:py-2 bg-black/60 backdrop-blur-md border-t border-white/5 text-[10px] sm:text-[11px] overflow-x-auto scrollbar-none touch-pan-x whitespace-nowrap">
-      <div className="flex items-center gap-1 sm:gap-1.5 text-slate-400 shrink-0">
-        <Utensils size={11} />
-        <span>
-          <strong className="text-white">{tables}</strong> tables
-        </span>
-      </div>
-      <div className="flex items-center gap-1 sm:gap-1.5 text-slate-400 shrink-0">
-        <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
-        <span>
-          <strong className="text-white">{occupied}</strong> occupied
-        </span>
-      </div>
-      <div className="flex items-center gap-1 sm:gap-1.5 text-slate-400 shrink-0">
-        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-        <span>
-          <strong className="text-white">{vacant}</strong> available
-        </span>
-      </div>
-      <div className="flex items-center gap-1 sm:gap-1.5 text-slate-400 shrink-0">
-        <Users size={11} />
-        <span>
-          <strong className="text-white">{waiting}</strong> waiting
-        </span>
-      </div>
-      {lingering > 0 && (
-        <div className="flex items-center gap-1 sm:gap-1.5 text-red-400 animate-pulse shrink-0">
-          <AlertTriangle size={11} />
-          <span>
-            <strong className="text-red-300">{lingering}</strong> lingering
-          </span>
-        </div>
-      )}
-    </div>
-  );
-}
-
 // ─── Main component ──────────────────────────────────────────────────────────
 
 export default function DineFloor3D({
-  queueId,
+  queueId, sharedLayout, selectedSection, onSelectSection, canEditLayout, onFallback, onAssignTable, onWalkIn, recommendedTableIds, blockedTableIds, skippedTokens, onRecall,
   tables,
   allServingTokens,
   prefix,
@@ -140,18 +99,31 @@ export default function DineFloor3D({
   const [webGLSupported, setWebGLSupported] = useState(true);
   const [hoveredTableId, setHoveredTableId] = useState<number | null>(null);
   const [selectedTableId, setSelectedTableId] = useState<number | null>(null);
-  const [hudPos, setHudPos] = useState<{ x: number; y: number } | null>(null);
+  const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
+  const [cameraPreset, setCameraPreset] = useState<"isometric" | "top_down" | "front">("isometric");
+  const [focusTable, setFocusTable] = useState(false);
+  const tableFocusHintId = useId();
+  const [saveError, setSaveError] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const [, setClockTick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockTick((tick) => tick + 1), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Check WebGL on mount
   useEffect(() => {
+    // WebGL capability is only available after hydration.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setWebGLSupported(hasWebGL());
   }, []);
 
   // Toggle fullscreen handler supporting native requestFullscreen and fallback fixed viewport
   const toggleFullscreen = useCallback(() => {
-    if (!document.fullscreenElement) {
+    if (isFullscreen && !document.fullscreenElement) {
+      setIsFullscreen(false);
+    } else if (!document.fullscreenElement) {
       if (containerRef.current?.requestFullscreen) {
         containerRef.current.requestFullscreen().catch(() => {
           setIsFullscreen((prev) => !prev);
@@ -168,7 +140,7 @@ export default function DineFloor3D({
         setIsFullscreen(false);
       }
     }
-  }, []);
+  }, [isFullscreen]);
 
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -178,6 +150,7 @@ export default function DineFloor3D({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
         (e.key === "f" || e.key === "F") &&
+        containerRef.current?.contains(document.activeElement) &&
         !["INPUT", "TEXTAREA", "SELECT"].includes((e.target as HTMLElement)?.tagName)
       ) {
         e.preventDefault();
@@ -200,7 +173,7 @@ export default function DineFloor3D({
     layout,
     activeFloorId,
     setActiveFloorId,
-    isEditorMode,
+    isEditorMode: editing,
     setEditorMode,
     isSaving,
     isDirty,
@@ -225,56 +198,63 @@ export default function DineFloor3D({
     moveTableToFloor,
     viewMode,
     setViewMode,
-  } = useFloorLayout(queueId, tables);
+  } = useFloorLayout(queueId, tables, sharedLayout);
+  const isEditorMode = canEditLayout && editing;
 
   // Table occupancy state (re-uses same logic as DineTableGrid)
-  const { tableTokensMap, getOccupancy, vacantTables } = use3DTableState(
+  const { getOccupancy, vacantTables } = use3DTableState(
     tables,
     allServingTokens
   );
 
-  const activeFloor =
-    layout.floors.find((f) => f.id === activeFloorId) ?? layout.floors[0];
-
-  // Compute stats
-  const floorTables = activeFloor?.tables ?? [];
-  const occupiedCount = floorTables.filter(
-    (t) => (tableTokensMap.get(t.id)?.length ?? 0) > 0
-  ).length;
-  const vacantCount = floorTables.length - occupiedCount;
-  const lingeringCount = floorTables.filter((t) => {
-    const occ = getOccupancy(t.id, t.capacity);
-    return occ.isLingering;
-  }).length;
-
-  // Handlers
-  const handleTableClick = useCallback(
-    (id: number, screenX: number, screenY: number) => {
-      setSelectedTableId(id);
-      setHoveredTableId(id);
-      setHudPos({ x: screenX, y: screenY });
-    },
-    []
+  const floors = layout.floors;
+  const sectionKey = selectedSection.toLowerCase();
+  const sectionFloor = floors.find((floor) =>
+    floor.id.toLowerCase() === sectionKey || floor.name.toLowerCase() === sectionKey ||
+    floor.tables.some((table) => (table.section || "Main Dining").toLowerCase() === sectionKey)
   );
+  const activeFloor = (isEditorMode ? floors.find((floor) => floor.id === activeFloorId) : sectionFloor) ?? floors[0];
+  const allTables = floors.flatMap((floor) => floor.tables);
+  const selected = allTables.find((table) => table.id === selectedTableId);
+  const hovered = allTables.find((table) => table.id === hoveredTableId);
+  const visibleTables = selectedSection === "all" ? allTables : allTables.filter((table) =>
+    (table.section || "Main Dining").toLowerCase() === sectionKey || sectionFloor?.tables.some((item) => item.id === table.id)
+  );
+  const vacantCount = visibleTables.filter((table) => getOccupancy(table.id, table.capacity).isVacant && !blockedTableIds.has(table.id)).length;
 
-  const handleTableHover = useCallback((id: number | null) => {
-    setHoveredTableId(id);
-    if (id === null) {
-      // Only clear HUD if not selected
-      setHudPos(null);
-    }
-  }, []);
-
-  const handleHudClose = useCallback(() => {
+  useEffect(() => {
+    // Reset selection when the operational section or editor mode changes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setSelectedTableId(null);
     setHoveredTableId(null);
-    setHudPos(null);
-  }, []);
+    setFocusTable(false);
+  }, [selectedSection, isEditorMode]);
 
-  const handleSave = useCallback(async () => {
-    await saveLayout(layout);
-    onUpdate?.();
-  }, [layout, saveLayout, onUpdate]);
+  const openOperation = (action: () => void) => {
+    if (document.fullscreenElement === containerRef.current) {
+      void document.exitFullscreen().then(action, action);
+    } else {
+      setIsFullscreen(false);
+      action();
+    }
+  };
+
+  const handleWebGLFailure = useCallback(() => setWebGLSupported(false), []);
+
+  const handleHudClose = () => {
+    setSelectedTableId(null);
+    setFocusTable(false);
+  };
+
+  const handleSave = async () => {
+    setSaveError(false);
+    try {
+      await saveLayout(layout);
+      onUpdate();
+    } catch {
+      setSaveError(true);
+    }
+  };
 
   // If WebGL not supported, show fallback message
   if (!webGLSupported) {
@@ -285,18 +265,27 @@ export default function DineFloor3D({
           3D Floor View requires WebGL support.
         </div>
         <div className="text-slate-600 text-xs">
-          Please use a modern browser or switch to Paper View above.
+          <button type="button" onClick={onFallback} className="rounded-lg bg-slate-700 px-4 py-2 text-white">Return to 2D Map</button>
         </div>
       </div>
     );
   }
 
   return (
+    <>
+      <div className="relative flex min-h-10 flex-wrap items-center justify-start gap-x-3 bg-slate-950/95 px-2 py-1 text-[10px] text-slate-200">
+        {(["Available", "Smart Fit", "Selected", "Occupied", "Alert"] as const).map((label, index) => (
+          <span key={label} className="flex items-center gap-1"><span className={["bg-emerald-400", "bg-amber-400", "bg-rose-400", "bg-slate-400", "bg-red-500"][index] + " size-2 rounded-full"} />{label}</span>
+        ))}
+        <span className="ml-auto font-semibold">{vacantCount} of {visibleTables.length} tables available</span>
+      </div>
     <div
       ref={containerRef}
-      className={`relative w-full overflow-hidden transition-all duration-300 ${isFullscreen
+      tabIndex={0}
+      aria-label="Interactive dining floor"
+      className={`group/floor-stage relative w-full overflow-hidden transition-all duration-300 ${isFullscreen
           ? "fixed inset-0 z-[100] w-screen h-screen rounded-none border-none bg-slate-950 shadow-none"
-          : "rounded-2xl border border-slate-700/60 bg-slate-900 shadow-2xl h-[460px] sm:h-[540px] md:h-[620px] lg:h-[680px]"
+          : "rounded-2xl border border-slate-700/60 bg-slate-900 shadow-2xl h-[clamp(360px,65dvh,540px)] lg:h-[clamp(420px,calc(100dvh-19rem),680px)]"
         }`}
       style={
         isFullscreen
@@ -304,53 +293,93 @@ export default function DineFloor3D({
           : undefined
       }
     >
-      {/* ── Floor Tabs ─────────────────────────────────────────── */}
-      <DineFloorTabs
-        floors={layout.floors}
-        activeFloorId={activeFloorId}
-        onSwitch={setActiveFloorId}
-        viewMode={viewMode}
-        onToggleViewMode={() => setViewMode(viewMode === "single_block" ? "avenue" : "single_block")}
-        isReadOnly={isReadOnly}
-        isEditorMode={isEditorMode}
-        onToggleEditor={() => setEditorMode((e) => !e)}
-        isDirty={isDirty}
-        isSaving={isSaving}
-        onSave={handleSave}
-        onAddFloor={addFloor}
-        isFullscreen={isFullscreen}
-        onToggleFullscreen={toggleFullscreen}
-      />
+      {isEditorMode ? <DineFloorTabs
+        floors={floors} activeFloorId={activeFloor.id} onSwitch={setActiveFloorId}
+        viewMode={viewMode} onToggleViewMode={() => setViewMode(viewMode === "avenue" ? "single_block" : "avenue")}
+        isReadOnly={!canEditLayout} isEditorMode={isEditorMode}
+        onToggleEditor={() => setEditorMode(false)} isDirty={isDirty}
+        isSaving={isSaving} onSave={handleSave} onAddFloor={addFloor}
+        isFullscreen={isFullscreen} onToggleFullscreen={toggleFullscreen}
+      /> : <div className="absolute inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 bg-slate-950/85 p-2 text-xs text-slate-100">
+        <div role="group" aria-label="Camera focus" className="flex gap-1 rounded-full bg-white/10 p-1 backdrop-blur-md">
+          <span className="group/table-focus relative">
+            <button
+              type="button"
+              aria-disabled={!selected}
+              aria-describedby={selected ? undefined : tableFocusHintId}
+              aria-pressed={focusTable && !!selected}
+              onClick={() => { if (selected) setFocusTable(true); }}
+              className="rounded-full px-3 py-1.5 font-semibold aria-pressed:bg-white aria-pressed:text-slate-950 aria-pressed:shadow aria-disabled:cursor-help aria-disabled:opacity-45"
+            >
+              Table
+            </button>
+            {!selected && (
+              <span id={tableFocusHintId} role="tooltip"
+                className="pointer-events-none absolute left-0 top-full z-10 mt-2 hidden w-max rounded-md border border-white/15 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 shadow-md group-hover/table-focus:block group-focus-within/table-focus:block">
+                Select a table to focus
+              </span>
+            )}
+          </span>
+          <button type="button" aria-pressed={!focusTable || !selected} onClick={() => setFocusTable(false)}
+            className="rounded-full px-3 py-1.5 font-semibold aria-pressed:bg-white aria-pressed:text-slate-950 aria-pressed:shadow">Hall</button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select aria-label="Hall angle" value={cameraPreset} onChange={(event) => {
+            setCameraPreset(event.target.value as typeof cameraPreset);
+            setFocusTable(false);
+          }} className="rounded-md bg-slate-800 p-1.5">
+            <option value="isometric">¾ Isometric</option><option value="top_down">Top-Down</option>
+            <option value="front">Front</option>
+          </select>
+          {canEditLayout && <button type="button" className="p-1.5" onClick={() => {
+            setActiveFloorId(activeFloor.id);
+            setEditorMode(true);
+          }}>Edit Layout</button>}
+          <button type="button" className="p-1.5" onClick={toggleFullscreen} aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}>
+            {isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+          </button>
+        </div>
+      </div>}
+      {saveError && <p role="alert" className="absolute top-16 left-3 z-40 rounded bg-rose-950 p-2 text-sm text-white">Layout could not be saved. Try again.</p>}
+      {isFullscreen && <p className="absolute top-20 right-3 z-30 rounded bg-slate-950/90 p-2 text-xs text-white">Press Esc to exit full screen</p>}
 
       {/* ── 3D Canvas ──────────────────────────────────────────── */}
-      <div className="absolute inset-0 top-9 sm:top-10 bottom-8 sm:bottom-9 overflow-hidden">
+      <div className={`absolute inset-x-0 overflow-hidden ${isEditorMode ? "top-11 bottom-0 lg:group-has-[[data-floor-editor]]/floor-stage:right-[22rem]" : "top-20 bottom-10 sm:top-12"}`}>
         {activeFloor && (
           <DineFloorCanvas
             floors={layout.floors}
-            activeFloorId={activeFloorId}
-            onSwitchFloor={setActiveFloorId}
-            viewMode={viewMode}
+            activeFloorId={activeFloor.id}
+            onSwitchFloor={(id) => isEditorMode ? setActiveFloorId(id) : onSelectSection(id)}
+            viewMode={isEditorMode ? viewMode : "avenue"}
+            cameraPreset={cameraPreset}
+            focusTableId={focusTable ? selected?.id : undefined}
+            sectionFloorId={sectionFloor?.id}
+            recommendedTableIds={recommendedTableIds}
+            blockedTableIds={blockedTableIds}
+            onContextLost={handleWebGLFailure}
             floor={activeFloor}
             getOccupancy={getOccupancy}
             prefix={prefix}
             hoveredTableId={hoveredTableId}
             selectedTableId={selectedTableId}
             isEditorMode={isEditorMode}
-            onTableClick={handleTableClick}
-            onTableHover={(id, cx, cy) => {
+            onTableClick={(id) => {
+              setSelectedTableId(id);
+              const floor = floors.find((entry) => entry.tables.some((table) => table.id === id));
+              if (isEditorMode && floor) setActiveFloorId(floor.id);
+            }}
+            onTableHover={(id, x, y) => {
               setHoveredTableId(id);
-              if (id !== null && cx !== undefined && cy !== undefined && selectedTableId === null) {
-                setHudPos({ x: cx, y: cy });
-              }
+              setHoverPoint(x !== undefined && y !== undefined ? { x, y } : null);
             }}
             onTableDrag={(tblId, nx, nz) =>
-              updateTable(activeFloorId, tblId, { x: nx, z: nz })
+              updateTable(activeFloor.id, tblId, { x: nx, z: nz })
             }
             onDecorDrag={(idx, nx, nz) =>
-              updateDecoration(activeFloorId, idx, { x: nx, z: nz })
+              updateDecoration(activeFloor.id, idx, { x: nx, z: nz })
             }
             onWallDrag={(idx, newFrom, newTo) =>
-              updateWall(activeFloorId, idx, { from: newFrom, to: newTo })
+              updateWall(activeFloor.id, idx, { from: newFrom, to: newTo })
             }
             onWallRotate={(idx) => {
               const w = activeFloor?.walls?.[idx];
@@ -367,40 +396,47 @@ export default function DineFloor3D({
               const newTo: [number, number] = isHorizontal
                 ? [Math.round(cx * 2) / 2, Math.round((cz + len / 2) * 2) / 2]
                 : [Math.round((cx + len / 2) * 2) / 2, Math.round(cz * 2) / 2];
-              updateWall(activeFloorId, idx, { from: newFrom, to: newTo });
+              updateWall(activeFloor.id, idx, { from: newFrom, to: newTo });
             }}
-            onDeleteWall={(idx) => removeWall(activeFloorId, idx)}
+            onDeleteWall={(idx) => removeWall(activeFloor.id, idx)}
             onUpdateTable={(tblId, updates) =>
-              updateTable(activeFloorId, tblId, updates)
+              updateTable(activeFloor.id, tblId, updates)
             }
-            onDeleteTable={(tblId) => deleteTable(activeFloorId, tblId)}
+            onDeleteTable={(tblId) => deleteTable(activeFloor.id, tblId)}
           />
         )}
       </div>
 
       {/* ── HUD Overlay (Guest seating & ops - active outside editor mode) ── */}
-      {!isEditorMode && selectedTableId !== null && hudPos && activeFloor && (
-        <DineTableHUD
-          tableId={selectedTableId}
-          tables={activeFloor.tables}
-          tableTokensMap={tableTokensMap}
-          getOccupancy={getOccupancy}
-          waitingTokens={waitingTokens}
-          prefix={prefix}
-          anchorPos={hudPos}
-          isReadOnly={isReadOnly}
-          isPaused={isPaused}
-          onFreeTable={onFreeTable}
-          onFreeSingleParty={onFreeSingleParty}
-          onSkipTable={onSkipTable}
-          onSeatNext={onSeatNext}
-          onOpenAssignModal={onOpenAssignModal}
-          onJoinTable={onJoinTable}
-          onOpenCapacityEdit={onOpenCapacityEdit}
-          onUpdatePaymentStatus={onUpdatePaymentStatus}
-          vacantTables={vacantTables}
-          onClose={handleHudClose}
-        />
+      {!isEditorMode && selected && (
+        <div data-table-details className="pointer-events-none absolute inset-x-2 bottom-3 top-24 z-30 flex min-h-0 items-end justify-end sm:inset-x-3 sm:top-16">
+          <DineTableHUD
+            tableId={selected.id}
+            tables={allTables}
+            getOccupancy={getOccupancy}
+            waitingTokens={waitingTokens}
+            prefix={prefix}
+            skippedToken={skippedTokens.find((token) => token.assigned_line === selected.id)}
+            onRecall={(tokenNumber) => openOperation(() => onRecall(tokenNumber))}
+            onAssignTable={(table) => openOperation(() => onAssignTable(table))}
+            onWalkIn={(id) => openOperation(() => onWalkIn(id))}
+            isReadOnly={isReadOnly}
+            isPaused={isPaused}
+            onFreeTable={(id, name) => openOperation(() => onFreeTable(id, name))}
+            onFreeSingleParty={(token, id, name) => openOperation(() => onFreeSingleParty(token, id, name))}
+            onSkipTable={onSkipTable}
+            onSeatNext={onSeatNext}
+            onOpenAssignModal={(token) => openOperation(() => onOpenAssignModal(token))}
+            onJoinTable={(token, id, name) => openOperation(() => onJoinTable(token, id, name))}
+            onOpenCapacityEdit={(table, event) => openOperation(() => onOpenCapacityEdit(table, event))}
+            onUpdatePaymentStatus={onUpdatePaymentStatus}
+            vacantTables={vacantTables.filter((table) => !blockedTableIds.has(table.id))}
+            isBlocked={blockedTableIds.has(selected.id)}
+            canEditLayout={canEditLayout}
+            sectionName={floors.find((floor) => floor.tables.some((table) => table.id === selected.id))?.name}
+            onClose={handleHudClose}
+          />
+        </div>
       )}
 
       {/* ── Editor Side Panel ──────────────────────────────────── */}
@@ -408,32 +444,32 @@ export default function DineFloor3D({
         <DineFloorEditor
           floor={activeFloor}
           allFloors={layout.floors}
-          activeFloorId={activeFloorId}
+          activeFloorId={activeFloor.id}
           onSwitchFloor={setActiveFloorId}
           allTables={tables}
           selectedTableId={selectedTableId}
           onSelectTable={setSelectedTableId}
           onUpdateTable={(tableId, updates) =>
-            updateTable(activeFloorId, tableId, updates)
+            updateTable(activeFloor.id, tableId, updates)
           }
-          onDeleteTable={(tableId) => deleteTable(activeFloorId, tableId)}
+          onDeleteTable={(tableId) => deleteTable(activeFloor.id, tableId)}
           onAddTable={(floorId, custom) => addTable(floorId, custom)}
           onMoveTableToFloor={(tableId, toFloorId) =>
-            moveTableToFloor(tableId, activeFloorId, toFloorId)
+            moveTableToFloor(tableId, activeFloor.id, toFloorId)
           }
-          onAddDecoration={(item) => addDecoration(activeFloorId, item)}
-          onRemoveDecoration={(i) => removeDecoration(activeFloorId, i)}
-          onUpdateDecoration={(i, updates) => updateDecoration(activeFloorId, i, updates)}
-          onAddWall={(wall) => addWall(activeFloorId, wall)}
-          onRemoveWall={(i) => removeWall(activeFloorId, i)}
-          onUpdateWall={(i, updates) => updateWall(activeFloorId, i, updates)}
-          onUpdateFloorMeta={(updates) => updateFloorMeta(activeFloorId, updates)}
-          onMakeSquarePlot={(size) => makeSquarePlot(activeFloorId, size)}
-          onPackTablesInside={() => packTablesInside(activeFloorId)}
+          onAddDecoration={(item) => addDecoration(activeFloor.id, item)}
+          onRemoveDecoration={(i) => removeDecoration(activeFloor.id, i)}
+          onUpdateDecoration={(i, updates) => updateDecoration(activeFloor.id, i, updates)}
+          onAddWall={(wall) => addWall(activeFloor.id, wall)}
+          onRemoveWall={(i) => removeWall(activeFloor.id, i)}
+          onUpdateWall={(i, updates) => updateWall(activeFloor.id, i, updates)}
+          onUpdateFloorMeta={(updates) => updateFloorMeta(activeFloor.id, updates)}
+          onMakeSquarePlot={(size) => makeSquarePlot(activeFloor.id, size)}
+          onPackTablesInside={() => packTablesInside(activeFloor.id)}
           viewMode={viewMode}
           onToggleViewMode={() => setViewMode(viewMode === "single_block" ? "avenue" : "single_block")}
-          onAutoFitRoom={() => autoFitRoom(activeFloorId)}
-          onAutoOrganizeFloor={() => autoOrganizeFloor(activeFloorId)}
+          onAutoFitRoom={() => autoFitRoom(activeFloor.id)}
+          onAutoOrganizeFloor={() => autoOrganizeFloor(activeFloor.id)}
           onSplitTables={splitTables}
           onAddFloor={addFloor}
           onRemoveFloor={removeFloor}
@@ -441,19 +477,23 @@ export default function DineFloor3D({
         />
       )}
 
-      {/* ── Stats Bar ──────────────────────────────────────────── */}
-      <StatsBar
-        tables={floorTables.length}
-        occupied={occupiedCount}
-        vacant={vacantCount}
-        waiting={waitingTokens.length}
-        lingering={lingeringCount}
-      />
+      {!isEditorMode && hovered && hoverPoint && !selected && (
+        <div className="pointer-events-none fixed z-30 max-w-[min(90vw,24rem)] rounded-full bg-slate-950/95 px-3 py-1.5 text-xs text-white shadow" style={{
+          left: Math.max(8, Math.min(hoverPoint.x, window.innerWidth - 290)),
+          top: Math.max(8, hoverPoint.y - 42),
+        }}>
+          {hovered.name} · {hovered.capacity}p · {hovered.section || "Main Dining"} · {(() => {
+            const status = getOccupancy(hovered.id, hovered.capacity);
+            return status.primaryToken
+              ? `Token ${prefix}${status.primaryToken.token_number} · ${status.elapsedMins}m dining`
+              : blockedTableIds.has(hovered.id) ? "Unavailable" : "Clean & Ready";
+          })()}
+        </div>
+      )}
 
-      {/* ── Camera hint (hidden on mobile to keep 3D view and editor buttons clean) ── */}
-      <div className="hidden sm:block absolute bottom-10 right-3 z-10 text-[9px] text-slate-500/80 pointer-events-none select-none">
-        Drag to rotate · Scroll to zoom · Click table for details
-      </div>
-    </div>
+      {!selected && !isEditorMode && <p className="pointer-events-none absolute inset-x-0 bottom-12 text-center text-xs text-slate-300">
+        Drag to orbit · scroll or pinch to zoom · select a table
+      </p>}
+    </div></>
   );
 }
