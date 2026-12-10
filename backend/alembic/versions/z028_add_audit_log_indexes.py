@@ -17,6 +17,8 @@ depends_on: Union[str, Sequence[str], None] = None
 def upgrade() -> None:
     conn = op.get_bind()
     inspector = sa.inspect(conn)
+    if not inspector.has_table("audit_logs"):
+        return
     existing_indexes = {idx["name"] for idx in inspector.get_indexes("audit_logs")}
 
     if "ix_audit_logs_created_at" not in existing_indexes:
@@ -39,6 +41,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     conn = op.get_bind()
     inspector = sa.inspect(conn)
+    if not inspector.has_table("audit_logs"):
+        return
     existing_indexes = {idx["name"] for idx in inspector.get_indexes("audit_logs")}
 
     if "ix_audit_logs_parent_created" in existing_indexes:
