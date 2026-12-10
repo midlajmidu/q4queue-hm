@@ -46,6 +46,29 @@ function shiftDate(dateStr: string, days: number): string {
     return `${yyyy}-${mm}-${dd}`;
 }
 
+/** Pick the preferred prefix if unused, otherwise the first unused A-Z / AA-ZZ prefix. */
+function getAvailablePrefix(preferred: string, existingQueues: QueueResponse[]): string {
+    const cleanPreferred = preferred.trim().toUpperCase() || "A";
+    const used = new Set(
+        existingQueues
+            .map((q) => (q.prefix || "").trim().toUpperCase())
+            .filter(Boolean)
+    );
+    if (!used.has(cleanPreferred)) return cleanPreferred;
+
+    for (let code = 65; code <= 90; code++) {
+        const candidate = String.fromCharCode(code);
+        if (!used.has(candidate)) return candidate;
+    }
+    for (let c1 = 65; c1 <= 90; c1++) {
+        for (let c2 = 65; c2 <= 90; c2++) {
+            const candidate = String.fromCharCode(c1) + String.fromCharCode(c2);
+            if (!used.has(candidate)) return candidate;
+        }
+    }
+    return cleanPreferred;
+}
+
 const DEFAULT_CAFE_TABLES: TableConfig[] = [
     { id: 1, name: "Table 1", capacity: 2 },
     { id: 2, name: "Table 2", capacity: 2 },
@@ -285,6 +308,11 @@ export default function QueuesPage({ params }: PageProps) {
         const candidate = (newPrefix.trim().toUpperCase() || (branchType === "dine" ? "T" : "A"));
         return queues.some(q => (q.prefix || "").toUpperCase() === candidate);
     }, [queues, newPrefix, branchType]);
+
+    const suggestedPrefix = useMemo(() => {
+        const preferred = branchType === "dine" ? "T" : newQueueType === "zone" ? "Z" : "A";
+        return getAvailablePrefix(preferred, queues);
+    }, [queues, branchType, newQueueType]);
 
     const adjustPaxGroup = (targetPax: number, delta: number) => {
         if (delta > 0) {
@@ -537,14 +565,14 @@ export default function QueuesPage({ params }: PageProps) {
         if (showCreate) {
             if (branchType === "dine") {
                 setNewName("Dining Floor");
-                setNewPrefix("T");
+                setNewPrefix(getAvailablePrefix("T", queues));
                 setFloorsSetup([{ id: "ground", name: "Ground Floor (Down)" }]);
                 setActiveSetupFloorId("ground");
                 setNewTables(generateDefaultTables(20).map(t => ({ ...t, section: "ground" })));
                 setShowCustomTableList(false);
             } else {
                 setNewName("");
-                setNewPrefix("A");
+                setNewPrefix(getAvailablePrefix("A", queues));
             }
             setNewStartingSequence(1);
             setNewQueueType("normal");
@@ -991,6 +1019,19 @@ export default function QueuesPage({ params }: PageProps) {
                                                 maxLength={3}
                                                 className={`w-full rounded-xl border shadow-xs bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-900 dark:text-white focus:ring-4 focus:outline-none transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500 ${isPrefixDuplicate ? "border-rose-300 dark:border-rose-900/60 focus:border-rose-500 focus:ring-rose-500/20 text-rose-900 dark:text-rose-300" : "border-slate-200 dark:border-white/10 focus:border-indigo-500 focus:ring-indigo-500/20"}`}
                                             />
+                                            {isPrefixDuplicate && (
+                                                <p className="mt-1.5 text-[11px] font-medium text-rose-600 dark:text-rose-400 leading-snug">
+                                                    Already used in this session. Enter a different 1–3 letter prefix (e.g.{" "}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setNewPrefix(suggestedPrefix)}
+                                                        className="font-bold underline hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer"
+                                                    >
+                                                        {suggestedPrefix}
+                                                    </button>
+                                                    ).
+                                                </p>
+                                            )}
                                         </div>
                                         <div>
                                             <div className="flex items-center justify-between mb-1.5">
@@ -1499,7 +1540,7 @@ export default function QueuesPage({ params }: PageProps) {
                                                 <div className="grid grid-cols-3 gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
                                                     <button
                                                         type="button"
-                                                        onClick={() => { setNewQueueType("normal"); setNewPrefix("A"); }}
+                                                        onClick={() => { setNewQueueType("normal"); setNewPrefix(getAvailablePrefix("A", queues)); }}
                                                         className={`py-2 px-2 text-xs font-semibold rounded-lg transition-all text-center ${newQueueType === "normal"
                                                                 ? "bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-sm"
                                                                 : "text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
@@ -1519,7 +1560,7 @@ export default function QueuesPage({ params }: PageProps) {
                                                     </button>
                                                     <button
                                                         type="button"
-                                                        onClick={() => { setNewQueueType("zone"); setNewPrefix("Z"); }}
+                                                        onClick={() => { setNewQueueType("zone"); setNewPrefix(getAvailablePrefix("Z", queues)); }}
                                                         className={`py-2 px-2 text-xs font-semibold rounded-lg transition-all text-center flex items-center justify-center gap-1 ${newQueueType === "zone"
                                                                 ? "bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-sm"
                                                                 : "text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
