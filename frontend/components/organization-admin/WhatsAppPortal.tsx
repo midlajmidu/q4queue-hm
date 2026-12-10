@@ -1114,8 +1114,19 @@ export function WhatsAppPortal({ channel = "whatsapp", onChannelChange }: WhatsA
                                     return (
                                         <div
                                             key={s.event_type}
+                                            role="button"
+                                            tabIndex={0}
+                                            aria-pressed={isSelected}
+                                            aria-label={`${EVENT_LABEL[s.event_type] || s.event_type}, ${isTriggerEnabled ? "Enabled" : "Paused"}`}
                                             onClick={() => setSelectedPreviewEvent(s.event_type)}
-                                            className={`group p-4 sm:p-4.5 flex flex-col gap-3 transition-all cursor-pointer ${
+                                            onKeyDown={(e) => {
+                                                if (e.target !== e.currentTarget) return;
+                                                if (e.key === "Enter" || e.key === " ") {
+                                                    e.preventDefault();
+                                                    setSelectedPreviewEvent(s.event_type);
+                                                }
+                                            }}
+                                            className={`group p-4 sm:p-4.5 flex flex-col gap-3 transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-inset ${
                                                 isSelected
                                                     ? "bg-emerald-50/50 dark:bg-emerald-950/20 border-l-4 border-l-emerald-600 dark:border-l-emerald-500 shadow-2xs"
                                                     : "hover:bg-slate-50/80 dark:hover:bg-white/[0.02] border-l-4 border-l-transparent"
@@ -1146,14 +1157,18 @@ export function WhatsAppPortal({ channel = "whatsapp", onChannelChange }: WhatsA
                                                             {configKey && config && (
                                                                 <button
                                                                     type="button"
+                                                                    role="switch"
+                                                                    aria-checked={Boolean(isTriggerEnabled)}
+                                                                    aria-label={`Toggle ${EVENT_LABEL[s.event_type] || s.event_type}`}
                                                                     disabled={isReadOnly}
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
                                                                         if (isReadOnly) return;
                                                                         handleSettingChange(configKey, !isTriggerEnabled);
                                                                     }}
+                                                                    onKeyDown={(e) => e.stopPropagation()}
                                                                     title={isReadOnly ? "Read-only view" : (isTriggerEnabled ? "Click to disable this WhatsApp trigger" : "Click to enable this WhatsApp trigger")}
-                                                                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition-all ${
+                                                                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1 ${
                                                                         isReadOnly
                                                                             ? "opacity-60 cursor-not-allowed bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-white/10"
                                                                             : isTriggerEnabled
@@ -1810,12 +1825,17 @@ export function WhatsAppPortal({ channel = "whatsapp", onChannelChange }: WhatsA
                                             </div>
                                         </div>
 
-                                        <div
+                                        <button
+                                            type="button"
+                                            role="switch"
+                                            aria-checked={Boolean(isEnabled)}
+                                            aria-label={`Toggle ${setting.title}`}
+                                            disabled={isReadOnly}
                                             onClick={() => { if (!isReadOnly) handleSettingChange(setting.key as keyof WhatsAppOrgConfig, !isEnabled); }}
-                                            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${isReadOnly ? "opacity-60 cursor-not-allowed" : "cursor-pointer"} ${isEnabled ? "bg-emerald-600" : "bg-slate-300 dark:bg-slate-700"}`}
+                                            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900 ${isReadOnly ? "opacity-60 cursor-not-allowed" : "cursor-pointer"} ${isEnabled ? "bg-emerald-600" : "bg-slate-300 dark:bg-slate-700"}`}
                                         >
                                             <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${isEnabled ? "translate-x-4.5" : "translate-x-0.5"}`} />
-                                        </div>
+                                        </button>
                                     </div>
                                 );
                             })}
