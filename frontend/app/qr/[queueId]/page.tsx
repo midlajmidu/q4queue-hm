@@ -85,7 +85,7 @@ export default function QrShowcaseDisplayPage({ params }: { params: Promise<{ qu
             if (refreshTimer) clearTimeout(refreshTimer);
             if (countdownTimer) clearInterval(countdownTimer);
         };
-    }, [queueId, defaultJoinUrl]);
+    }, [queueId, defaultJoinUrl, queueData?.is_paused, queueData?.is_active]);
 
 
 
@@ -420,7 +420,7 @@ export default function QrShowcaseDisplayPage({ params }: { params: Promise<{ qu
 
                 {(() => {
                     const isPaused = queueData.is_paused === true;
-                    const isClosed = queueData.is_active === false || isSessionActive === false;
+                    const isClosed = queueData.is_active === false || (!isPaused && isSessionActive === false);
                     const isLimitReached = isTokenLimitReached || (queueData as any)?.token_limit_reached === true;
                     const isOpen = !isClosed && !isPaused && !isLimitReached;
 
