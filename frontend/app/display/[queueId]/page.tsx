@@ -12,7 +12,7 @@ import { Logo } from "@/components/ui/Logo";
 import { ServingToken, TableConfig } from "@/types/api";
 import type { DisplayTheme } from "@/components/display/displayTheme";
 import { NowServingDineTable } from "@/components/display/NowServingDineTable";
-import { Sun, Moon, Volume2, VolumeX, Maximize, ExternalLink } from "lucide-react";
+import { Sun, Moon, Volume2, VolumeX, Maximize, ExternalLink, Megaphone } from "lucide-react";
 
 interface PageProps {
     params: Promise<{ queueId: string }>;
@@ -160,6 +160,17 @@ export default function DisplayQueuePage({ params }: PageProps) {
                                 </div>
                             </div>
                         </div>
+
+                        {/* High-contrast announcement banner on mobile/tablet */}
+                        {state?.announcement && (
+                            <div className={`rounded-xl px-4 py-3 flex items-start gap-3 shadow-sm ${isDark ? "bg-indigo-600 text-white border border-indigo-400/30" : "bg-slate-900 text-white border border-slate-800"}`}>
+                                <Megaphone className="w-5 h-5 text-indigo-300 shrink-0 mt-0.5" />
+                                <div className="min-w-0">
+                                    <p className="text-[10px] font-extrabold uppercase tracking-widest text-indigo-300">Announcement</p>
+                                    <p className="text-base font-bold text-white leading-snug mt-0.5 break-words">{state.announcement}</p>
+                                </div>
+                            </div>
+                        )}
 
                         {/* Now Serving — mobile counter grid */}
                         <MobileNowServing
