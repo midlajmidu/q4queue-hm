@@ -320,6 +320,10 @@ export default function HistoryPage() {
                 .cl-row:hover { background: var(--q-slate-bg); }
                 .cl-filter-btn { transition: all .15s ease; }
                 .cl-filter-btn:hover { border-color: #6366f1 !important; }
+                .cl-select { color-scheme: light; }
+                .cl-select option { background-color: #ffffff; color: #0f172a; }
+                .dark .cl-select { color-scheme: dark; }
+                .dark .cl-select option { background-color: #0f172a; color: #f8fafc; }
             `}</style>
             <div style={{ display: "flex", flexDirection: "column", gap: 24, WebkitFontSmoothing: "antialiased" }}>
 
@@ -350,7 +354,7 @@ export default function HistoryPage() {
                             <div>
                                 <p style={{ fontSize: 10, fontWeight: 700, color: "var(--q-text-muted)", textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 5 }}>Queue</p>
                                 <div style={{ position: "relative" }}>
-                                    <select value={selectedQueueId} onChange={e => { setSelectedQueueId(e.target.value); setOffset(0); }} style={selectStyle}>
+                                    <select className="cl-select" value={selectedQueueId} onChange={e => { setSelectedQueueId(e.target.value); setOffset(0); }} style={selectStyle}>
                                         <option value="">All Queues</option>
                                         {queues.map(q => <option key={q.id} value={q.id}>{q.name}</option>)}
                                     </select>
@@ -362,7 +366,7 @@ export default function HistoryPage() {
                             <div>
                                 <p style={{ fontSize: 10, fontWeight: 700, color: "var(--q-text-muted)", textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 5 }}>Status</p>
                                 <div style={{ position: "relative" }}>
-                                    <select value={selectedStatus} onChange={e => { setSelectedStatus(e.target.value); setOffset(0); }} style={selectStyle}>
+                                    <select className="cl-select" value={selectedStatus} onChange={e => { setSelectedStatus(e.target.value); setOffset(0); }} style={selectStyle}>
                                         {STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                                     </select>
                                     <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="var(--q-text-muted)" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }}><polyline points="6 9 12 15 18 9" /></svg>
