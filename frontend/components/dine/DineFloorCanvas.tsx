@@ -181,8 +181,18 @@ export default function DineFloorCanvas({
     requestFrame.current?.();
   }, [
     allFloors, activeFloor, getOccupancy, selectedTableId, hoveredTableId,
-    isEditorMode, blockedTableIds, recommendedTableIds,
+    isEditorMode, blockedTableIds, recommendedTableIds, cameraPreset, focusTableId, sectionFloorId,
   ]);
+
+  useEffect(() => {
+    const onResizeOrFullscreen = () => requestFrame.current?.();
+    document.addEventListener("fullscreenchange", onResizeOrFullscreen);
+    window.addEventListener("resize", onResizeOrFullscreen);
+    return () => {
+      document.removeEventListener("fullscreenchange", onResizeOrFullscreen);
+      window.removeEventListener("resize", onResizeOrFullscreen);
+    };
+  }, []);
 
   return (
     <Canvas

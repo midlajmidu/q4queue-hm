@@ -12,6 +12,9 @@ import { Logo } from "@/components/ui/Logo";
 import { ServingToken, TableConfig } from "@/types/api";
 import type { DisplayTheme } from "@/components/display/displayTheme";
 import { NowServingDineTable } from "@/components/display/NowServingDineTable";
+import { getAllTokens } from "@/lib/auth";
+import { config } from "@/lib/config";
+import type { RestaurantLayout } from "@/components/dine/hooks/useFloorLayout";
 import { Sun, Moon, Volume2, VolumeX, Maximize, ExternalLink, Megaphone } from "lucide-react";
 
 interface PageProps {
@@ -21,7 +24,9 @@ interface PageProps {
 export default function DisplayQueuePage({ params }: PageProps) {
     const rawQueueId = use(params).queueId;
     const queueId = rawQueueId.length >= 36 ? rawQueueId.slice(-36) : rawQueueId;
-    const { state, status } = useQueueSocket(queueId);
+    const [verifiedWsToken, setVerifiedWsToken] = useState<string | undefined>(undefined);
+    const [queueFloorLayout, setQueueFloorLayout] = useState<RestaurantLayout | null>(null);
+    const { state, status } = useQueueSocket(queueId, { token: verifiedWsToken });
 
     // Audio State
     const [soundEnabled, setSoundEnabled] = useState(false);
@@ -34,6 +39,42 @@ export default function DisplayQueuePage({ params }: PageProps) {
     const theme: DisplayTheme = isDark ? "dark" : "light";
 
     useEffect(() => { setIsMounted(true); }, []);
+
+    useEffect(() => {
+        if (!isMounted || !queueId) return;
+        const controller = new AbortController();
+        const tokens = getAllTokens();
+        const candidates = [tokens.staff, tokens.org_admin].filter(
+            (tok): tok is string => Boolean(tok && tok.trim())
+        );
+        if (candidates.length === 0) return;
+
+        (async () => {
+            for (const candidate of candidates) {
+                if (controller.signal.aborted) return;
+                try {
+                    const res = await fetch(`${config.apiBaseUrl}/queues/${queueId}`, {
+                        headers: { Authorization: `Bearer ${candidate}` },
+                        signal: controller.signal,
+                    });
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (!controller.signal.aborted) {
+                            setVerifiedWsToken(candidate);
+                            if (data?.floor_layout) {
+                                setQueueFloorLayout(data.floor_layout as RestaurantLayout);
+                            }
+                        }
+                        return;
+                    }
+                } catch {
+                    // Unauthenticated / network abort — keep public display socket active
+                }
+            }
+        })();
+
+        return () => controller.abort();
+    }, [isMounted, queueId]);
 
     useEffect(() => {
         const update = () => {
@@ -105,6 +146,7 @@ export default function DisplayQueuePage({ params }: PageProps) {
     const rawLogoUrl = state?.org_logo_url;
     const logoUrl = rawLogoUrl ? (rawLogoUrl.startsWith('http') ? rawLogoUrl : `${(process.env.NEXT_PUBLIC_API_URL || '').replace(/\/api\/v1\/?$/, '')}${rawLogoUrl}`) : null;
     const isConnected = status === "connected";
+    const isDineMode = Boolean((state?.table_config && state.table_config.length > 0) || state?.branch_type === "dine");
 
     return (
         <>
@@ -119,7 +161,8 @@ export default function DisplayQueuePage({ params }: PageProps) {
             ═══════════════════════════════════════════════════════════ */}
             <div className={`lg:hidden min-h-screen flex flex-col transition-colors duration-500 ${isDark ? "bg-slate-950 text-slate-100" : "bg-[#f5f6f8] text-slate-900"}`}>
                 {/* Mobile Header */}
-                <header className={`${isDark ? "bg-white/[0.02] border-white/[0.06]" : "bg-white border-slate-200 shadow-sm"} border-b px-4 py-3 flex items-center justify-end shrink-0 sticky top-0 z-20`}>
+                <header className={`${isDark ? "bg-white/[0.02] border-white/[0.06]" : "bg-white border-slate-200 shadow-sm"} border-b px-4 py-3 flex items-center justify-between shrink-0 sticky top-0 z-20`}>
+                    <Logo size="sm" />
                     <div className="flex items-center gap-2">
                         {/* Live badge */}
                         <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border ${isConnected ? (isDark ? "bg-white/[0.06] text-slate-300 border-white/[0.08]" : "bg-emerald-50 text-emerald-700 border-emerald-200") : "bg-red-500/10 text-red-400 border-red-500/20"}`}>
@@ -184,6 +227,8 @@ export default function DisplayQueuePage({ params }: PageProps) {
                             queueType={state?.queue_type}
                             maxCapacity={state?.max_capacity}
                             tableConfig={state?.table_config}
+                            floorLayout={queueFloorLayout ?? state?.floor_layout}
+                            servingPax={state?.serving_details?.pax_count}
                             branchType={state?.branch_type}
                             recentTokens={state?.recent_tokens}
                         />
@@ -210,36 +255,68 @@ export default function DisplayQueuePage({ params }: PageProps) {
                 <div className={`absolute inset-0 z-0 transition-colors duration-500 ${isDark ? "bg-[#0a0e1a]" : "bg-[#f5f6f8]"}`}></div>
 
                 {/* Desktop Header */}
-                <DesktopHeader logoUrl={logoUrl} status={status} isActive={state?.is_active ?? false} timeString={timeString} dateString={dateString} isDark={isDark} soundEnabled={soundEnabled} onToggleSound={handleToggleSound} />
+                <DesktopHeader
+                    logoUrl={logoUrl}
+                    status={status}
+                    isActive={state?.is_active ?? false}
+                    timeString={timeString}
+                    dateString={dateString}
+                    isDark={isDark}
+                    soundEnabled={soundEnabled}
+                    onToggleSound={handleToggleSound}
+                    queueName={isDineMode ? queueName : undefined}
+                    isDineMode={isDineMode}
+                />
 
-                {/* 70 / 30 split */}
-                <div className="flex-1 flex gap-5 p-5 overflow-hidden min-h-0 relative z-10">
-                    <div className="w-[68%] flex flex-col min-h-0">
-                        <NowServingHero
-                            serving={serving}
+                {isDineMode ? (
+                    <div className="flex-1 flex flex-col p-4 lg:p-5 overflow-hidden min-h-0 relative z-10">
+                        <NowServingDineTable
                             prefix={prefix}
-                            assignedLine={assignedLine}
-                            serviceLines={serviceLines}
-                            customerName={customerName}
-                            allServingTokens={allServingTokens}
                             queueName={queueName}
                             isActive={state?.is_active ?? false}
                             theme={theme}
                             tableConfig={state?.table_config}
-                            queueType={state?.queue_type}
-                            maxCapacity={state?.max_capacity}
-                            zoneDurationMins={state?.zone_duration_mins}
-                            branchType={state?.branch_type}
+                            floorLayout={queueFloorLayout ?? state?.floor_layout}
+                            allServingTokens={allServingTokens}
+                            serving={serving}
+                            assignedLine={assignedLine}
+                            customerName={customerName}
+                            servingPax={state?.serving_details?.pax_count}
                             recentTokens={state?.recent_tokens}
                         />
                     </div>
-                    <div className="w-[32%] flex flex-col gap-4 min-h-0">
-                        <WaitingCountCard count={waiting} theme={theme} />
-                        <UpcomingQueueCard waitingTokens={waitingTokens} prefix={prefix} theme={theme} />
+                ) : (
+                    /* 70 / 30 split for non-dine standard queues */
+                    <div className="flex-1 flex gap-5 p-5 overflow-hidden min-h-0 relative z-10">
+                        <div className="w-[68%] flex flex-col min-h-0">
+                            <NowServingHero
+                                serving={serving}
+                                prefix={prefix}
+                                assignedLine={assignedLine}
+                                serviceLines={serviceLines}
+                                customerName={customerName}
+                                allServingTokens={allServingTokens}
+                                queueName={queueName}
+                                isActive={state?.is_active ?? false}
+                                theme={theme}
+                                tableConfig={state?.table_config}
+                                queueType={state?.queue_type}
+                                maxCapacity={state?.max_capacity}
+                                zoneDurationMins={state?.zone_duration_mins}
+                                branchType={state?.branch_type}
+                                recentTokens={state?.recent_tokens}
+                            />
+                        </div>
+                        <div className="w-[32%] flex flex-col gap-4 min-h-0">
+                            <WaitingCountCard count={waiting} theme={theme} />
+                            <UpcomingQueueCard waitingTokens={waitingTokens} prefix={prefix} theme={theme} />
+                        </div>
                     </div>
-                </div>
+                )}
 
-                <FooterTicker announcement={state?.announcement || null} theme={theme} />
+                {(!isDineMode || Boolean(state?.announcement)) && (
+                    <FooterTicker announcement={state?.announcement || null} theme={theme} />
+                )}
             </main>
         </>
     );
@@ -248,7 +325,7 @@ export default function DisplayQueuePage({ params }: PageProps) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Desktop Header (extracted to keep main component lean)
 // ─────────────────────────────────────────────────────────────────────────────
-function DesktopHeader({ logoUrl, status, isActive, timeString, dateString, isDark, soundEnabled, onToggleSound }: {
+function DesktopHeader({ status, timeString, dateString, isDark, queueName, isDineMode }: {
     logoUrl?: string | null;
     status: string;
     isActive: boolean;
@@ -257,27 +334,44 @@ function DesktopHeader({ logoUrl, status, isActive, timeString, dateString, isDa
     isDark: boolean;
     soundEnabled: boolean;
     onToggleSound: () => void;
+    queueName?: string;
+    isDineMode?: boolean;
 }) {
     const isConnected = status === "connected";
     return (
-        <header className={`h-16 ${isDark ? "bg-white/[0.02] border-white/[0.06]" : "bg-white border-slate-200"} border-b px-8 flex items-center justify-end shrink-0 z-10 relative transition-colors duration-500`}>
+        <header className={`h-14 lg:h-16 ${isDineMode
+            ? isDark ? "bg-[#09293a] border-white/10 text-white" : "bg-[#0a4b68] border-[#083c54] text-white"
+            : isDark ? "bg-white/[0.02] border-white/[0.06]" : "bg-white border-slate-200"} border-b px-6 lg:px-8 flex items-center justify-between shrink-0 z-10 relative transition-colors duration-500`}>
+            <div className="flex items-center gap-3 min-w-0">
+                <div className={isDineMode ? "rounded-md bg-white/95 px-2 py-1 shadow-xs" : ""}>
+                    <Logo size="sm" />
+                </div>
+                {isDineMode && queueName && (
+                    <span className="text-sm lg:text-base font-bold tracking-wide text-white/95 truncate">
+                        {queueName}
+                    </span>
+                )}
+            </div>
+
             <div className="flex items-center gap-4">
                 {/* Theme toggle */}
                 <ThemeToggle />
 
                 {/* LIVE badge */}
                 <div className={`flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-semibold border ${isConnected
-                        ? isDark ? "bg-white/[0.06] text-slate-300 border-white/[0.08]" : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                        : "bg-red-500/10 text-red-400 border-red-500/20"
+                        ? isDineMode
+                            ? "bg-white/15 text-white border-white/25"
+                            : isDark ? "bg-white/[0.06] text-slate-300 border-white/[0.08]" : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : "bg-red-500/15 text-red-200 border-red-400/30"
                     }`}>
                     <span className={`w-2 h-2 rounded-full ${isConnected ? "bg-emerald-400 animate-pulse" : "bg-red-500"}`} />
                     {isConnected ? "LIVE" : "OFFLINE"}
                 </div>
 
                 {/* Time */}
-                <div className={`flex flex-col items-end leading-none ${isDark ? "border-white/[0.08]" : "border-slate-200"} border-l pl-5`}>
-                    <span className={`text-lg font-bold ${isDark ? "text-white" : "text-slate-900"} tracking-tight tabular-nums`}>{timeString || "--:--"}</span>
-                    <span className={`text-[10px] font-medium ${isDark ? "text-slate-500" : "text-slate-400"} uppercase tracking-widest mt-1`}>{dateString || "---"}</span>
+                <div className={`flex flex-col items-end leading-none ${isDineMode ? "border-white/20" : isDark ? "border-white/[0.08]" : "border-slate-200"} border-l pl-5`}>
+                    <span className={`text-base lg:text-lg font-bold ${isDineMode || isDark ? "text-white" : "text-slate-900"} tracking-tight tabular-nums`}>{timeString || "--:--"}</span>
+                    <span className={`text-[10px] font-medium ${isDineMode ? "text-white/75" : isDark ? "text-slate-500" : "text-slate-400"} uppercase tracking-widest mt-1`}>{dateString || "---"}</span>
                 </div>
             </div>
         </header>
@@ -287,7 +381,7 @@ function DesktopHeader({ logoUrl, status, isActive, timeString, dateString, isDa
 // ─────────────────────────────────────────────────────────────────────────────
 // Mobile: Now Serving grid
 // ─────────────────────────────────────────────────────────────────────────────
-function MobileNowServing({ serving, prefix, serviceLines, allServingTokens, queueName, isActive, isDark, queueType, maxCapacity, tableConfig, branchType, recentTokens }: {
+function MobileNowServing({ serving, prefix, serviceLines, allServingTokens, queueName, isActive, isDark, queueType, maxCapacity, tableConfig, floorLayout, servingPax, branchType, recentTokens }: {
     serving: number;
     prefix: string;
     serviceLines: number;
@@ -298,6 +392,8 @@ function MobileNowServing({ serving, prefix, serviceLines, allServingTokens, que
     queueType?: string;
     maxCapacity?: number;
     tableConfig?: TableConfig[];
+    floorLayout?: RestaurantLayout | null;
+    servingPax?: number | null;
     branchType?: "standard" | "dine";
     recentTokens?: any[];
 }) {
@@ -311,9 +407,11 @@ function MobileNowServing({ serving, prefix, serviceLines, allServingTokens, que
                 isActive={isActive}
                 theme={isDark ? "dark" : "light"}
                 tableConfig={tableConfig}
+                floorLayout={floorLayout}
                 allServingTokens={allServingTokens}
                 serving={serving}
                 assignedLine={null}
+                servingPax={servingPax}
                 recentTokens={recentTokens}
                 isMobile={true}
             />

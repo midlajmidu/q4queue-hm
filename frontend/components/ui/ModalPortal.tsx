@@ -13,11 +13,22 @@ let openModalCount = 0;
 
 export default function ModalPortal({ children, lockScroll = true }: ModalPortalProps) {
   const [mounted, setMounted] = useState(false);
+  const [fullscreenContainer, setFullscreenContainer] = useState<Element | null>(null);
 
   useEffect(() => {
     setMounted(true);
+    setFullscreenContainer(document.fullscreenElement);
 
-    if (!lockScroll) return;
+    const handleFullscreenChange = () => {
+      setFullscreenContainer(document.fullscreenElement);
+    };
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+
+    if (!lockScroll) {
+      return () => {
+        document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      };
+    }
 
     openModalCount += 1;
     const prevOverflow = document.body.style.overflow;
@@ -26,6 +37,7 @@ export default function ModalPortal({ children, lockScroll = true }: ModalPortal
     }
 
     return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
       openModalCount = Math.max(0, openModalCount - 1);
       if (openModalCount === 0) {
         document.body.style.overflow = prevOverflow || "";
@@ -37,5 +49,5 @@ export default function ModalPortal({ children, lockScroll = true }: ModalPortal
     return null;
   }
 
-  return createPortal(children, document.body);
+  return createPortal(children, fullscreenContainer || document.body);
 }

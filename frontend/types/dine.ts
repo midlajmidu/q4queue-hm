@@ -22,6 +22,8 @@ export interface EnhancedTableConfig extends TableConfig {
   heldForTokenId?: string;       // Waiting token ID this table is held for
   mergedWithTableIds?: number[]; // Tables joined to this primary table
   shape?: "square" | "round" | "booth" | "banquet";
+  seatedPax?: number;            // Active dining covers currently seated at this table
+  spareSeats?: number;           // Remaining open chairs available for table sharing
 }
 
 /**

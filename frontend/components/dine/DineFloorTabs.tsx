@@ -13,6 +13,7 @@ import {
   Minimize2,
 } from "lucide-react";
 import { FloorLayout, FloorTheme } from "./hooks/useFloorLayout";
+import { getFloorAbbreviation, resolveFloorFullName } from "./floorLabels";
 
 interface Props {
   floors: FloorLayout[];
@@ -87,7 +88,9 @@ export default function DineFloorTabs({
               }`}
             >
               <span className="opacity-70">{THEME_ICONS[floor.theme]}</span>
-              <span className="truncate max-w-[90px] sm:max-w-none">{floor.name}</span>
+              <span className="truncate max-w-[110px] sm:max-w-none" title={resolveFloorFullName(floor.name, floors)}>
+                {resolveFloorFullName(floor.name, floors)} ({getFloorAbbreviation(floor.name, floors)})
+              </span>
               <span className={`text-[9px] px-1 py-0.5 rounded font-mono ${
                 isActive
                   ? "bg-white/20 text-white"

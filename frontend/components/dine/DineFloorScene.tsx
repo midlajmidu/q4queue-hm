@@ -6,6 +6,8 @@ import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { FloorLayout, FloorTable } from "./hooks/useFloorLayout";
 import { TableOccupancy } from "./hooks/use3DTableState";
+import { resolveFloorFullName } from "./floorLabels";
+import { collectFloorJoinedEdges, getPreJoinedGroups } from "./tableNeighbors";
 
 // ─── Theme palettes ───────────────────────────────────────────────────────────
 
@@ -113,44 +115,50 @@ export function getChairSlots(
       const angle = (i / Math.max(capacity, 1)) * Math.PI * 2;
       return {
         position: [Math.sin(angle) * r, 0, Math.cos(angle) * r],
-        rotation: -angle,
+        // Local +Z faces outward from backrest (-Z), so angle + Math.PI points every chair inward toward (0,0,0)
+        rotation: angle + Math.PI,
       };
     });
   }
 
   const slots: ChairSlot[] = [];
-  const sideOffset = tableD / 2 + 0.46;
+  // For booths, align seats slightly closer so seated guests sit cleanly on the booth bench rather than inside the backrest
+  const sideOffset = shape === "booth" ? tableD / 2 + 0.33 : tableD / 2 + 0.46;
   const endOffset = tableW / 2 + 0.46;
 
-  if (capacity <= 2) {
+  if (capacity <= 2 && shape !== "booth") {
     slots.push({ position: [0, 0, sideOffset], rotation: Math.PI });
     slots.push({ position: [0, 0, -sideOffset], rotation: 0 });
     return slots;
   }
 
-  // Allocate side chairs evenly
-  const perSide = Math.floor(capacity / 2);
-  const spacingX = tableW / (perSide + 1);
+  // Allocate side chairs evenly along the two long sides
+  const perSideA = shape === "booth" ? Math.ceil(capacity / 2) : Math.floor(capacity / 2);
+  const perSideB = shape === "booth" ? Math.floor(capacity / 2) : Math.floor(capacity / 2);
+  const spacingA = tableW / (perSideA + 1);
+  const spacingB = tableW / (perSideB + 1);
 
-  // Side 1 (+Z)
-  for (let i = 0; i < perSide; i++) {
-    const x = -tableW / 2 + spacingX * (i + 1);
+  // Side 1 (+Z) faces -Z (inward)
+  for (let i = 0; i < perSideA; i++) {
+    const x = -tableW / 2 + spacingA * (i + 1);
     slots.push({ position: [x, 0, sideOffset], rotation: Math.PI });
   }
 
-  // Side 2 (-Z)
-  for (let i = 0; i < perSide; i++) {
-    const x = -tableW / 2 + spacingX * (i + 1);
+  // Side 2 (-Z) faces +Z (inward)
+  for (let i = 0; i < perSideB; i++) {
+    const x = -tableW / 2 + spacingB * (i + 1);
     slots.push({ position: [x, 0, -sideOffset], rotation: 0 });
   }
 
-  // Remaining chairs on table ends (head and foot)
-  const remaining = capacity - slots.length;
-  if (remaining >= 1) {
-    slots.push({ position: [endOffset, 0, 0], rotation: -Math.PI / 2 });
-  }
-  if (remaining >= 2) {
-    slots.push({ position: [-endOffset, 0, 0], rotation: Math.PI / 2 });
+  // Remaining chairs on table ends (head and foot) for non-booth tables
+  if (shape !== "booth") {
+    const remaining = capacity - slots.length;
+    if (remaining >= 1) {
+      slots.push({ position: [endOffset, 0, 0], rotation: -Math.PI / 2 });
+    }
+    if (remaining >= 2) {
+      slots.push({ position: [-endOffset, 0, 0], rotation: Math.PI / 2 });
+    }
   }
 
   return slots;
@@ -176,10 +184,11 @@ function FurnitureInstances({ count, matrices, offset, color, children }: {
   </instancedMesh>;
 }
 
-function TableFurniture({ slots, seated, color }: {
+function TableFurniture({ slots, seated, color, isBooth = false }: {
   slots: ReturnType<typeof getChairSlots>;
   seated: number;
   color: string;
+  isBooth?: boolean;
 }) {
   const matrices = useMemo(() => {
     const transform = new THREE.Object3D();
@@ -191,24 +200,38 @@ function TableFurniture({ slots, seated, color }: {
     });
   }, [slots]);
 
+  const parts = [
+    ...(isBooth
+      ? []
+      : [
+          { at: [0, 0.45, 0], size: [0.52, 0.14, 0.52], color, occupied: false, kind: "seat" as const },
+          { at: [0, 0.78, -0.24], size: [0.5, 0.6, 0.13], color, occupied: false, kind: "back" as const },
+          { at: [0, 0.22, 0], size: [0.1, 0.44, 0.1], color: "#292531", occupied: false, kind: "leg" as const },
+        ]),
+    // High-contrast vivid guest figures so seated parties are immediately distinguishable across the floor
+    { at: [0, 0.72, 0.04], size: [0.28, 0.42, 0.23], color: "#f97316", occupied: true, kind: "torso" as const },
+    { at: [0, 1.07, 0.04], size: [0.25, 0.25, 0.25], color: "#fde68a", occupied: true, kind: "head" as const },
+  ];
+
   return (
     <>
-      {[
-        { at: [0, 0.45, 0], size: [0.52, 0.14, 0.52], color, occupied: false },
-        { at: [0, 0.78, -0.24], size: [0.5, 0.6, 0.13], color, occupied: false },
-        { at: [0, 0.22, 0], size: [0.1, 0.44, 0.1], color: "#292531", occupied: false },
-        { at: [0, 0.68, 0.04], size: [0.28, 0.42, 0.23], color: "#82768b", occupied: true },
-        { at: [0, 0.99, 0.04], size: [0.23, 0.23, 0.23], color: "#b49a8d", occupied: true },
-      ].map(({ at, size, color: tone, occupied }, index) => {
+      {parts.map(({ at, size, color: tone, occupied, kind }, index) => {
         const count = occupied ? Math.min(seated, slots.length) : slots.length;
         if (!count) return null;
         const offset = new THREE.Matrix4().makeTranslation(at[0], at[1], at[2]);
-        if (index === 1) offset.multiply(new THREE.Matrix4().makeRotationX(-0.13));
-        if (index === 3) offset.scale(new THREE.Vector3(0.19, 0.24, 0.14));
-        return <FurnitureInstances key={index} count={count} matrices={matrices} offset={offset} color={tone}>
-          {index === 3 ? <sphereGeometry args={[1, 12, 8]} /> : index === 4 ? <sphereGeometry args={[0.115, 8, 6]} /> :
-            <boxGeometry args={[size[0], size[1], size[2]]} />}
-        </FurnitureInstances>;
+        if (kind === "back") offset.multiply(new THREE.Matrix4().makeRotationX(-0.13));
+        if (kind === "torso") offset.scale(new THREE.Vector3(0.22, 0.27, 0.16));
+        return (
+          <FurnitureInstances key={`${kind}-${index}`} count={count} matrices={matrices} offset={offset} color={tone}>
+            {kind === "torso" ? (
+              <sphereGeometry args={[1, 14, 10]} />
+            ) : kind === "head" ? (
+              <sphereGeometry args={[0.135, 10, 8]} />
+            ) : (
+              <boxGeometry args={[size[0], size[1], size[2]]} />
+            )}
+          </FurnitureInstances>
+        );
       })}
     </>
   );
@@ -404,9 +427,12 @@ const DineTable3D = React.memo(function DineTable3D({
   onUpdateTable?: (tableId: number, updates: Partial<FloorTable>) => void;
   onDeleteTable?: (tableId: number) => void;
 }) {
-  const { seatedPax, isVacant, isLingering } = occupancy;
+  const { seatedPax, isVacant, isExtended, isLingering } = occupancy;
+  const isOccupied = !isVacant;
   const pin = useRef<THREE.Group>(null);
   const rim = useRef<THREE.MeshBasicMaterial>(null);
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const lastSelectTsRef = useRef(0);
   const reducedMotion = useMemo(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches, []);
   useFrame(({ clock, invalidate }) => {
     if (reducedMotion || dimmed || (!isSelected && !isLingering)) return;
@@ -416,30 +442,64 @@ const DineTable3D = React.memo(function DineTable3D({
     invalidate();
   });
 
+  const triggerOperationalClick = useCallback((cx: number, cy: number) => {
+    if (isEditorMode) return;
+    const now = Date.now();
+    if (now - lastSelectTsRef.current < 120) return;
+    lastSelectTsRef.current = now;
+    onTableClick(table.id, cx, cy);
+  }, [isEditorMode, table.id, onTableClick]);
+
   const handlePointerDown = useCallback((e: any) => {
-    if (!isEditorMode) return;
-    e.stopPropagation();
     const cx = e.nativeEvent?.clientX ?? e.clientX ?? 0;
     const cy = e.nativeEvent?.clientY ?? e.clientY ?? 0;
+    pointerDownPosRef.current = { x: cx, y: cy };
+    if (!isEditorMode) return;
+    e.stopPropagation();
     onTableClick(table.id, cx, cy);
-    if (isEditorMode) {
-      onStartDrag(table.id);
-    }
+    onStartDrag(table.id);
   }, [table.id, isEditorMode, onTableClick, onStartDrag]);
+
+  const handlePointerUp = useCallback((e: any) => {
+    if (isEditorMode) return;
+    const start = pointerDownPosRef.current;
+    pointerDownPosRef.current = null;
+    if (!start) return;
+    const cx = e.nativeEvent?.clientX ?? e.clientX ?? 0;
+    const cy = e.nativeEvent?.clientY ?? e.clientY ?? 0;
+    const moved = Math.hypot(cx - start.x, cy - start.y);
+    if (moved <= 22) {
+      e.stopPropagation();
+      triggerOperationalClick(cx, cy);
+    }
+  }, [isEditorMode, triggerOperationalClick]);
 
   const handlePointerOver = useCallback((e: any) => {
     e.stopPropagation();
     const cx = e.nativeEvent?.clientX ?? e.clientX ?? 0;
     const cy = e.nativeEvent?.clientY ?? e.clientY ?? 0;
+    if (!isEditorMode) document.body.style.cursor = "pointer";
     onTableHover(table.id, cx, cy);
-  }, [table.id, onTableHover]);
+  }, [table.id, isEditorMode, onTableHover]);
 
   const handlePointerOut = useCallback(() => {
+    if (!isEditorMode) document.body.style.cursor = "default";
     onTableHover(null);
-  }, [onTableHover]);
+  }, [isEditorMode, onTableHover]);
 
-  const glowColor = dimmed ? "#45404a" : isSelected ? "#fb7185" : (isLingering || blocked) ? "#ef4444" :
-    recommended ? "#f59e0b" : isVacant ? "#34d399" : "#64748b";
+  const glowColor = dimmed
+    ? "#45404a"
+    : isSelected
+    ? "#fb7185"
+    : isLingering || blocked
+    ? "#ef4444"
+    : isExtended
+    ? "#f59e0b"
+    : isOccupied
+    ? "#6366f1"
+    : recommended
+    ? "#f59e0b"
+    : "#10b981";
 
   // Dynamic table dimensions based on capacity, shape, and custom extensions
   const { tableW, tableD, isRound } = getTableDimensions(
@@ -450,7 +510,34 @@ const DineTable3D = React.memo(function DineTable3D({
   );
   const tableH = 0.08;
   const tableY = 0.76;
-  const tableColor = dimmed ? "#39323d" : isSelected ? "#f43f5e" : recommended ? "#f59e0b" : isVacant && !blocked ? "#e6dac9" : "#4b4d60";
+  const tableColor = dimmed
+    ? "#39323d"
+    : isSelected
+    ? "#e11d48"
+    : isLingering
+    ? "#dc2626"
+    : isExtended
+    ? "#d97706"
+    : isOccupied
+    ? "#4f46e5"
+    : recommended
+    ? "#f59e0b"
+    : isVacant && !blocked
+    ? "#f3eadc"
+    : "#64748b";
+  const chairColor = dimmed
+    ? "#39323d"
+    : isSelected
+    ? "#fda4af"
+    : isLingering
+    ? "#fca5a5"
+    : isOccupied
+    ? "#818cf8"
+    : recommended
+    ? "#fcd34d"
+    : isVacant && !blocked
+    ? "#e6dac9"
+    : "#64748b";
 
   // Chair slots distributed around the dynamic table
   const chairSlots = useMemo(() => getChairSlots(table.capacity, table.shape, tableW, tableD), [table.capacity, table.shape, tableW, tableD]);
@@ -462,17 +549,31 @@ const DineTable3D = React.memo(function DineTable3D({
     <group
       position={[table.x, elevatedY, table.z]}
       rotation={[0, (table.rotation * Math.PI) / 180, 0]}
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
+      onClick={(event) => {
+        if (isEditorMode || event.delta > 24) return;
+        event.stopPropagation();
+        triggerOperationalClick(event.clientX, event.clientY);
+      }}
+      onPointerOver={handlePointerOver}
+      onPointerOut={handlePointerOut}
     >
       {/* Floor glow ring / drag beacon */}
       <mesh position={[0, isDraggingThis ? -elevatedY + 0.01 : 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry
           args={[
             Math.max(tableW, tableD) / 2 + 0.25,
-            Math.max(tableW, tableD) / 2 + (isDraggingThis ? 0.75 : 0.5),
+            Math.max(tableW, tableD) / 2 + (isDraggingThis ? 0.75 : isOccupied || isSelected ? 0.58 : 0.45),
             28,
           ]}
         />
-        <meshBasicMaterial ref={rim} color={glowColor} transparent opacity={isSelected || isLingering ? 0.33 : 0} />
+        <meshBasicMaterial
+          ref={rim}
+          color={glowColor}
+          transparent
+          opacity={dimmed ? 0.08 : isSelected ? 0.55 : isOccupied ? 0.45 : isLingering ? 0.55 : recommended ? 0.35 : isVacant && !blocked ? 0.22 : 0.2}
+        />
       </mesh>
 
       {/* Table surface */}
@@ -527,9 +628,18 @@ const DineTable3D = React.memo(function DineTable3D({
         </>
       )}
 
-      <TableFurniture slots={chairSlots} seated={seatedPax} color={tableColor} />
+      <TableFurniture slots={chairSlots} seated={seatedPax} color={chairColor} isBooth={table.shape === "booth"} />
       <SceneLabel text={`T${table.id}`} position={[0, tableY + 0.045, 0]} size={1.2}
-        color={isVacant && !dimmed && !blocked ? "#241620" : "#f3e9df"} flat />
+        color={isVacant && !dimmed && !blocked ? "#1e293b" : "#ffffff"} flat />
+      {isOccupied && !isEditorMode && !dimmed && (
+        <SceneLabel
+          text={`${seatedPax}/${table.capacity}P`}
+          position={[0, tableY + 0.048, isRound ? tableD * 0.24 : Math.min(0.45, tableD * 0.28)]}
+          size={0.75}
+          color="#fde68a"
+          flat
+        />
+      )}
       {isSelected && !isEditorMode && <group ref={pin} position={[0, 2, 0]}>
         <mesh rotation={[Math.PI, 0, 0]}>
           <coneGeometry args={[0.26, 0.42, 12]} />
@@ -634,20 +744,21 @@ const DineTable3D = React.memo(function DineTable3D({
           </div>
       </Html>}
 
-      {/* Raycast hitbox scaled to table dimensions */}
+      {/* Expanded Raycast hitbox covering table, chairs, and booth perimeter */}
       <mesh
         position={[0, 1.0, 0]}
         onPointerDown={handlePointerDown}
+        onPointerUp={handlePointerUp}
         onClick={(event) => {
-          if (isEditorMode || event.delta > 7) return;
+          if (isEditorMode || event.delta > 24) return;
           event.stopPropagation();
-          onTableClick(table.id, event.clientX, event.clientY);
+          triggerOperationalClick(event.clientX, event.clientY);
         }}
         onPointerOver={handlePointerOver}
         onPointerOut={handlePointerOut}
         visible={true}
       >
-        <boxGeometry args={[Math.max(tableW, tableD) + 1.2, 2.5, Math.max(tableW, tableD) + 1.2]} />
+        <boxGeometry args={[Math.max(tableW, tableD) + 1.5, 2.6, Math.max(tableW, tableD) + 1.5]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
 
@@ -1293,25 +1404,56 @@ const CityRoadsEnvironment3D = React.memo(function CityRoadsEnvironment3D({
 
 // ─── Back Wall Branding Sign ─────────────────────────────────────────────────
 
-function MergeBeam({
-  fromPos,
-  toPos,
+function JoinedTableBridge({
+  tableA,
+  tableB,
+  isOccupied,
+  totalSeats,
 }: {
-  fromPos: [number, number, number];
-  toPos: [number, number, number];
+  tableA: FloorTable;
+  tableB: FloorTable;
+  isOccupied: boolean;
+  totalSeats: number;
 }) {
-  const dx = toPos[0] - fromPos[0];
-  const dz = toPos[2] - fromPos[2];
-  const length = Math.sqrt(dx * dx + dz * dz);
+  const dx = tableB.x - tableA.x;
+  const dz = tableB.z - tableA.z;
+  const length = Math.hypot(dx, dz);
+  if (length < 0.2) return null;
+
   const angle = Math.atan2(dz, dx);
-  const cx = (fromPos[0] + toPos[0]) / 2;
-  const cz = (fromPos[2] + toPos[2]) / 2;
+  const cx = (tableA.x + tableB.x) / 2;
+  const cz = (tableA.z + tableB.z) / 2;
+  const dimsA = getTableDimensions(tableA.capacity, tableA.shape ?? "square", tableA.width, tableA.depth);
+  const dimsB = getTableDimensions(tableB.capacity, tableB.shape ?? "square", tableB.width, tableB.depth);
+  const bridgeDepth = Math.max(0.95, Math.min(dimsA.tableD, dimsB.tableD, dimsA.tableW, dimsB.tableW) * 0.85);
+  const topColor = isOccupied ? "#4338ca" : "#eee2cf";
+  const ringColor = isOccupied ? "#6366f1" : "#10b981";
 
   return (
-    <mesh position={[cx, 0.3, cz]} rotation={[0, -angle, 0]}>
-      <boxGeometry args={[length, 0.06, 0.06]} />
-      <meshStandardMaterial color="#6366f1" emissive="#6366f1" emissiveIntensity={1.5} transparent opacity={0.7} />
-    </mesh>
+    <group position={[cx, 0, cz]} rotation={[0, -angle, 0]}>
+      {/* Continuous connecting tabletop surface leaf (makes joined neighboring tables appear as one) */}
+      <mesh position={[0, 0.758, 0]} castShadow receiveShadow>
+        <boxGeometry args={[Math.max(0.8, length - 0.15), 0.078, bridgeDepth]} />
+        <meshStandardMaterial color={topColor} roughness={0.62} metalness={0.05} />
+      </mesh>
+      {/* Under-frame joining beam */}
+      <mesh position={[0, 0.7, 0]}>
+        <boxGeometry args={[Math.max(0.6, length - 0.3), 0.055, bridgeDepth * 0.65]} />
+        <meshStandardMaterial color="#3e2b1c" roughness={0.8} />
+      </mesh>
+      {/* Floor footprint link */}
+      <mesh position={[0, 0.014, 0]}>
+        <boxGeometry args={[length, 0.01, bridgeDepth + 0.45]} />
+        <meshBasicMaterial color={ringColor} transparent opacity={0.28} />
+      </mesh>
+      <SceneLabel
+        text={`${totalSeats}P JOINED`}
+        position={[0, 0.805, 0]}
+        size={0.75}
+        color={isOccupied ? "#ffffff" : "#1e293b"}
+        flat
+      />
+    </group>
   );
 }
 
@@ -1683,24 +1825,7 @@ export default function DineFloorScene({
     setIsDragging,
   ]);
 
-  // Identify merged table pairs to draw connecting beams on active floor
-  const mergedPairs: Array<[FloorTable, FloorTable]> = [];
-  const seenTokens = new Set<string>();
-  for (const tbl of activeFloor.tables) {
-    const occ = getOccupancy(tbl.id, tbl.capacity);
-    if (occ.isMerged && occ.primaryToken) {
-      const key = `${occ.primaryToken.token_number}`;
-      if (!seenTokens.has(key)) {
-        seenTokens.add(key);
-        const linkedTables = occ.tokenTables
-          .map((id) => activeFloor.tables.find((t) => t.id === id))
-          .filter(Boolean) as FloorTable[];
-        for (let i = 0; i < linkedTables.length - 1; i++) {
-          mergedPairs.push([linkedTables[i], linkedTables[i + 1]]);
-        }
-      }
-    }
-  }
+  const preJoinedGroups = useMemo(() => getPreJoinedGroups(displayFloors), [displayFloors]);
 
   const handleStartDrag = useCallback(
     (id: number) => {
@@ -1808,7 +1933,7 @@ export default function DineFloorScene({
 
             {floorItem.theme === "dark_modern" && <HallCarpet width={W} depth={D} />}
             {isEditorMode && <gridHelper args={[Math.min(W,D), Math.ceil(Math.min(W,D)), theme.floorLine, theme.floorLine]} position={[W/2,0.012,D/2]} />}
-            <HallWalls width={W} depth={D} name={floorItem.id === "ground" && /^ground floor/i.test(floorItem.name) ? (floorItem.tables[0]?.section?.replace(/^ground$/i, "Main Dining") || "Main Dining") : floorItem.name} />
+            <HallWalls width={W} depth={D} name={resolveFloorFullName(floorItem.name, displayFloors, fIdx + 1)} />
             {[1.4, W - 1.4].map(x => <mesh key={x} position={[x,0.018,D/2]}>
               <boxGeometry args={[0.035,0.016,D-1]} /><meshBasicMaterial color="#d4a373" />
             </mesh>)}
@@ -2070,15 +2195,16 @@ export default function DineFloorScene({
               );
             })}
 
-            {/* Merge beams for joined tables on active floor */}
-            {isActive &&
-              mergedPairs.map(([a, b], mi) => (
-                <MergeBeam
-                  key={mi}
-                  fromPos={[a.x, 0, a.z]}
-                  toPos={[b.x, 0, b.z]}
-                />
-              ))}
+            {/* Joined neighboring tables rendered physically united in 3D */}
+            {collectFloorJoinedEdges(floorItem.tables, getOccupancy, preJoinedGroups).map((edge) => (
+              <JoinedTableBridge
+                key={`join-${edge.a.id}-${edge.b.id}`}
+                tableA={edge.a}
+                tableB={edge.b}
+                isOccupied={edge.isOccupied}
+                totalSeats={edge.totalSeats}
+              />
+            ))}
 
             {/* Tables */}
             {/* Tables (Strictly contained inside the building perimeter) */}

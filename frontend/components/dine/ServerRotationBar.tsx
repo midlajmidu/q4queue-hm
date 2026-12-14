@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect } from "react";
 import { EnhancedTableConfig, resolveTableStatus } from "@/types/dine";
 import { ServingToken } from "@/types/api";
 import ModalPortal from "@/components/ui/ModalPortal";
+import { getFloorAbbreviation, resolveFloorFullName } from "./floorLabels";
 import {
   Layers,
   Plus,
@@ -120,11 +121,15 @@ export default function ServerRotationBar({
             const isSelected = selectedSection.toLowerCase() === sec.toLowerCase();
             const count = sectionStats[sec]?.total || tables.filter((t) => t.section === sec).length;
             const avail = sectionStats[sec]?.available ?? 0;
+            const resolvedLabel = sectionLabels?.[sec];
+            const fullName = resolveFloorFullName(resolvedLabel || sec);
+            const shortLabel = getFloorAbbreviation(resolvedLabel || sec);
 
             return (
               <div key={sec} className="relative group/zone shrink-0">
                 <button
                   type="button"
+                  title={fullName}
                   onClick={() => onSelectSection(sec)}
                   className={`h-8 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 border select-none ${
                     isSelected
@@ -132,7 +137,7 @@ export default function ServerRotationBar({
                       : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200/90 dark:border-slate-800 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-slate-700"
                   }`}
                 >
-                  <span>{sectionLabels?.[sec] ?? sec}</span>
+                  <span>{shortLabel}</span>
                   <span
                     className={`text-[10px] font-black px-1.5 py-0.2 rounded-full ${
                       isSelected

@@ -7,17 +7,17 @@ import type { QueueResponse, SessionResponse } from "@/types/api";
 import { useAuth } from "@/hooks/useAuth";
 import { useDashBase } from "@/hooks/useDashBase";
 import QueueCard from "@/components/QueueCard";
-import { Calendar, Plus, ChevronLeft, ChevronRight, ChevronDown, Check, Clock, CalendarDays, CalendarOff, CheckCircle2, AlertCircle, Utensils, Coffee, Users, Trash2, PlusCircle, X, Building2, Layers, ArrowRightLeft, Sparkles, Search, UserCheck } from "lucide-react";
+import { Calendar, Plus, ChevronLeft, ChevronRight, ChevronDown, Check, Clock, CalendarDays, CalendarOff, CheckCircle2, AlertCircle, Utensils, Coffee, Users, Trash2, PlusCircle, X, Building2, Layers, ArrowRightLeft, Search, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Bookmark } from "lucide-react";
 import type { QueueTemplate, TableConfig } from "@/types/api";
 import { computeAutoLayout } from "@/components/dine/hooks/useFloorLayout";
+import { generateFloorId, getFloorAbbreviation } from "@/components/dine/floorLabels";
 import { useBranchTimezone } from "@/context/BranchTimezoneContext";
 import { useBranch } from "@/context/BranchContext";
 import { nowInTz, localTodayStr, fmtDate } from "@/lib/tzformat";
 import { EntitlementLimitNotice } from "@/components/EntitlementLimitNotice";
 import { ContactSalesModal } from "@/components/ContactSalesModal";
-import { Table2SeaterIcon, Table4SeaterIcon, Table6SeaterIcon, Table8SeaterIcon } from "@/components/dine/DiningTableVectors";
 
 interface PageProps {
     params: Promise<{ orgSlug: string }>;
@@ -69,54 +69,18 @@ function getAvailablePrefix(preferred: string, existingQueues: QueueResponse[]):
     return cleanPreferred;
 }
 
-const DEFAULT_CAFE_TABLES: TableConfig[] = [
-    { id: 1, name: "Table 1", capacity: 2 },
-    { id: 2, name: "Table 2", capacity: 2 },
-    { id: 3, name: "Table 3", capacity: 2 },
-    { id: 4, name: "Table 4", capacity: 2 },
-    { id: 5, name: "Table 5", capacity: 4 },
-    { id: 6, name: "Table 6", capacity: 4 },
-    { id: 7, name: "Table 7", capacity: 4 },
-    { id: 8, name: "Table 8", capacity: 6 },
-];
-
-const DEFAULT_RESTAURANT_TABLES: TableConfig[] = [
-    { id: 1, name: "Table 1", capacity: 2 },
-    { id: 2, name: "Table 2", capacity: 2 },
-    { id: 3, name: "Table 3", capacity: 2 },
-    { id: 4, name: "Table 4", capacity: 2 },
-    { id: 5, name: "Table 5", capacity: 4 },
-    { id: 6, name: "Table 6", capacity: 4 },
-    { id: 7, name: "Table 7", capacity: 4 },
-    { id: 8, name: "Table 8", capacity: 4 },
-    { id: 9, name: "Table 9", capacity: 4 },
-    { id: 10, name: "Table 10", capacity: 4 },
-    { id: 11, name: "Table 11", capacity: 6 },
-    { id: 12, name: "Table 12", capacity: 6 },
-    { id: 13, name: "Table 13", capacity: 6 },
-    { id: 14, name: "Table 14", capacity: 8 },
-];
-
-const DEFAULT_FAMILY_TABLES: TableConfig[] = [
-    { id: 1, name: "Table 1", capacity: 2 },
-    { id: 2, name: "Table 2", capacity: 2 },
-    { id: 3, name: "Table 3", capacity: 4 },
-    { id: 4, name: "Table 4", capacity: 4 },
-    { id: 5, name: "Table 5", capacity: 4 },
-    { id: 6, name: "Table 6", capacity: 4 },
-    { id: 7, name: "Table 7", capacity: 4 },
-    { id: 8, name: "Table 8", capacity: 4 },
-    { id: 9, name: "Table 9", capacity: 6 },
-    { id: 10, name: "Table 10", capacity: 6 },
-    { id: 11, name: "Table 11", capacity: 6 },
-];
-
-function generateDefaultTables(count: number): TableConfig[] {
+function generateDefaultTables(count: number, defaultCapacity = 4, floorId = "ground"): TableConfig[] {
     const validCount = Math.min(50, Math.max(1, count));
+    const cap = Math.min(50, Math.max(1, defaultCapacity || 4));
     return Array.from({ length: validCount }, (_, idx) => {
         const id = idx + 1;
-        const capacity = id % 5 === 0 ? 8 : id % 3 === 0 ? 6 : id % 2 === 0 ? 4 : 2;
-        return { id, name: `Table ${id}`, capacity };
+        return {
+            id,
+            name: `Table ${id}`,
+            capacity: cap,
+            section: floorId,
+            shape: cap <= 2 ? "round" : cap >= 8 ? "banquet" : cap >= 6 ? "booth" : "square",
+        };
     });
 }
 
@@ -167,7 +131,7 @@ export default function QueuesPage({ params }: PageProps) {
     const [newMaxCapacity, setNewMaxCapacity] = useState<number>(15);
     const [newZoneDurationMins, setNewZoneDurationMins] = useState<number>(30);
     const [newServiceLines, setNewServiceLines] = useState<number>(2);
-    const [newTables, setNewTables] = useState<TableConfig[]>(() => generateDefaultTables(20));
+    const [newTables, setNewTables] = useState<TableConfig[]>(() => generateDefaultTables(10));
     const [newOpenTime, setNewOpenTime] = useState("");
     const [newCloseTime, setNewCloseTime] = useState("");
     const [newAppointmentEnabled, setNewAppointmentEnabled] = useState(false);
@@ -290,18 +254,15 @@ export default function QueuesPage({ params }: PageProps) {
 
     // Multi-Floor / Area setup for Dine mode
     const [floorsSetup, setFloorsSetup] = useState<Array<{ id: string; name: string }>>([
-        { id: "ground", name: "Ground Floor (Down)" },
+        { id: "ground", name: "Ground Floor" },
     ]);
     const [activeSetupFloorId, setActiveSetupFloorId] = useState<string>("ground");
     const [isAddingFloor, setIsAddingFloor] = useState(false);
     const [newFloorInputName, setNewFloorInputName] = useState("");
-    const [showCustomTableList, setShowCustomTableList] = useState(false);
+    const [showCustomTableList, setShowCustomTableList] = useState(true);
+    const [tableCountInput, setTableCountInput] = useState("10");
+    const [defaultCapacityInput, setDefaultCapacityInput] = useState("4");
 
-    // Smart Table Matrix metrics & validation
-    const count2 = useMemo(() => newTables.filter(t => (t.capacity || 2) <= 2).length, [newTables]);
-    const count4 = useMemo(() => newTables.filter(t => t.capacity === 3 || t.capacity === 4).length, [newTables]);
-    const count6 = useMemo(() => newTables.filter(t => t.capacity === 5 || t.capacity === 6).length, [newTables]);
-    const count8 = useMemo(() => newTables.filter(t => (t.capacity || 0) >= 7).length, [newTables]);
     const totalDineSeats = useMemo(() => newTables.reduce((acc, t) => acc + (Number(t.capacity) || 0), 0), [newTables]);
 
     const isPrefixDuplicate = useMemo(() => {
@@ -314,77 +275,9 @@ export default function QueuesPage({ params }: PageProps) {
         return getAvailablePrefix(preferred, queues);
     }, [queues, branchType, newQueueType]);
 
-    const adjustPaxGroup = (targetPax: number, delta: number) => {
-        if (delta > 0) {
-            if (newTables.length >= 50) {
-                toast.error("Maximum 50 tables allowed.");
-                return;
-            }
-            const nextId = newTables.length + 1;
-            const targetFloor = activeSetupFloorId || floorsSetup[0]?.id || "ground";
-            setNewTables(prev => [
-                ...prev,
-                { id: nextId, name: `Table ${nextId}`, capacity: targetPax, section: targetFloor }
-            ]);
-        } else {
-            if (newTables.length <= 1) {
-                toast.error("At least one table is required.");
-                return;
-            }
-            let removeIdx = -1;
-            for (let i = newTables.length - 1; i >= 0; i--) {
-                const cap = newTables[i].capacity || 2;
-                if (targetPax === 2 && cap <= 2) { removeIdx = i; break; }
-                if (targetPax === 4 && (cap === 3 || cap === 4)) { removeIdx = i; break; }
-                if (targetPax === 6 && (cap === 5 || cap === 6)) { removeIdx = i; break; }
-                if (targetPax === 8 && cap >= 7) { removeIdx = i; break; }
-            }
-            if (removeIdx === -1) {
-                removeIdx = newTables.length - 1;
-            }
-            setNewTables(prev => {
-                const filtered = prev.filter((_, idx) => idx !== removeIdx);
-                return filtered.map((t, idx) => ({ ...t, id: idx + 1 }));
-            });
-        }
-    };
-
-    const applyQuickPreset = (presetType: "bistro" | "standard" | "large") => {
-        let presetTables: TableConfig[] = [];
-        const floorId = floorsSetup[0]?.id || "ground";
-        if (presetType === "bistro") {
-            let id = 1;
-            for (let i = 0; i < 6; i++, id++) presetTables.push({ id, name: `Table ${id}`, capacity: 2, section: floorId });
-            for (let i = 0; i < 4; i++, id++) presetTables.push({ id, name: `Table ${id}`, capacity: 4, section: floorId });
-            for (let i = 0; i < 2; i++, id++) presetTables.push({ id, name: `Table ${id}`, capacity: 6, section: floorId });
-        } else if (presetType === "standard") {
-            let id = 1;
-            for (let i = 0; i < 6; i++, id++) presetTables.push({ id, name: `Table ${id}`, capacity: 2, section: floorId });
-            for (let i = 0; i < 10; i++, id++) presetTables.push({ id, name: `Table ${id}`, capacity: 4, section: floorId });
-            for (let i = 0; i < 4; i++, id++) presetTables.push({ id, name: `Table ${id}`, capacity: 6, section: floorId });
-        } else {
-            let id = 1;
-            for (let i = 0; i < 10; i++, id++) presetTables.push({ id, name: `Table ${id}`, capacity: 2, section: floorId });
-            for (let i = 0; i < 14; i++, id++) presetTables.push({ id, name: `Table ${id}`, capacity: 4, section: floorId });
-            for (let i = 0; i < 6; i++, id++) presetTables.push({ id, name: `Table ${id}`, capacity: 6, section: floorId });
-            for (let i = 0; i < 2; i++, id++) presetTables.push({ id, name: `Table ${id}`, capacity: 8, section: floorId });
-        }
-        if (floorsSetup.length > 1) {
-            const perFloor = Math.floor(presetTables.length / floorsSetup.length);
-            const remainder = presetTables.length % floorsSetup.length;
-            const dist: string[] = [];
-            floorsSetup.forEach((fl, idx) => {
-                const count = perFloor + (idx < remainder ? 1 : 0);
-                for (let i = 0; i < count; i++) dist.push(fl.id);
-            });
-            presetTables = presetTables.map((t, idx) => ({ ...t, section: dist[idx] || floorsSetup[0].id }));
-        }
-        setNewTables(presetTables);
-        toast.success(`Configured ${presetTables.length} tables (${presetType.toUpperCase()} preset)!`);
-    };
-
     const handleSetTotalTables = (count: number) => {
         const target = Math.min(50, Math.max(1, count));
+        const defaultCap = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
         if (target === newTables.length) return;
 
         if (target > newTables.length) {
@@ -393,13 +286,13 @@ export default function QueuesPage({ params }: PageProps) {
             const added: TableConfig[] = [];
             for (let i = 0; i < addedCount; i++) {
                 const tableId = currentLength + i + 1;
-                const capacity = tableId % 5 === 0 ? 8 : tableId % 3 === 0 ? 6 : tableId % 2 === 0 ? 4 : 2;
-                const assignedFloorId = floorsSetup[i % floorsSetup.length]?.id || floorsSetup[0].id;
+                const assignedFloorId = activeSetupFloorId || floorsSetup[i % floorsSetup.length]?.id || floorsSetup[0]?.id || "ground";
                 added.push({
                     id: tableId,
                     name: `Table ${tableId}`,
-                    capacity,
+                    capacity: defaultCap,
                     section: assignedFloorId,
+                    shape: defaultCap <= 2 ? "round" : defaultCap >= 8 ? "banquet" : defaultCap >= 6 ? "booth" : "square",
                 });
             }
             setNewTables(prev => [...prev, ...added]);
@@ -480,9 +373,9 @@ export default function QueuesPage({ params }: PageProps) {
             return;
         }
         const nextNum = floorsSetup.length + 1;
-        const defaultNames = ["First Floor (Up)", "Second Floor (Up)", "Outdoor Terrace", "Rooftop Lounge"];
+        const defaultNames = ["First Floor", "Second Floor", "Outdoor Terrace", "Rooftop Lounge"];
         const name = (customName || newFloorInputName).trim() || defaultNames[nextNum - 2] || `Floor ${nextNum}`;
-        const newId = `floor_${Date.now()}`;
+        const newId = generateFloorId(name, floorsSetup.map((f) => f.id));
 
         const updated = [...floorsSetup, { id: newId, name }];
         setFloorsSetup(updated);
@@ -502,7 +395,7 @@ export default function QueuesPage({ params }: PageProps) {
             ...t,
             section: dist[idx] || updated[0].id,
         })));
-        toast.success(`Added "${name}" and distributed tables across all ${updated.length} floors!`);
+        toast.success(`Added "${name}" (${getFloorAbbreviation(name)}) and distributed tables across ${updated.length} floors!`);
     };
 
     const removeFloorSetup = (id: string) => {
@@ -526,11 +419,22 @@ export default function QueuesPage({ params }: PageProps) {
             return;
         }
         const nextId = newTables.length + 1;
-        const capacity = nextId % 5 === 0 ? 8 : nextId % 3 === 0 ? 6 : nextId % 2 === 0 ? 4 : 2;
-        setNewTables(prev => [
-            ...prev,
-            { id: nextId, name: `Table ${nextId}`, capacity, section: floorsSetup[0]?.id || "ground" }
-        ]);
+        const capacity = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
+        const targetFloor = activeSetupFloorId || floorsSetup[0]?.id || "ground";
+        setNewTables(prev => {
+            const next = [
+                ...prev,
+                {
+                    id: nextId,
+                    name: `Table ${nextId}`,
+                    capacity,
+                    section: targetFloor,
+                    shape: (capacity <= 2 ? "round" : capacity >= 8 ? "banquet" : capacity >= 6 ? "booth" : "square") as TableConfig["shape"],
+                },
+            ];
+            setTableCountInput(String(next.length));
+            return next;
+        });
     };
 
     const updateTable = (index: number, updates: Partial<TableConfig>) => {
@@ -556,7 +460,9 @@ export default function QueuesPage({ params }: PageProps) {
         }
         setNewTables(prev => {
             const filtered = prev.filter((_, i) => i !== index);
-            return filtered.map((t, i) => ({ ...t, id: i + 1 }));
+            const next = filtered.map((t, i) => ({ ...t, id: i + 1 }));
+            setTableCountInput(String(next.length));
+            return next;
         });
     };
 
@@ -566,10 +472,12 @@ export default function QueuesPage({ params }: PageProps) {
             if (branchType === "dine") {
                 setNewName("Dining Floor");
                 setNewPrefix(getAvailablePrefix("T", queues));
-                setFloorsSetup([{ id: "ground", name: "Ground Floor (Down)" }]);
+                setFloorsSetup([{ id: "ground", name: "Ground Floor" }]);
                 setActiveSetupFloorId("ground");
-                setNewTables(generateDefaultTables(20).map(t => ({ ...t, section: "ground" })));
-                setShowCustomTableList(false);
+                setTableCountInput("10");
+                setDefaultCapacityInput("4");
+                setNewTables(generateDefaultTables(10, 4, "ground"));
+                setShowCustomTableList(true);
             } else {
                 setNewName("");
                 setNewPrefix(getAvailablePrefix("A", queues));
@@ -603,12 +511,44 @@ export default function QueuesPage({ params }: PageProps) {
         setCreateError(null);
         try {
             if (branchType === "dine") {
-                const totalTables = newTables.map((t, idx) => ({
-                    id: idx + 1,
-                    name: t.name.trim() || `Table ${idx + 1}`,
-                    capacity: Number(t.capacity) || 4,
-                    section: t.section || floorsSetup[0]?.id || "ground",
-                }));
+                const defaultCap = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
+                const totalTables: TableConfig[] = newTables.map((t, idx) => {
+                    const cap = Math.min(50, Math.max(1, Number(t.capacity) || defaultCap));
+                    return {
+                        id: idx + 1,
+                        name: t.name.trim() || `Table ${idx + 1}`,
+                        capacity: cap,
+                        section: t.section || floorsSetup[0]?.id || "ground",
+                        shape: t.shape || (cap <= 2 ? "round" : cap >= 8 ? "banquet" : cap >= 6 ? "booth" : "square"),
+                    };
+                });
+
+                const richFloors = floorsSetup.map((fl, flIdx) => {
+                    const flTables = totalTables.filter(t => t.section === fl.id || (!t.section && flIdx === 0));
+                    const { roomWidth, roomDepth, laidOutTables } = computeAutoLayout(flTables);
+                    const sqDim = Math.max(28, roomWidth, roomDepth);
+                    return {
+                        id: fl.id,
+                        name: fl.name,
+                        theme: (flIdx === 0 ? "city_daylight" : "warm_bistro") as "city_daylight" | "warm_bistro",
+                        room_width: sqDim,
+                        room_depth: sqDim,
+                        hasEntranceCounter: flIdx === 0,
+                        walls: [],
+                        decorations: [
+                            { type: "snake_plant" as const, x: 2.2, z: 2.2, rotation: 0 },
+                            { type: "potted_palm" as const, x: sqDim - 2.2, z: 2.2, rotation: 0 },
+                            { type: "sofa_lounge" as const, x: 5.0, z: 2.0, rotation: 0 },
+                            { type: "snake_plant" as const, x: sqDim - 2.2, z: sqDim - 2.5, rotation: 0 },
+                        ],
+                        tables: laidOutTables,
+                    };
+                });
+
+                const initialFloorLayout = {
+                    floors: richFloors,
+                    viewMode: (richFloors.length > 1 ? "avenue" : "single_block") as "avenue" | "single_block",
+                };
 
                 const created = await api.createQueue({
                     name: newName.trim(),
@@ -616,39 +556,15 @@ export default function QueuesPage({ params }: PageProps) {
                     starting_sequence: newStartingSequence || 1,
                     service_lines: totalTables.length,
                     table_config: totalTables,
-                    open_time: branchType === "dine" ? undefined : (newOpenTime || undefined),
-                    close_time: branchType === "dine" ? undefined : (newCloseTime || undefined),
+                    floor_layout: initialFloorLayout,
+                    open_time: undefined,
+                    close_time: undefined,
                     appointment_enabled: hasAppointmentFeature ? newAppointmentEnabled : false,
                 });
 
-                // Generate rich initial floor layout with multiple floors if more than 1 floor
                 if (created?.id && typeof window !== "undefined") {
                     try {
-                        const richFloors = floorsSetup.map((fl, flIdx) => {
-                            const flTables = totalTables.filter(t => t.section === fl.id || (!t.section && flIdx === 0));
-                            const { roomWidth, roomDepth, laidOutTables } = computeAutoLayout(flTables);
-                            const sqDim = Math.max(28, roomWidth);
-                            return {
-                                id: fl.id,
-                                name: fl.name,
-                                theme: flIdx === 0 ? "city_daylight" : "warm_bistro",
-                                room_width: sqDim,
-                                room_depth: sqDim,
-                                hasEntranceCounter: flIdx === 0,
-                                walls: [],
-                                decorations: [
-                                    { type: "snake_plant", x: 2.2, z: 2.2, rotation: 0 },
-                                    { type: "potted_palm", x: sqDim - 2.2, z: 2.2, rotation: 0 },
-                                    { type: "sofa_lounge", x: 5.0, z: 2.0, rotation: 0 },
-                                    { type: "snake_plant", x: sqDim - 2.2, z: sqDim - 2.5, rotation: 0 },
-                                ],
-                                tables: laidOutTables,
-                            };
-                        });
-                        localStorage.setItem(`floor_layout_${created.id}`, JSON.stringify({
-                            floors: richFloors,
-                            viewMode: richFloors.length > 1 ? "avenue" : "single_block",
-                        }));
+                        localStorage.setItem(`floor_layout_${created.id}`, JSON.stringify(initialFloorLayout));
                     } catch (err) {
                         console.error("Failed to seed localStorage floors:", err);
                     }
@@ -1057,213 +973,92 @@ export default function QueuesPage({ params }: PageProps) {
 
                                     {branchType === "dine" ? (
                                         <div className="space-y-4 pt-1">
-                                            {/* ── Table Capacity Matrix Header ── */}
-                                            <div className="flex items-center justify-between">
-                                                <div className="flex items-center gap-2">
-                                                    <div className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-                                                        <Utensils className="w-3.5 h-3.5" />
+                                            {/* ── Simple Table Count & Default Capacity Setup ── */}
+                                            <div className="bg-white dark:bg-slate-800/80 rounded-2xl border border-slate-200/90 dark:border-white/10 p-3.5 space-y-3 shadow-2xs">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div className="flex items-center gap-2">
+                                                        <div className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                                                            <Utensils className="w-3.5 h-3.5" />
+                                                        </div>
+                                                        <div>
+                                                            <h4 className="text-xs font-bold text-slate-900 dark:text-white tracking-tight">
+                                                                Tables Setup
+                                                            </h4>
+                                                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                                Enter how many tables and default seats, then customize any table below.
+                                                            </p>
+                                                        </div>
                                                     </div>
+                                                    <span className="text-xs font-bold px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/40 shadow-xs shrink-0">
+                                                        {newTables.length} Tables · {totalDineSeats} Seats
+                                                    </span>
+                                                </div>
+
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                                     <div>
-                                                        <h4 className="text-xs font-bold text-slate-900 dark:text-white tracking-tight">
-                                                            Table Capacity Matrix
-                                                        </h4>
-                                                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                                            Add tables in seconds by seating category.
-                                                        </p>
+                                                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                                                            No. of Tables
+                                                        </label>
+                                                        <input
+                                                            type="number"
+                                                            min={1}
+                                                            max={50}
+                                                            value={tableCountInput}
+                                                            onChange={(e) => {
+                                                                const raw = e.target.value;
+                                                                setTableCountInput(raw);
+                                                                const parsed = parseInt(raw, 10);
+                                                                if (!isNaN(parsed) && parsed >= 1 && parsed <= 50) {
+                                                                    handleSetTotalTables(parsed);
+                                                                }
+                                                            }}
+                                                            onBlur={() => {
+                                                                const parsed = Math.min(50, Math.max(1, parseInt(tableCountInput, 10) || newTables.length || 1));
+                                                                setTableCountInput(String(parsed));
+                                                                handleSetTotalTables(parsed);
+                                                            }}
+                                                            placeholder="e.g. 10"
+                                                            className="w-full rounded-xl border border-slate-200 dark:border-white/10 shadow-xs bg-slate-50/70 dark:bg-slate-900 px-3.5 py-2 text-sm font-bold text-slate-900 dark:text-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 focus:outline-none transition-all"
+                                                        />
                                                     </div>
-                                                </div>
-                                                <span className="text-xs font-bold px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/40 shadow-xs">
-                                                    {newTables.length} Tables · {totalDineSeats} Seats
-                                                </span>
-                                            </div>
 
-                                            {/* ── Smart Table Matrix Cards ── */}
-                                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                                                {/* 2-Seater Card */}
-                                                <div className="p-3 bg-white dark:bg-slate-800/90 rounded-2xl border border-slate-200/90 dark:border-white/10 shadow-xs flex flex-col items-center justify-between hover:border-indigo-300 dark:hover:border-indigo-700/60 transition-all text-center">
-                                                    <div className="w-full text-left">
-                                                        <div className="flex items-center justify-between">
-                                                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100">2-seater</span>
-                                                            <span className="text-[10px] font-semibold text-slate-400">Bistro</span>
+                                                    <div>
+                                                        <div className="flex items-center justify-between mb-1">
+                                                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                                                Default Table Capacity (Pax)
+                                                            </label>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    const cap = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
+                                                                    setDefaultCapacityInput(String(cap));
+                                                                    setNewTables((prev) =>
+                                                                        prev.map((t) => ({
+                                                                            ...t,
+                                                                            capacity: cap,
+                                                                            shape: (cap <= 2 ? "round" : cap >= 8 ? "banquet" : cap >= 6 ? "booth" : "square") as TableConfig["shape"],
+                                                                        }))
+                                                                    );
+                                                                }}
+                                                                className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                                                            >
+                                                                Apply to all
+                                                            </button>
                                                         </div>
-                                                        <p className="text-[11px] text-slate-400 dark:text-slate-500 font-medium">2 seating</p>
+                                                        <input
+                                                            type="number"
+                                                            min={1}
+                                                            max={50}
+                                                            value={defaultCapacityInput}
+                                                            onChange={(e) => setDefaultCapacityInput(e.target.value)}
+                                                            onBlur={() => {
+                                                                const cap = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
+                                                                setDefaultCapacityInput(String(cap));
+                                                            }}
+                                                            placeholder="e.g. 4"
+                                                            className="w-full rounded-xl border border-slate-200 dark:border-white/10 shadow-xs bg-slate-50/70 dark:bg-slate-900 px-3.5 py-2 text-sm font-bold text-slate-900 dark:text-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 focus:outline-none transition-all"
+                                                        />
                                                     </div>
-
-                                                    {/* Table & Chair Graphic */}
-                                                    <div className="my-2.5 flex items-center justify-center h-13 w-full">
-                                                        <Table2SeaterIcon className="w-15 h-11" />
-                                                    </div>
-
-                                                    {/* Stepper Controls */}
-                                                    <div className="flex items-center justify-center gap-2 w-full pt-2 border-t border-slate-100 dark:border-white/5">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => adjustPaxGroup(2, -1)}
-                                                            disabled={count2 <= 0}
-                                                            className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-700/80 text-slate-600 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center text-sm font-bold transition-colors cursor-pointer"
-                                                        >
-                                                            -
-                                                        </button>
-                                                        <span className="text-sm font-bold text-slate-800 dark:text-white min-w-[20px] text-center">
-                                                            {count2}
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => adjustPaxGroup(2, 1)}
-                                                            disabled={newTables.length >= 50}
-                                                            className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-700/80 text-slate-600 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center text-sm font-bold transition-colors cursor-pointer"
-                                                        >
-                                                            +
-                                                        </button>
-                                                    </div>
-                                                </div>
-
-                                                {/* 4-Seater Card */}
-                                                <div className="p-3 bg-white dark:bg-slate-800/90 rounded-2xl border border-slate-200/90 dark:border-white/10 shadow-xs flex flex-col items-center justify-between hover:border-indigo-300 dark:hover:border-indigo-700/60 transition-all text-center ring-1 ring-indigo-500/15">
-                                                    <div className="w-full text-left">
-                                                        <div className="flex items-center justify-between">
-                                                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100">4-seater</span>
-                                                            <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">Popular</span>
-                                                        </div>
-                                                        <p className="text-[11px] text-slate-400 dark:text-slate-500 font-medium">4 seating</p>
-                                                    </div>
-
-                                                    {/* Table & Chair Graphic */}
-                                                    <div className="my-2.5 flex items-center justify-center h-13 w-full">
-                                                        <Table4SeaterIcon className="w-15 h-11" />
-                                                    </div>
-
-                                                    {/* Stepper Controls */}
-                                                    <div className="flex items-center justify-center gap-2 w-full pt-2 border-t border-slate-100 dark:border-white/5">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => adjustPaxGroup(4, -1)}
-                                                            disabled={count4 <= 0}
-                                                            className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-700/80 text-slate-600 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center text-sm font-bold transition-colors cursor-pointer"
-                                                        >
-                                                            -
-                                                        </button>
-                                                        <span className="text-sm font-bold text-slate-800 dark:text-white min-w-[20px] text-center">
-                                                            {count4}
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => adjustPaxGroup(4, 1)}
-                                                            disabled={newTables.length >= 50}
-                                                            className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-700/80 text-slate-600 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center text-sm font-bold transition-colors cursor-pointer"
-                                                        >
-                                                            +
-                                                        </button>
-                                                    </div>
-                                                </div>
-
-                                                {/* 6-Seater Card */}
-                                                <div className="p-3 bg-white dark:bg-slate-800/90 rounded-2xl border border-slate-200/90 dark:border-white/10 shadow-xs flex flex-col items-center justify-between hover:border-indigo-300 dark:hover:border-indigo-700/60 transition-all text-center">
-                                                    <div className="w-full text-left">
-                                                        <div className="flex items-center justify-between">
-                                                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100">6-seater</span>
-                                                            <span className="text-[10px] font-semibold text-slate-400">Family</span>
-                                                        </div>
-                                                        <p className="text-[11px] text-slate-400 dark:text-slate-500 font-medium">6 seating</p>
-                                                    </div>
-
-                                                    {/* Table & Chair Graphic */}
-                                                    <div className="my-2.5 flex items-center justify-center h-13 w-full">
-                                                        <Table6SeaterIcon className="w-15 h-11" />
-                                                    </div>
-
-                                                    {/* Stepper Controls */}
-                                                    <div className="flex items-center justify-center gap-2 w-full pt-2 border-t border-slate-100 dark:border-white/5">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => adjustPaxGroup(6, -1)}
-                                                            disabled={count6 <= 0}
-                                                            className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-700/80 text-slate-600 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center text-sm font-bold transition-colors cursor-pointer"
-                                                        >
-                                                            -
-                                                        </button>
-                                                        <span className="text-sm font-bold text-slate-800 dark:text-white min-w-[20px] text-center">
-                                                            {count6}
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => adjustPaxGroup(6, 1)}
-                                                            disabled={newTables.length >= 50}
-                                                            className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-700/80 text-slate-600 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center text-sm font-bold transition-colors cursor-pointer"
-                                                        >
-                                                            +
-                                                        </button>
-                                                    </div>
-                                                </div>
-
-                                                {/* 8-Seater Card */}
-                                                <div className="p-3 bg-white dark:bg-slate-800/90 rounded-2xl border border-slate-200/90 dark:border-white/10 shadow-xs flex flex-col items-center justify-between hover:border-indigo-300 dark:hover:border-indigo-700/60 transition-all text-center">
-                                                    <div className="w-full text-left">
-                                                        <div className="flex items-center justify-between">
-                                                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100">8-seater</span>
-                                                            <span className="text-[10px] font-semibold text-slate-400">Large Group</span>
-                                                        </div>
-                                                        <p className="text-[11px] text-slate-400 dark:text-slate-500 font-medium">8 seating</p>
-                                                    </div>
-
-                                                    {/* Table & Chair Graphic */}
-                                                    <div className="my-2.5 flex items-center justify-center h-13 w-full">
-                                                        <Table8SeaterIcon className="w-15 h-11" />
-                                                    </div>
-
-                                                    {/* Stepper Controls */}
-                                                    <div className="flex items-center justify-center gap-2 w-full pt-2 border-t border-slate-100 dark:border-white/5">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => adjustPaxGroup(8, -1)}
-                                                            disabled={count8 <= 0}
-                                                            className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-700/80 text-slate-600 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center text-sm font-bold transition-colors cursor-pointer"
-                                                        >
-                                                            -
-                                                        </button>
-                                                        <span className="text-sm font-bold text-slate-800 dark:text-white min-w-[20px] text-center">
-                                                            {count8}
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => adjustPaxGroup(8, 1)}
-                                                            disabled={newTables.length >= 50}
-                                                            className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-700/80 text-slate-600 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center text-sm font-bold transition-colors cursor-pointer"
-                                                        >
-                                                            +
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            </div>
-
-                                            {/* ── Quick Venue Presets ── */}
-                                            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200/70 dark:border-white/5 text-xs">
-                                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                                                    <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
-                                                    Quick Venue Presets:
-                                                </span>
-                                                <div className="flex items-center gap-1.5">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => applyQuickPreset("bistro")}
-                                                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10 shadow-xs transition-colors cursor-pointer"
-                                                    >
-                                                        12 Tables (Bistro)
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => applyQuickPreset("standard")}
-                                                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10 shadow-xs transition-colors cursor-pointer"
-                                                    >
-                                                        20 Tables (Casual)
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => applyQuickPreset("large")}
-                                                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10 shadow-xs transition-colors cursor-pointer"
-                                                    >
-                                                        32 Tables (Large)
-                                                    </button>
                                                 </div>
                                             </div>
 
@@ -1348,8 +1143,11 @@ export default function QueuesPage({ params }: PageProps) {
                                                                         {flIdx + 1}
                                                                     </div>
                                                                     <div className="truncate">
-                                                                        <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                                                                            {fl.name}
+                                                                        <div className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                                                                            <span className="truncate">{fl.name}</span>
+                                                                            <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/50 shrink-0">
+                                                                                {getFloorAbbreviation(fl.name)}
+                                                                            </span>
                                                                         </div>
                                                                         <div className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
                                                                             {floorTables.reduce((a, b) => a + (Number(b.capacity) || 0), 0)} Seats
@@ -1488,23 +1286,44 @@ export default function QueuesPage({ params }: PageProps) {
                                                                     </div>
 
                                                                     <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-white/5">
+                                                                        <select
+                                                                            value={tbl.shape || "square"}
+                                                                            onChange={(e) => updateTable(idx, { shape: e.target.value as TableConfig["shape"] })}
+                                                                            title="Table / Booth Style"
+                                                                            className="text-[10.5px] font-semibold bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-1.5 py-1 rounded-md border border-slate-200 dark:border-white/10 focus:outline-none focus:border-indigo-500 cursor-pointer"
+                                                                        >
+                                                                            <option value="square">Standard</option>
+                                                                            <option value="round">Round</option>
+                                                                            <option value="booth">Booth</option>
+                                                                            <option value="banquet">Banquet</option>
+                                                                        </select>
+
                                                                         <div className="flex items-center gap-1">
-                                                                            <span className="text-[10px] text-slate-400 uppercase font-bold shrink-0">Pax:</span>
-                                                                            <div className="flex items-center gap-0.5">
-                                                                                {[2, 4, 6, 8, 10].map(cap => (
-                                                                                    <button
-                                                                                        key={cap}
-                                                                                        type="button"
-                                                                                        onClick={() => updateTable(idx, { capacity: cap })}
-                                                                                        className={`px-1.5 py-0.5 text-[11px] font-bold rounded transition-colors ${tbl.capacity === cap
-                                                                                                ? "bg-indigo-600 text-white shadow-xs font-black"
-                                                                                                : "bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-600 border border-slate-200/60 dark:border-white/5"
-                                                                                            }`}
-                                                                                    >
-                                                                                        {cap}
-                                                                                    </button>
-                                                                                ))}
-                                                                            </div>
+                                                                            <label className="text-[10px] text-slate-400 uppercase font-bold shrink-0">Pax:</label>
+                                                                            <input
+                                                                                type="number"
+                                                                                min={1}
+                                                                                max={50}
+                                                                                value={tbl.capacity || ""}
+                                                                                onChange={(e) => {
+                                                                                    const raw = e.target.value;
+                                                                                    if (raw === "") {
+                                                                                        updateTable(idx, { capacity: 0 });
+                                                                                        return;
+                                                                                    }
+                                                                                    const parsed = parseInt(raw, 10);
+                                                                                    if (!isNaN(parsed)) {
+                                                                                        updateTable(idx, { capacity: Math.min(50, Math.max(0, parsed)) });
+                                                                                    }
+                                                                                }}
+                                                                                onBlur={() => {
+                                                                                    if (!tbl.capacity || tbl.capacity < 1) {
+                                                                                        updateTable(idx, { capacity: 1 });
+                                                                                    }
+                                                                                }}
+                                                                                placeholder="4"
+                                                                                className="w-14 px-2 py-1 text-center text-xs font-bold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500"
+                                                                            />
                                                                         </div>
 
                                                                         <button

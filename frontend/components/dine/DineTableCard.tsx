@@ -9,6 +9,7 @@ import {
   TABLE_STATUS_METADATA,
 } from "@/types/dine";
 import { ServingToken } from "@/types/api";
+import { getFloorAbbreviation, resolveFloorFullName } from "./floorLabels";
 import {
   Clock,
   Check,
@@ -45,6 +46,8 @@ export interface DineTableCardProps {
   onJoinTable?: (token: ServingToken, tableId: number, tableName: string) => void;
   onOpenCapacityEdit?: (table: EnhancedTableConfig, e: React.MouseEvent, focusField?: "name" | "capacity" | "section") => void;
   onUpdatePaymentStatus?: (tokenId: string, nextStatus: "pending" | "unpaid" | "paid") => void | Promise<void>;
+  onOpenPaymentPicker?: (tableId: number, tableName: string, tokens: ServingToken[]) => void;
+  sectionDisplayName?: string;
 }
 
 export default function DineTableCard({
@@ -64,6 +67,8 @@ export default function DineTableCard({
   onJoinTable,
   onOpenCapacityEdit,
   onUpdatePaymentStatus,
+  onOpenPaymentPicker,
+  sectionDisplayName,
 }: DineTableCardProps) {
   // 1. Resolve Effective Table Lifecycle Status
   const status: TableLifecycleStatus = resolveTableStatus(table, tokens);
@@ -186,10 +191,10 @@ export default function DineTableCard({
               type="button"
               onClick={(e) => onOpenCapacityEdit?.(table, e, "section")}
               disabled={isReadOnly}
-              title="Click to edit table zone or chairs"
+              title={`${resolveFloorFullName(sectionDisplayName || table.section)} — Click to edit table zone or chairs`}
               className="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-slate-100/70 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 border border-slate-200/50 dark:border-slate-700/50 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer truncate flex items-center gap-1"
             >
-              <span>{table.section || "Main Dining"}</span>
+              <span>{getFloorAbbreviation(sectionDisplayName || table.section)}</span>
               {!isReadOnly && <Edit2 size={8.5} className="opacity-50 shrink-0" />}
             </button>
 
@@ -275,32 +280,76 @@ export default function DineTableCard({
         {/* State B: Seated Table */}
         {status === "seated" && primaryToken && (
           <div className="flex flex-col gap-1.5 py-1">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-full bg-indigo-100/90 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-800/70 flex items-center justify-center shrink-0 shadow-2xs">
-                  <Users size={16} strokeWidth={2.2} />
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-mono font-black text-xs text-indigo-600 dark:text-indigo-400 shrink-0">
-                      #{prefix}{primaryToken.token_number}
-                    </span>
-                    <span className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate capitalize">
-                      {primaryToken.customer_name || "Guest"}
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 leading-tight">
-                    {seatedPax} Pax
+            {isShared ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider">
+                    Shared Table ({tokens.length} Parties · {seatedPax}/{table.capacity}p)
                   </span>
+                  {isPartiallyOccupied && (
+                    <span className="text-teal-600 dark:text-teal-400 font-bold text-[10.5px] shrink-0">
+                      +{spareSeats} left
+                    </span>
+                  )}
+                </div>
+                <div className="space-y-1 max-h-[82px] overflow-y-auto pr-0.5">
+                  {tokens.map((tok) => (
+                    <div
+                      key={tok.id || tok.token_number}
+                      className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 text-[11px]"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-mono font-black text-indigo-600 dark:text-indigo-400 shrink-0">
+                          #{prefix}{tok.token_number}
+                        </span>
+                        <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                          {tok.customer_name || "Guest"}
+                        </span>
+                        <span className="text-slate-500 dark:text-slate-400 shrink-0 font-semibold">
+                          · {tok.pax_count || 1}p
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[9.5px] font-bold shrink-0 ${
+                          tok.payment_status === "paid"
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-amber-600 dark:text-amber-400"
+                        }`}
+                      >
+                        {tok.payment_status === "paid" ? "Paid" : "Pending"}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-indigo-100/90 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-800/70 flex items-center justify-center shrink-0 shadow-2xs">
+                    <Users size={16} strokeWidth={2.2} />
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-mono font-black text-xs text-indigo-600 dark:text-indigo-400 shrink-0">
+                        #{prefix}{primaryToken.token_number}
+                      </span>
+                      <span className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate capitalize">
+                        {primaryToken.customer_name || "Guest"}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 leading-tight">
+                      {seatedPax} Pax
+                    </span>
+                  </div>
+                </div>
 
-              {isPartiallyOccupied && !isShared && (
-                <span className="text-teal-600 dark:text-teal-400 font-bold text-[10.5px] shrink-0">
-                  +{spareSeats} left
-                </span>
-              )}
-            </div>
+                {isPartiallyOccupied && (
+                  <span className="text-teal-600 dark:text-teal-400 font-bold text-[10.5px] shrink-0">
+                    +{spareSeats} left
+                  </span>
+                )}
+              </div>
+            )}
 
             {table.serverName && (
               <div className="text-[10px] text-slate-400 dark:text-slate-500 pl-0.5">
@@ -326,58 +375,102 @@ export default function DineTableCard({
         {status === "check_dropped" && (
           <div className="flex flex-col gap-1.5 py-1">
             {primaryToken ? (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-2xs ${isUnpaid
-                          ? "bg-rose-100/90 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400 border border-rose-200/80 dark:border-rose-800/70"
-                          : "bg-purple-100/90 dark:bg-purple-950/80 text-purple-600 dark:text-purple-400 border border-purple-200/80 dark:border-purple-800/70"
-                        }`}
-                    >
-                      <Users size={16} strokeWidth={2.2} />
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className={`font-mono font-black text-xs shrink-0 ${isUnpaid
-                              ? "text-rose-600 dark:text-rose-400"
-                              : "text-purple-600 dark:text-purple-400"
-                            }`}
-                        >
-                          #{prefix}{primaryToken.token_number}
-                        </span>
-                        <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate capitalize">
-                          {primaryToken.customer_name || "Guest"}
-                        </span>
-                      </div>
-                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 leading-tight">
-                        {seatedPax} Pax
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="shrink-0 text-right">
-                    {isUnpaid ? (
-                      <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-rose-600 dark:text-rose-400">
-                        <Receipt size={11.5} />
-                        <span>Pending</span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400">
-                        <Check size={11.5} strokeWidth={2.5} />
-                        <span>Bill paid</span>
+              isShared ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-bold text-purple-700 dark:text-purple-300 uppercase tracking-wider">
+                      Shared Table ({tokens.filter(t => t.payment_status === "paid").length}/{tokens.length} Paid)
+                    </span>
+                    {isPartiallyOccupied && (
+                      <span className="text-teal-600 dark:text-teal-400 font-bold text-[10.5px] shrink-0">
+                        +{spareSeats} left
                       </span>
                     )}
                   </div>
-                </div>
-
-                {table.serverName && (
-                  <div className="text-[10px] text-slate-400 dark:text-slate-500 pl-0.5">
-                    Server: {table.serverName}
+                  <div className="space-y-1 max-h-[82px] overflow-y-auto pr-0.5">
+                    {tokens.map((tok) => (
+                      <div
+                        key={tok.id || tok.token_number}
+                        className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 text-[11px]"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-mono font-black text-indigo-600 dark:text-indigo-400 shrink-0">
+                            #{prefix}{tok.token_number}
+                          </span>
+                          <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                            {tok.customer_name || "Guest"}
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400 shrink-0 font-semibold">
+                            · {tok.pax_count || 1}p
+                          </span>
+                        </div>
+                        <span
+                          className={`text-[9.5px] font-bold shrink-0 ${
+                            tok.payment_status === "paid"
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-rose-600 dark:text-rose-400"
+                          }`}
+                        >
+                          {tok.payment_status === "paid" ? "Bill paid" : "Pending"}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-                )}
-              </>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div
+                        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-2xs ${isUnpaid
+                            ? "bg-rose-100/90 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400 border border-rose-200/80 dark:border-rose-800/70"
+                            : "bg-purple-100/90 dark:bg-purple-950/80 text-purple-600 dark:text-purple-400 border border-purple-200/80 dark:border-purple-800/70"
+                          }`}
+                      >
+                        <Users size={16} strokeWidth={2.2} />
+                      </div>
+                      <div className="flex flex-col min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`font-mono font-black text-xs shrink-0 ${isUnpaid
+                                ? "text-rose-600 dark:text-rose-400"
+                                : "text-purple-600 dark:text-purple-400"
+                              }`}
+                          >
+                            #{prefix}{primaryToken.token_number}
+                          </span>
+                          <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate capitalize">
+                            {primaryToken.customer_name || "Guest"}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 leading-tight">
+                          {seatedPax} Pax
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="shrink-0 text-right">
+                      {isUnpaid ? (
+                        <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-rose-600 dark:text-rose-400">
+                          <Receipt size={11.5} />
+                          <span>Pending</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400">
+                          <Check size={11.5} strokeWidth={2.5} />
+                          <span>Bill paid</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {table.serverName && (
+                    <div className="text-[10px] text-slate-400 dark:text-slate-500 pl-0.5">
+                      Server: {table.serverName}
+                    </div>
+                  )}
+                </>
+              )
             ) : (
               <div className="py-2 text-center text-xs text-slate-400 font-medium">
                 Settling
@@ -470,13 +563,24 @@ export default function DineTableCard({
         {/* Actions for Seated Table (Clean symmetric layout) */}
         {status === "seated" && (
           <div className="flex items-center gap-1.5 w-full">
-            {primaryToken && primaryToken.payment_status === "unpaid" ? (
+            {isShared && onOpenPaymentPicker ? (
+              <button
+                type="button"
+                onClick={() => onOpenPaymentPicker(table.id, tableName, tokens)}
+                disabled={isLoading || isReadOnly}
+                title="Select which party has paid the bill"
+                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
+              >
+                <CreditCard size={14} className="shrink-0" />
+                <span className="truncate">Mark Paid ({tokens.filter(t => t.payment_status === "paid").length}/{tokens.length})</span>
+              </button>
+            ) : primaryToken && primaryToken.payment_status === "unpaid" ? (
               <button
                 type="button"
                 onClick={() => onUpdatePaymentStatus?.(primaryToken.id, "paid")}
                 disabled={isLoading || isReadOnly}
                 title="Mark table payment as settled"
-                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
+                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
               >
                 <CreditCard size={14} className="shrink-0" />
                 <span className="truncate">Mark Paid</span>
@@ -487,7 +591,7 @@ export default function DineTableCard({
                 onClick={() => onUpdatePaymentStatus?.(primaryToken.id, "unpaid")}
                 disabled={isLoading || isReadOnly}
                 title="Payment settled — click to revert to Unpaid if needed"
-                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 active:scale-[0.98] text-emerald-700 dark:text-emerald-300 font-bold text-xs border border-emerald-200 dark:border-emerald-800 flex items-center justify-center gap-1.5 transition-all cursor-pointer truncate"
+                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 active:scale-[0.98] text-emerald-700 dark:text-emerald-300 font-bold text-xs border border-emerald-200 dark:border-emerald-800 flex items-center justify-center gap-1.5 transition-all cursor-pointer truncate"
               >
                 <Check size={14} strokeWidth={2.5} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <span className="truncate">Paid</span>
@@ -498,10 +602,23 @@ export default function DineTableCard({
                 onClick={() => onAdvanceStatus?.(table.id, "check_dropped")}
                 disabled={isLoading || isReadOnly}
                 title="Mark bill given / guest settling payment"
-                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-3 rounded-xl bg-purple-600 hover:bg-purple-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
+                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
               >
                 <Receipt size={14} className="shrink-0" />
                 <span className="truncate">Give Bill</span>
+              </button>
+            )}
+
+            {isPartiallyOccupied && onAssignParty && (
+              <button
+                type="button"
+                onClick={() => onAssignParty(table.id)}
+                disabled={isLoading || isReadOnly}
+                title={`Seat another party in the ${spareSeats} remaining open seats`}
+                className="shrink-0 h-[40px] px-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 active:scale-[0.98] text-white font-bold text-[11px] flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer"
+              >
+                <UserPlus size={13} />
+                <span>+{spareSeats}p</span>
               </button>
             )}
 
@@ -509,7 +626,7 @@ export default function DineTableCard({
               type="button"
               onClick={() => onFreeTable?.(table.id, tableName)}
               disabled={isLoading || isReadOnly}
-              title={isMerged ? "Clear joined tables and mark available" : "Clear table and mark available"}
+              title={isShared ? "Select which party is freeing this table" : isMerged ? "Clear joined tables and mark available" : "Clear table and mark available"}
               className="shrink-0 w-[40px] h-[40px] rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 active:scale-[0.98] text-slate-700 dark:text-slate-300 flex items-center justify-center transition-all cursor-pointer border border-slate-200/60 dark:border-slate-700/60"
             >
               <LogOut size={14} />
@@ -520,13 +637,24 @@ export default function DineTableCard({
         {/* Actions for Check Dropped Table */}
         {status === "check_dropped" && (
           <div className="flex items-center gap-1.5 w-full">
-            {primaryToken && primaryToken.payment_status === "paid" ? (
+            {isShared && onOpenPaymentPicker && tokens.some(t => t.payment_status !== "paid") ? (
+              <button
+                type="button"
+                onClick={() => onOpenPaymentPicker(table.id, tableName, tokens)}
+                disabled={isLoading || isReadOnly}
+                title="Select which party has paid the bill"
+                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
+              >
+                <CreditCard size={14} className="shrink-0" />
+                <span className="truncate">Mark Paid ({tokens.filter(t => t.payment_status === "paid").length}/{tokens.length})</span>
+              </button>
+            ) : (isShared ? tokens.every(t => t.payment_status === "paid") : primaryToken?.payment_status === "paid") ? (
               <button
                 type="button"
                 onClick={() => onFreeTable ? onFreeTable(table.id, tableName) : onAdvanceStatus?.(table.id, "available")}
                 disabled={isLoading || isReadOnly}
-                title="Guests departed — clear table and mark available"
-                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
+                title={isShared ? "Select departing party or clear table" : "Guests departed — clear table and mark available"}
+                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
               >
                 <LogOut size={14} className="shrink-0" />
                 <span className="truncate">{isMerged ? "Clear Joined" : "Clear Table"}</span>
@@ -542,14 +670,37 @@ export default function DineTableCard({
                 }
                 disabled={isLoading || isReadOnly || !primaryToken}
                 title="Mark bill as paid"
-                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
+                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
               >
                 <CreditCard size={14} className="shrink-0" />
                 <span className="truncate">Mark Paid</span>
               </button>
             )}
 
-            {primaryToken && primaryToken.payment_status === "paid" ? (
+            {isPartiallyOccupied && onAssignParty && (
+              <button
+                type="button"
+                onClick={() => onAssignParty(table.id)}
+                disabled={isLoading || isReadOnly}
+                title={`Seat another party in the ${spareSeats} remaining open seats`}
+                className="shrink-0 h-[40px] px-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 active:scale-[0.98] text-white font-bold text-[11px] flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer"
+              >
+                <UserPlus size={13} />
+                <span>+{spareSeats}p</span>
+              </button>
+            )}
+
+            {isShared && onOpenPaymentPicker && tokens.every(t => t.payment_status === "paid") ? (
+              <button
+                type="button"
+                onClick={() => onOpenPaymentPicker(table.id, tableName, tokens)}
+                disabled={isLoading || isReadOnly}
+                title="Manage per-party payment status"
+                className="shrink-0 w-[40px] h-[40px] rounded-xl bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center transition-all cursor-pointer"
+              >
+                <Check size={14} strokeWidth={2.5} />
+              </button>
+            ) : !isShared && primaryToken && primaryToken.payment_status === "paid" ? (
               <button
                 type="button"
                 onClick={() => onUpdatePaymentStatus?.(primaryToken.id, "unpaid")}
@@ -564,7 +715,7 @@ export default function DineTableCard({
                 type="button"
                 onClick={() => onFreeTable ? onFreeTable(table.id, tableName) : onAdvanceStatus?.(table.id, "available")}
                 disabled={isLoading || isReadOnly}
-                title="Clear table and mark available"
+                title={isShared ? "Select which party is freeing this table" : "Clear table and mark available"}
                 className="shrink-0 w-[40px] h-[40px] rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 active:scale-[0.98] text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 flex items-center justify-center transition-all cursor-pointer"
               >
                 <LogOut size={14} />

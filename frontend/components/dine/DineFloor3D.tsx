@@ -2,14 +2,16 @@
 
 import type { RestaurantLayout } from "./hooks/useFloorLayout";
 
-import React, { useState, useCallback, useEffect, useId, useRef } from "react";
+import React, { useState, useCallback, useEffect, useId, useRef, useMemo } from "react";
 import { ServingToken, WaitingToken, TableConfig } from "@/types/api";
-import { use3DTableState } from "./hooks/use3DTableState";
+import { use3DTableState, getTokenPax } from "./hooks/use3DTableState";
 import { useFloorLayout } from "./hooks/useFloorLayout";
 import DineFloorTabs from "./DineFloorTabs";
 import DineTableHUD from "./DineTableHUD";
 import DineFloorEditor from "./DineFloorEditor";
-import { Eye } from "lucide-react";
+import { ClipboardList, Eye, Link2, Search, UserPlus, Users, UtensilsCrossed, X } from "lucide-react";
+import { getFloorAbbreviation, resolveFloorFullName, formatDisplayPhone } from "./floorLabels";
+import { getPreJoinedGroups, JoinedTableGroup } from "./tableNeighbors";
 
 // Lazy-load the 3D Canvas container only in browser (avoids SSR issues)
 import dynamic from "next/dynamic";
@@ -34,7 +36,7 @@ interface Props {
   onSelectSection: (section: string) => void;
   canEditLayout: boolean;
   onFallback: () => void;
-  onAssignTable: (table: TableConfig) => void;
+  onAssignTable: (table: TableConfig, joinedCapacity?: number) => void;
   onWalkIn: (tableId: number) => void;
   recommendedTableIds: ReadonlySet<number>;
   blockedTableIds: ReadonlySet<number>;
@@ -51,15 +53,18 @@ interface Props {
   onFreeTable: (tableId: number, tableName: string) => void;
   onFreeSingleParty: (token: ServingToken, tableId: number, tableName: string) => void;
   onSkipTable: (tableId: number) => void;
-  onSeatNext: (tableId: number, capacity: number) => void;
+  onSeatNext: (tableId: number, capacity: number, preJoinedGroup?: JoinedTableGroup | null) => void;
+  onSeatWaitingParty?: (token: WaitingToken, tableId: number, preJoinedGroup?: JoinedTableGroup | null) => Promise<boolean | void> | void;
   onOpenAssignModal: (token: WaitingToken) => void;
   onJoinTable: (
-    token: ServingToken,
+    token: ServingToken | null,
     currentTableId: number,
     currentTableName: string
   ) => void;
+  onSplitJoinedGroup?: (group: JoinedTableGroup) => void;
   onOpenCapacityEdit: (tbl: TableConfig, e: React.MouseEvent) => void;
   onUpdatePaymentStatus?: (tokenId: string, nextStatus: "pending" | "unpaid" | "paid") => void | Promise<void>;
+  onOpenPaymentPicker?: (tableId: number, tableName: string, tokens: ServingToken[]) => void;
 }
 
 // ─── WebGL support check ─────────────────────────────────────────────────────
@@ -91,10 +96,13 @@ export default function DineFloor3D({
   onFreeSingleParty,
   onSkipTable,
   onSeatNext,
+  onSeatWaitingParty,
   onOpenAssignModal,
   onJoinTable,
+  onSplitJoinedGroup,
   onOpenCapacityEdit,
   onUpdatePaymentStatus,
+  onOpenPaymentPicker,
 }: Props) {
   const [webGLSupported, setWebGLSupported] = useState(true);
   const [hoveredTableId, setHoveredTableId] = useState<number | null>(null);
@@ -102,6 +110,10 @@ export default function DineFloor3D({
   const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
   const [cameraPreset, setCameraPreset] = useState<"isometric" | "top_down" | "front">("isometric");
   const [focusTable, setFocusTable] = useState(false);
+  const [paperViewOpen, setPaperViewOpen] = useState(false);
+  const [paperSearch, setPaperSearch] = useState("");
+  const [paperPaxFilter, setPaperPaxFilter] = useState<"all" | "1-2" | "3-4" | "5-6" | "7+">("all");
+  const [seatingPaperId, setSeatingPaperId] = useState<string | null>(null);
   const tableFocusHintId = useId();
   const [saveError, setSaveError] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -221,6 +233,31 @@ export default function DineFloor3D({
     (table.section || "Main Dining").toLowerCase() === sectionKey || sectionFloor?.tables.some((item) => item.id === table.id)
   );
   const vacantCount = visibleTables.filter((table) => getOccupancy(table.id, table.capacity).isVacant && !blockedTableIds.has(table.id)).length;
+  const preJoinedGroups = useMemo(() => getPreJoinedGroups(floors, tables), [floors, tables]);
+  const selectedJoinedGroup = useMemo(
+    () => (selected ? preJoinedGroups.find((g) => g.tableIds.includes(selected.id)) ?? null : null),
+    [preJoinedGroups, selected]
+  );
+
+  const filteredPaperWaiting = useMemo(() => {
+    return waitingTokens.filter((token) => {
+      const pax = getTokenPax(token);
+      if (paperPaxFilter === "1-2" && (pax < 1 || pax > 2)) return false;
+      if (paperPaxFilter === "3-4" && (pax < 3 || pax > 4)) return false;
+      if (paperPaxFilter === "5-6" && (pax < 5 || pax > 6)) return false;
+      if (paperPaxFilter === "7+" && pax < 7) return false;
+      if (paperSearch.trim()) {
+        const q = paperSearch.toLowerCase().trim();
+        const num = `${prefix}${token.token_number}`.toLowerCase();
+        const name = (token.customer_name || "").toLowerCase();
+        const phone = formatDisplayPhone(token.customer_phone) || "";
+        if (!num.includes(q) && !String(token.token_number).includes(q) && !name.includes(q) && !phone.includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [waitingTokens, paperPaxFilter, paperSearch, prefix]);
 
   useEffect(() => {
     // Reset selection when the operational section or editor mode changes.
@@ -230,13 +267,9 @@ export default function DineFloor3D({
     setFocusTable(false);
   }, [selectedSection, isEditorMode]);
 
+  // Keep user in fullscreen during customer assignment, walk-in, and table operations!
   const openOperation = (action: () => void) => {
-    if (document.fullscreenElement === containerRef.current) {
-      void document.exitFullscreen().then(action, action);
-    } else {
-      setIsFullscreen(false);
-      action();
-    }
+    action();
   };
 
   const handleWebGLFailure = useCallback(() => setWebGLSupported(false), []);
@@ -327,15 +360,37 @@ export default function DineFloor3D({
           <select aria-label="Hall angle" value={cameraPreset} onChange={(event) => {
             setCameraPreset(event.target.value as typeof cameraPreset);
             setFocusTable(false);
-          }} className="rounded-md bg-slate-800 p-1.5">
+          }} className="rounded-md bg-slate-800 p-1.5 text-xs text-slate-100">
             <option value="isometric">¾ Isometric</option><option value="top_down">Top-Down</option>
             <option value="front">Front</option>
           </select>
-          {canEditLayout && <button type="button" className="p-1.5" onClick={() => {
+          <button
+            type="button"
+            aria-pressed={paperViewOpen}
+            onClick={() => setPaperViewOpen((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              paperViewOpen
+                ? "bg-indigo-600 text-white shadow-sm"
+                : "bg-slate-800 text-slate-100 hover:bg-slate-700"
+            }`}
+            title="Open Paper View waitlist panel inside 3D view"
+          >
+            <ClipboardList size={13} />
+            <span>Paper View</span>
+            {waitingTokens.length > 0 && (
+              <span className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                paperViewOpen ? "bg-white/20 text-white" : "bg-indigo-500 text-white"
+              }`}>
+                {waitingTokens.length}
+              </span>
+            )}
+          </button>
+          {canEditLayout && <button type="button" className="p-1.5 hover:text-white cursor-pointer" onClick={() => {
+            setPaperViewOpen(false);
             setActiveFloorId(activeFloor.id);
             setEditorMode(true);
           }}>Edit Layout</button>}
-          <button type="button" className="p-1.5" onClick={toggleFullscreen} aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}>
+          <button type="button" className="p-1.5 hover:text-white cursor-pointer" onClick={toggleFullscreen} aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}>
             {isFullscreen ? "Exit fullscreen" : "Fullscreen"}
           </button>
         </div>
@@ -407,7 +462,221 @@ export default function DineFloor3D({
         )}
       </div>
 
-      {/* ── HUD Overlay (Guest seating & ops - active outside editor mode) ── */}
+      {/* ── In-3D Paper View Overlay Panel (works in normal & fullscreen) ── */}
+      {!isEditorMode && paperViewOpen && (
+        <aside
+          aria-label="3D Paper View waitlist"
+          className="absolute bottom-3 right-2 top-20 z-30 flex w-[calc(100%-1rem)] max-w-md flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950/95 text-slate-100 shadow-2xl backdrop-blur-md sm:right-3 sm:top-14"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <ClipboardList size={15} className="text-indigo-400 shrink-0" />
+              <div className="min-w-0">
+                <h3 className="text-xs font-bold text-white truncate">Paper View · Assign Guests</h3>
+                <p className="text-[10.5px] text-slate-400">
+                  {waitingTokens.length} waiting · {vacantCount} tables ready
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  disabled={isPaused}
+                  onClick={() => openOperation(() => onWalkIn(vacantTables[0]?.id ?? visibleTables[0]?.id ?? 1))}
+                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50 cursor-pointer"
+                >
+                  <UserPlus size={12} />
+                  Walk-in
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Close Paper View"
+                onClick={() => setPaperViewOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          </div>
+
+          <div className="border-b border-white/10 px-3 py-2 space-y-2 shrink-0">
+            <div className="relative">
+              <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={paperSearch}
+                onChange={(e) => setPaperSearch(e.target.value)}
+                placeholder="Search token #, name, phone..."
+                className="w-full rounded-lg border border-white/10 bg-slate-900 py-1.5 pl-8 pr-7 text-xs text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+              {paperSearch && (
+                <button
+                  type="button"
+                  onClick={() => setPaperSearch("")}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1 flex-wrap">
+              {(["all", "1-2", "3-4", "5-6", "7+"] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setPaperPaxFilter(key)}
+                  className={`rounded-md px-2 py-0.5 text-[10.5px] font-bold transition-colors cursor-pointer ${
+                    paperPaxFilter === key
+                      ? "bg-indigo-600 text-white"
+                      : "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  {key === "all" ? "All Pax" : `${key}p`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-white/10 p-2 space-y-1">
+            {filteredPaperWaiting.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                <UtensilsCrossed size={22} className="mx-auto mb-2 opacity-50" />
+                {waitingTokens.length === 0 ? "No waiting guests in waitlist." : "No waiting guests match this filter."}
+              </div>
+            ) : (
+              filteredPaperWaiting.map((token) => {
+                const pax = getTokenPax(token);
+                const fitSingle = [...vacantTables]
+                  .filter((t) => !blockedTableIds.has(t.id) && t.capacity >= pax)
+                  .sort((a, b) => a.capacity - b.capacity)[0] || null;
+                const fitShared = !fitSingle
+                  ? tables
+                      .filter((t) => {
+                        if (blockedTableIds.has(t.id)) return false;
+                        const occ = getOccupancy(t.id, t.capacity);
+                        return !occ.isVacant && occ.spareSeats >= pax;
+                      })
+                      .sort(
+                        (a, b) =>
+                          getOccupancy(a.id, a.capacity).spareSeats -
+                          getOccupancy(b.id, b.capacity).spareSeats
+                      )[0] || null
+                  : null;
+                const fitJoined = !fitSingle && !fitShared
+                  ? preJoinedGroups
+                      .filter(
+                        (grp) =>
+                          grp.totalCapacity >= pax &&
+                          grp.tableIds.every((id) => getOccupancy(id, 1).isVacant && !blockedTableIds.has(id))
+                      )
+                      .sort((a, b) => a.totalCapacity - b.totalCapacity)[0] || null
+                  : null;
+                const cleanPhone = formatDisplayPhone(token.customer_phone);
+                const isBusy = seatingPaperId === token.id;
+
+                return (
+                  <div key={token.id} className="rounded-xl p-2.5 hover:bg-white/[0.04] space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[11px] font-bold text-indigo-300">
+                            #{prefix}{token.token_number}
+                          </span>
+                          <span className="truncate text-xs font-bold text-white">
+                            {token.customer_name || "Guest"}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
+                          <span className="inline-flex items-center gap-1 font-semibold text-slate-200">
+                            <Users size={11} /> {pax} Pax
+                          </span>
+                          {cleanPhone && <span>· {cleanPhone}</span>}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openOperation(() => onOpenAssignModal(token))}
+                        disabled={isReadOnly || isPaused}
+                        className="shrink-0 rounded-lg border border-white/15 bg-white/5 hover:bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-slate-100 disabled:opacity-45 cursor-pointer"
+                      >
+                        Choose Table
+                      </button>
+                    </div>
+
+                    {!isReadOnly && (fitSingle || fitShared || fitJoined) && (
+                      <div className="flex items-center gap-1.5">
+                        {fitSingle ? (
+                          <button
+                            type="button"
+                            disabled={isPaused || isBusy}
+                            onClick={async () => {
+                              setSeatingPaperId(token.id);
+                              try {
+                                await onSeatWaitingParty?.(token, fitSingle.id, null);
+                                setSelectedTableId(fitSingle.id);
+                              } finally {
+                                setSeatingPaperId(null);
+                              }
+                            }}
+                            className="flex-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-45 cursor-pointer truncate"
+                          >
+                            {isBusy ? "Seating..." : `Seat at ${fitSingle.name || `Table ${fitSingle.id}`} (${fitSingle.capacity}p)`}
+                          </button>
+                        ) : fitShared ? (
+                          <button
+                            type="button"
+                            disabled={isPaused || isBusy}
+                            onClick={async () => {
+                              setSeatingPaperId(token.id);
+                              try {
+                                await onSeatWaitingParty?.(token, fitShared.id, null);
+                                setSelectedTableId(fitShared.id);
+                              } finally {
+                                setSeatingPaperId(null);
+                              }
+                            }}
+                            className="flex-1 rounded-lg bg-teal-600 hover:bg-teal-500 px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-45 cursor-pointer truncate"
+                          >
+                            {isBusy
+                              ? "Sharing..."
+                              : `Share at ${fitShared.name || `Table ${fitShared.id}`} (${getOccupancy(fitShared.id, fitShared.capacity).spareSeats} left)`}
+                          </button>
+                        ) : fitJoined ? (
+                          <button
+                            type="button"
+                            disabled={isPaused || isBusy}
+                            onClick={async () => {
+                              setSeatingPaperId(token.id);
+                              try {
+                                await onSeatWaitingParty?.(token, fitJoined.tableIds[0], fitJoined);
+                                setSelectedTableId(fitJoined.tableIds[0]);
+                              } finally {
+                                setSeatingPaperId(null);
+                              }
+                            }}
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-45 cursor-pointer truncate"
+                          >
+                            <Link2 size={12} />
+                            <span>
+                              {isBusy
+                                ? "Seating..."
+                                : `Seat at ${fitJoined.tableIds.map((id) => `T${id}`).join(" + ")} (Joined ${fitJoined.totalCapacity}p)`}
+                            </span>
+                          </button>
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* ── HUD Overlay (Guest seating & ops - active inside container so fullscreen shows it) ── */}
       {!isEditorMode && selected && (
         <div data-table-details className="pointer-events-none absolute inset-x-2 bottom-3 top-24 z-30 flex min-h-0 items-end justify-end sm:inset-x-3 sm:top-16">
           <DineTableHUD
@@ -418,7 +687,7 @@ export default function DineFloor3D({
             prefix={prefix}
             skippedToken={skippedTokens.find((token) => token.assigned_line === selected.id)}
             onRecall={(tokenNumber) => openOperation(() => onRecall(tokenNumber))}
-            onAssignTable={(table) => openOperation(() => onAssignTable(table))}
+            onAssignTable={(table, joinedCapacity) => openOperation(() => onAssignTable(table, joinedCapacity))}
             onWalkIn={(id) => openOperation(() => onWalkIn(id))}
             isReadOnly={isReadOnly}
             isPaused={isPaused}
@@ -426,13 +695,17 @@ export default function DineFloor3D({
             onFreeSingleParty={(token, id, name) => openOperation(() => onFreeSingleParty(token, id, name))}
             onSkipTable={onSkipTable}
             onSeatNext={onSeatNext}
+            onSeatWaitingParty={onSeatWaitingParty}
             onOpenAssignModal={(token) => openOperation(() => onOpenAssignModal(token))}
             onJoinTable={(token, id, name) => openOperation(() => onJoinTable(token, id, name))}
+            onSplitJoinedGroup={onSplitJoinedGroup}
             onOpenCapacityEdit={(table, event) => openOperation(() => onOpenCapacityEdit(table, event))}
             onUpdatePaymentStatus={onUpdatePaymentStatus}
+            onOpenPaymentPicker={onOpenPaymentPicker}
             vacantTables={vacantTables.filter((table) => !blockedTableIds.has(table.id))}
             isBlocked={blockedTableIds.has(selected.id)}
             canEditLayout={canEditLayout}
+            preJoinedGroup={selectedJoinedGroup}
             sectionName={floors.find((floor) => floor.tables.some((table) => table.id === selected.id))?.name}
             onClose={handleHudClose}
           />
@@ -482,7 +755,7 @@ export default function DineFloor3D({
           left: Math.max(8, Math.min(hoverPoint.x, window.innerWidth - 290)),
           top: Math.max(8, hoverPoint.y - 42),
         }}>
-          {hovered.name} · {hovered.capacity}p · {hovered.section || "Main Dining"} · {(() => {
+          {hovered.name} · {hovered.capacity}p · {getFloorAbbreviation(resolveFloorFullName(hovered.section, floors))} · {(() => {
             const status = getOccupancy(hovered.id, hovered.capacity);
             return status.primaryToken
               ? `Token ${prefix}${status.primaryToken.token_number} · ${status.elapsedMins}m dining`
@@ -494,6 +767,7 @@ export default function DineFloor3D({
       {!selected && !isEditorMode && <p className="pointer-events-none absolute inset-x-0 bottom-12 text-center text-xs text-slate-300">
         Drag to orbit · scroll or pinch to zoom · select a table
       </p>}
-    </div></>
+    </div>
+    </>
   );
 }

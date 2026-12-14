@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { getTableDimensions } from "../tableDimensions";
+import { generateFloorId, resolveFloorFullName } from "../floorLabels";
 import { api } from "@/lib/api";
 import { TableConfig } from "@/types/api";
 
@@ -35,6 +36,8 @@ export interface FloorTable extends TableConfig {
   z: number;
   rotation: number;
   shape: "square" | "round" | "booth" | "banquet";
+  joinedWith?: number[];
+  joinedGroupId?: string | null;
 }
 
 export type FloorTheme = "city_daylight" | "dark_modern" | "warm_bistro" | "outdoor_patio";
@@ -200,21 +203,11 @@ export function parseLayout(
       floorsToProcess = Array.from(sectionGroups.entries()).map(([secKey, secTables], idx) => {
         const { roomWidth, roomDepth, laidOutTables } = computeAutoLayout(secTables);
         const isGround = idx === 0 || secKey === "ground" || secKey.toLowerCase().includes("ground") || secKey.toLowerCase().includes("down");
-        const defaultName = isGround
-          ? "Ground Floor (Down)"
-          : idx === 1
-          ? "First Floor (Up)"
-          : `Floor ${idx + 1}`;
-        const cleanName =
-          secKey === "ground" || secKey === "floor_1"
-            ? "Ground Floor (Down)"
-            : secKey === "floor_2" || secKey === "first_floor"
-            ? "First Floor (Up)"
-            : secKey;
+        const resolvedName = resolveFloorFullName(secKey, [], idx + 1);
 
         return {
           id: secKey,
-          name: cleanName || defaultName,
+          name: resolvedName,
           theme: "dark_modern",
           room_width: roomWidth,
           room_depth: roomDepth,
@@ -304,14 +297,22 @@ export function reconcileTables(saved: RestaurantLayout, currentTables: TableCon
         const originalSection = (table.section || (floor.id === "ground" ? "Main Dining" : floor.id)).toLowerCase();
         if (desiredSection !== originalSection && desiredSection !== floor.id.toLowerCase()) return [];
         configs.delete(table.id);
-        return [{ ...table, ...(table.capacity !== config.capacity ? { width: undefined, depth: undefined } : {}), name: config.name, capacity: config.capacity, section: config.section }];
+        return [{
+          ...table,
+          ...(table.capacity !== config.capacity ? { width: undefined, depth: undefined } : {}),
+          name: config.name,
+          capacity: config.capacity,
+          section: config.section,
+          joinedWith: config.joinedWith ?? table.joinedWith,
+          joinedGroupId: config.joinedGroupId !== undefined ? config.joinedGroupId : table.joinedGroupId,
+        }];
       }),
     }));
     for (const table of configs.values()) {
       const section = table.section?.trim() || "Main Dining";
       let floor = floors.find((entry) => entry.id.toLowerCase() === section.toLowerCase());
       if (!floor && section !== "Main Dining") {
-        floor = createEmptyFloor(section, section);
+        floor = createEmptyFloor(section, resolveFloorFullName(section, floors, floors.length + 1));
         floors.push(floor);
       }
       floor ??= floors[0];
@@ -411,12 +412,15 @@ export function useFloorLayout(queueId: string, plainTables: TableConfig[], shar
   );
 
   const addFloor = useCallback((name?: string) => {
-    const id = `floor_${Date.now()}`;
-    setLayout((prev) => ({
-      ...prev,
-      floors: [...prev.floors, createEmptyFloor(id, name?.trim() || `Floor ${prev.floors.length + 1}`)],
-    }));
-    setActiveFloorId(id);
+    setLayout((prev) => {
+      const floorName = name?.trim() || `Floor ${prev.floors.length + 1}`;
+      const id = generateFloorId(floorName, prev.floors.map((f) => f.id));
+      setActiveFloorId(id);
+      return {
+        ...prev,
+        floors: [...prev.floors, createEmptyFloor(id, floorName)],
+      };
+    });
     setIsDirty(true);
   }, []);
 

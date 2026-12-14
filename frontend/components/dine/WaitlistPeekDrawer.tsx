@@ -5,6 +5,7 @@ import { WaitingToken } from "@/types/api";
 import { EnhancedTableConfig, resolveTableStatus } from "@/types/dine";
 import { getWaitingTokenPax, getElapsedWaitMinutes } from "./hooks/useSmartSeatingMatcher";
 import ModalPortal from "@/components/ui/ModalPortal";
+import { formatDisplayPhone, getFloorAbbreviation } from "./floorLabels";
 import {
   Users,
   Clock,
@@ -225,6 +226,14 @@ export default function WaitlistPeekDrawer({
     return tables.filter((t) => resolveTableStatus(t) === "available");
   }, [tables]);
 
+  // Partially occupied tables that still have open spare seats available for sharing
+  const shareableTables = useMemo(() => {
+    return tables.filter((t) => {
+      const st = resolveTableStatus(t);
+      return (st === "seated" || st === "check_dropped") && (t.spareSeats ?? 0) > 0;
+    });
+  }, [tables]);
+
   const totalVacantSeats = useMemo(() => {
     return vacantTables.reduce((sum, t) => sum + (t.capacity || 0), 0);
   }, [vacantTables]);
@@ -244,8 +253,10 @@ export default function WaitlistPeekDrawer({
       else if (p <= 6) p56++;
       else p7p++;
 
-      // Can this party be seated right now?
-      const fits = vacantTables.some((tbl) => tbl.capacity >= p);
+      // Can this party be seated right now (vacant OR shared spare seats)?
+      const fits =
+        vacantTables.some((tbl) => tbl.capacity >= p) ||
+        shareableTables.some((tbl) => (tbl.spareSeats ?? 0) >= p);
       if (fits) readyCount++;
     });
 
@@ -257,7 +268,7 @@ export default function WaitlistPeekDrawer({
       "7+": p7p,
       ready: readyCount,
     };
-  }, [waitingTokens, vacantTables]);
+  }, [waitingTokens, vacantTables, shareableTables]);
 
   // Filtered and searched waiting parties
   const filteredTokens = useMemo(() => {
@@ -266,7 +277,9 @@ export default function WaitlistPeekDrawer({
 
       // Only ready to seat filter
       if (onlyReadyFilter) {
-        const canSeat = vacantTables.some((t) => t.capacity >= pax);
+        const canSeat =
+          vacantTables.some((t) => t.capacity >= pax) ||
+          shareableTables.some((t) => (t.spareSeats ?? 0) >= pax);
         if (!canSeat) return false;
       }
 
@@ -289,7 +302,7 @@ export default function WaitlistPeekDrawer({
 
       return true;
     });
-  }, [waitingTokens, paxFilter, onlyReadyFilter, searchQuery, prefix, vacantTables]);
+  }, [waitingTokens, paxFilter, onlyReadyFilter, searchQuery, prefix, vacantTables, shareableTables]);
 
   // Calculate clean, realistic average wait duration (excluding stale artifacts > 12h)
   const waitStats = useMemo(() => {
@@ -562,11 +575,16 @@ export default function WaitlistPeekDrawer({
                 Boolean(lastPagedTimestamp && Date.now() - lastPagedTimestamp < 60000) ||
                 Boolean(token.called_via_invite);
 
-              // Find compatible vacant tables sorted by capacity efficiency
-              const fittingTables = vacantTables
+              // Find compatible vacant tables first, falling back to partially occupied tables with enough spare seats
+              const fittingVacant = vacantTables
                 .filter((t) => t.capacity >= pax)
                 .sort((a, b) => a.capacity - b.capacity);
-              const bestTable = fittingTables[0] || null;
+              const fittingShared = shareableTables
+                .filter((t) => (t.spareSeats ?? 0) >= pax)
+                .sort((a, b) => (a.spareSeats ?? 0) - (b.spareSeats ?? 0));
+              const bestTable = fittingVacant[0] || fittingShared[0] || null;
+              const isBestTableShared = Boolean(!fittingVacant[0] && fittingShared[0]);
+              const selectableTables = [...vacantTables, ...shareableTables];
 
               const isSeatingThis = seatingTokenId === token.id;
               const isTablePickerOpen = tablePickerTokenId === token.id;
@@ -596,18 +614,18 @@ export default function WaitlistPeekDrawer({
                           </span>
                         </div>
 
-                        {token.customer_phone ? (
+                        {formatDisplayPhone(token.customer_phone) ? (
                           <div className="flex items-center gap-1.5 mt-0.5">
                             <a
-                              href={`tel:${token.customer_phone}`}
+                              href={`tel:${formatDisplayPhone(token.customer_phone)}`}
                               className="text-[11.5px] text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 font-mono flex items-center gap-1 transition-colors"
                             >
                               <Phone size={10} className="opacity-70" />
-                              <span>{token.customer_phone}</span>
+                              <span>{formatDisplayPhone(token.customer_phone)}</span>
                             </a>
                             <button
                               type="button"
-                              onClick={(e) => copyPhoneNumber(token.customer_phone!, e)}
+                              onClick={(e) => copyPhoneNumber(formatDisplayPhone(token.customer_phone)!, e)}
                               className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 rounded transition-colors"
                               title="Copy phone"
                             >
@@ -660,13 +678,22 @@ export default function WaitlistPeekDrawer({
                   <div className="mt-3 px-3 py-2 rounded-xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between text-xs">
                     {bestTable ? (
                       <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-5 h-5 rounded-md bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                        <div className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                          isBestTableShared
+                            ? "bg-teal-100 dark:bg-teal-950/80 text-teal-700 dark:text-teal-400"
+                            : "bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-400"
+                        }`}>
                           <Check size={11} strokeWidth={2.8} />
                         </div>
                         <div className="flex items-center gap-1.5 truncate text-[11.5px]">
-                          <span className="text-slate-500 dark:text-slate-400 font-medium">Assigned Table:</span>
+                          <span className="text-slate-500 dark:text-slate-400 font-medium">
+                            {isBestTableShared ? "Share Table:" : "Assigned Table:"}
+                          </span>
                           <span className="font-extrabold text-slate-900 dark:text-white">{bestTable.name || `Table ${bestTable.id}`}</span>
-                          <span className="text-slate-400 dark:text-slate-500 font-medium">({bestTable.capacity}p{bestTable.section ? ` · ${bestTable.section}` : ""})</span>
+                          <span className="text-slate-400 dark:text-slate-500 font-medium">
+                            ({isBestTableShared ? `${bestTable.spareSeats} left` : `${bestTable.capacity}p`}
+                            {bestTable.section ? ` · ${getFloorAbbreviation(bestTable.section)}` : ""})
+                          </span>
                         </div>
                       </div>
                     ) : (
@@ -675,12 +702,12 @@ export default function WaitlistPeekDrawer({
                           <AlertCircle size={11} strokeWidth={2.4} />
                         </div>
                         <span className="text-[11.5px] font-semibold text-amber-700 dark:text-amber-300 truncate">
-                          No vacant table fits {pax} guests
+                          No table fits {pax} guests
                         </span>
                       </div>
                     )}
 
-                    {vacantTables.length > 0 && (
+                    {selectableTables.length > 0 && (
                       <button
                         type="button"
                         onClick={() => setTablePickerTokenId((prev) => (prev === token.id ? null : token.id))}
@@ -696,49 +723,55 @@ export default function WaitlistPeekDrawer({
                   {isTablePickerOpen && (
                     <div className="mt-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-1.5 animate-in fade-in duration-150">
                       <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 px-1">
-                        <span>Select Available Table:</span>
-                        <span className="text-slate-400">{vacantTables.length} ready</span>
+                        <span>Select Available or Shareable Table:</span>
+                        <span className="text-slate-400">{selectableTables.length} options</span>
                       </div>
 
                       <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
-                        {vacantTables.map((t) => {
-                          const isFit = t.capacity >= pax;
+                        {selectableTables.map((t) => {
+                          const isSharedTable = resolveTableStatus(t) !== "available";
+                          const availCap = isSharedTable ? (t.spareSeats ?? 0) : t.capacity;
+                          const isFit = availCap >= pax;
                           return (
                             <button
                               key={t.id}
                               type="button"
                               onClick={() => handleSeatParty(token, t.id)}
-                              disabled={isSeatingThis || isReadOnly}
-                              className={`w-full p-2 rounded-lg text-left text-xs font-medium flex items-center justify-between transition-all cursor-pointer ${
+                              disabled={isSeatingThis || isReadOnly || (isSharedTable && !isFit)}
+                              className={`w-full p-2 rounded-lg text-left text-xs font-medium flex items-center justify-between transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                                 isFit
-                                  ? "bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 hover:border-emerald-500 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/30 text-slate-800 dark:text-slate-200"
+                                  ? isSharedTable
+                                    ? "bg-teal-50/70 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 hover:border-teal-500 text-slate-800 dark:text-slate-200"
+                                    : "bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 hover:border-emerald-500 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/30 text-slate-800 dark:text-slate-200"
                                   : "bg-white/50 dark:bg-slate-900/50 border border-slate-200/50 dark:border-slate-800 opacity-60 hover:opacity-100 text-slate-500"
                               }`}
                             >
-                              <div className="flex items-center gap-2">
-                                <span className="font-bold text-slate-900 dark:text-white">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-bold text-slate-900 dark:text-white truncate">
                                   {t.name || `Table ${t.id}`}
                                 </span>
-                                <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-semibold">
-                                  {t.capacity} seats
+                                <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-semibold shrink-0">
+                                  {isSharedTable ? `Shared · ${availCap} left` : `${t.capacity} seats`}
                                 </span>
                                 {t.section && (
-                                  <span className="text-[10px] text-slate-400 flex items-center gap-0.5">
-                                    <MapPin size={9} /> {t.section}
+                                  <span className="text-[10px] text-slate-400 flex items-center gap-0.5 shrink-0">
+                                    <MapPin size={9} /> {getFloorAbbreviation(t.section)}
                                   </span>
                                 )}
                               </div>
 
                               <span
-                                className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${
                                   isFit
-                                    ? t.capacity === pax || t.capacity === pax + 1
-                                      ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300"
-                                      : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
+                                    ? isSharedTable
+                                      ? "bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-300"
+                                      : availCap === pax || availCap === pax + 1
+                                        ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300"
+                                        : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
                                     : "bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300"
                                 }`}
                               >
-                                {isFit ? (t.capacity === pax ? "Exact Fit" : "Fits") : "Tight Fit"}
+                                {isFit ? (availCap === pax ? "Exact Fit" : isSharedTable ? "Share Fit" : "Fits") : "Too Small"}
                               </span>
                             </button>
                           );
@@ -755,10 +788,18 @@ export default function WaitlistPeekDrawer({
                         type="button"
                         onClick={() => handleSeatParty(token, bestTable.id)}
                         disabled={isSeatingThis || isLoading || isReadOnly}
-                        className="flex-1 h-[38px] min-h-[38px] py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer disabled:opacity-50"
+                        className={`flex-1 h-[38px] min-h-[38px] py-1.5 px-3 rounded-xl active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer disabled:opacity-50 ${
+                          isBestTableShared
+                            ? "bg-teal-600 hover:bg-teal-700"
+                            : "bg-emerald-600 hover:bg-emerald-700"
+                        }`}
                       >
                         <Check size={14} strokeWidth={2.5} />
-                        <span>Seat at {bestTable.name || `T${bestTable.id}`} ({bestTable.capacity}p)</span>
+                        <span>
+                          {isBestTableShared
+                            ? `Share ${bestTable.name || `T${bestTable.id}`} (${bestTable.spareSeats} left)`
+                            : `Seat at ${bestTable.name || `T${bestTable.id}`} (${bestTable.capacity}p)`}
+                        </span>
                       </button>
                     ) : (
                       <button
