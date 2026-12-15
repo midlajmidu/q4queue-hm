@@ -2,11 +2,15 @@
 
 import { useMemo } from "react";
 import { ServingToken, WaitingToken, TableConfig } from "@/types/api";
+import type { JoinedTableGroup } from "../tableNeighbors";
 
 export interface TableOccupancy {
   tokens: ServingToken[];
   seatedPax: number;
+  tableSeatedPax: number;
   spareSeats: number;
+  groupCapacity: number;
+  groupTableIds: number[];
   isVacant: boolean;
   isFull: boolean;
   isPartiallyOccupied: boolean;
@@ -39,9 +43,144 @@ export function getTokenPax(token: WaitingToken | ServingToken): number {
   return 1;
 }
 
+export function resolveJoinedGroupStats(
+  tableId: number,
+  capacity: number,
+  tables: TableConfig[],
+  tableTokensMap: Map<number, ServingToken[]>,
+  preJoinedGroups: JoinedTableGroup[] = []
+) {
+  const groupIds = new Set<number>([tableId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const grp of preJoinedGroups) {
+      if (grp.tableIds.some((id) => groupIds.has(id))) {
+        for (const id of grp.tableIds) {
+          if (!groupIds.has(id)) {
+            groupIds.add(id);
+            changed = true;
+          }
+        }
+      }
+    }
+    for (const tid of Array.from(groupIds)) {
+      const toks = tableTokensMap.get(tid) || [];
+      for (const tok of toks) {
+        const completed = tok.completed_lines ?? [];
+        if (
+          tok.assigned_line !== null &&
+          tok.assigned_line !== undefined &&
+          !completed.includes(tok.assigned_line) &&
+          !groupIds.has(tok.assigned_line)
+        ) {
+          groupIds.add(tok.assigned_line);
+          changed = true;
+        }
+        for (const sl of tok.shared_lines ?? []) {
+          if (!completed.includes(sl) && !groupIds.has(sl)) {
+            groupIds.add(sl);
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+
+  const groupTableIds = Array.from(groupIds).sort((a, b) => a - b);
+  const isJoinedGroup = groupTableIds.length > 1;
+  const groupCapacity = isJoinedGroup
+    ? groupTableIds.reduce((sum, id) => {
+        const found = tables.find((t) => t.id === id);
+        return sum + (found ? found.capacity : id === tableId ? capacity : 0);
+      }, 0)
+    : capacity;
+
+  const seenTokenKeys = new Set<string>();
+  const tokens: ServingToken[] = [];
+  for (const gid of groupTableIds) {
+    for (const tok of tableTokensMap.get(gid) || []) {
+      const key = String(tok.id || tok.token_number);
+      if (!seenTokenKeys.has(key)) {
+        seenTokenKeys.add(key);
+        tokens.push(tok);
+      }
+    }
+  }
+
+  const getCap = (id: number) => {
+    const found = tables.find((t) => t.id === id);
+    return found ? found.capacity : id === tableId ? capacity : 0;
+  };
+  const allocated = new Map<number, number>(groupTableIds.map((id) => [id, 0]));
+  const getTokActiveLines = (tok: ServingToken): number[] => {
+    const comp = new Set(tok.completed_lines ?? []);
+    const order: number[] = [];
+    if (tok.assigned_line != null && groupIds.has(tok.assigned_line) && !comp.has(tok.assigned_line)) {
+      order.push(tok.assigned_line);
+    }
+    for (const sl of tok.shared_lines ?? []) {
+      if (groupIds.has(sl) && !comp.has(sl) && !order.includes(sl)) {
+        order.push(sl);
+      }
+    }
+    return order;
+  };
+
+  // Allocate single-table parties before multi-table spanning parties so each party sits on its assigned table first
+  const tokensBySpecificity = [...tokens].sort((a, b) => {
+    const lenA = getTokActiveLines(a).length || 99;
+    const lenB = getTokActiveLines(b).length || 99;
+    return lenA - lenB;
+  });
+
+  for (const tok of tokensBySpecificity) {
+    let remaining = getTokenPax(tok);
+    const activeLines = getTokActiveLines(tok);
+    const order = [...activeLines, ...groupTableIds.filter((id) => !activeLines.includes(id))];
+    for (const tid of order) {
+      if (remaining <= 0) break;
+      const used = allocated.get(tid) ?? 0;
+      const room = Math.max(0, getCap(tid) - used);
+      const put = Math.min(remaining, room);
+      if (put > 0) {
+        allocated.set(tid, used + put);
+        remaining -= put;
+      }
+    }
+    // If a party somehow exceeds nominal physical seats on an unjoined table, cap avatars on primary line
+    if (remaining > 0 && order.length > 0) {
+      const fallbackId = order[0];
+      allocated.set(fallbackId, (allocated.get(fallbackId) ?? 0) + remaining);
+    }
+  }
+
+  const seatedPax = tokens.reduce((sum, t) => sum + getTokenPax(t), 0);
+  const tableSeatedPax = Math.min(getCap(tableId), allocated.get(tableId) ?? 0);
+  const spareSeats = Math.max(0, groupCapacity - seatedPax);
+  const isVacant = tokens.length === 0;
+  const isFull = seatedPax >= groupCapacity;
+  const isPartiallyOccupied = seatedPax > 0 && spareSeats > 0;
+  const isShared = tokens.length > 1;
+
+  return {
+    tokens,
+    seatedPax,
+    tableSeatedPax,
+    spareSeats,
+    groupCapacity,
+    groupTableIds,
+    isVacant,
+    isFull,
+    isPartiallyOccupied,
+    isShared,
+  };
+}
+
 export function use3DTableState(
   tables: TableConfig[],
-  allServingTokens: ServingToken[]
+  allServingTokens: ServingToken[],
+  preJoinedGroups: JoinedTableGroup[] = []
 ) {
   // Build tableTokensMap (same logic as DineTableGrid)
   const tableTokensMap = useMemo(() => {
@@ -70,41 +209,25 @@ export function use3DTableState(
     return map;
   }, [allServingTokens]);
 
-  const seatedByTable = useMemo(() => {
-    const capacities = new Map(tables.map((table) => [table.id, table.capacity]));
-    const seated = new Map<number, number>();
-    for (const token of allServingTokens) {
-      const lines = new Set([token.assigned_line, ...(token.shared_lines ?? [])]);
-      let remaining = getTokenPax(token);
-      for (const line of lines) {
-        if (line == null || token.completed_lines?.includes(line) || remaining <= 0) continue;
-        const occupied = seated.get(line) ?? 0;
-        const assigned = Math.min(remaining, Math.max(0, (capacities.get(line) ?? 0) - occupied));
-        seated.set(line, occupied + assigned);
-        remaining -= assigned;
-      }
-    }
-    return seated;
-  }, [tables, allServingTokens]);
-
-  // Compute occupancy for a single table
+  // Compute occupancy for a single table or its joined table group
   const getOccupancy = (tableId: number, capacity: number): TableOccupancy => {
-    const tokens = tableTokensMap.get(tableId) || [];
-    const primaryToken = tokens[0] ?? null;
-    const seatedPax = seatedByTable.get(tableId) ?? 0;
-    const spareSeats = Math.max(0, capacity - seatedPax);
-    const isVacant = tokens.length === 0;
-    const isFull = seatedPax >= capacity;
-    const isPartiallyOccupied = seatedPax > 0 && spareSeats > 0;
-    const isShared = tokens.length > 1;
+    const stats = resolveJoinedGroupStats(
+      tableId,
+      capacity,
+      tables,
+      tableTokensMap,
+      preJoinedGroups
+    );
+    const primaryToken = stats.tokens[0] ?? null;
     const elapsedMins = primaryToken
       ? getElapsedMinutes(primaryToken.served_at)
       : 0;
-    const isLingering = !isVacant && elapsedMins >= 60;
-    const isExtended = !isVacant && elapsedMins >= 45 && elapsedMins < 60;
+    const isLingering = !stats.isVacant && elapsedMins >= 60;
+    const isExtended = !stats.isVacant && elapsedMins >= 45 && elapsedMins < 60;
 
     // Token's active tables (assigned + shared minus completed)
     const tokenTables: number[] = (() => {
+      if (stats.groupTableIds.length > 1) return stats.groupTableIds;
       if (!primaryToken) return [tableId];
       const completed = primaryToken.completed_lines ?? [];
       const list: number[] = [];
@@ -126,13 +249,7 @@ export function use3DTableState(
     const isMerged = tokenTables.length > 1;
 
     return {
-      tokens,
-      seatedPax,
-      spareSeats,
-      isVacant,
-      isFull,
-      isPartiallyOccupied,
-      isShared,
+      ...stats,
       isMerged,
       primaryToken,
       elapsedMins,

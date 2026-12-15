@@ -213,13 +213,16 @@ export default function DineFloor3D({
   } = useFloorLayout(queueId, tables, sharedLayout);
   const isEditorMode = canEditLayout && editing;
 
-  // Table occupancy state (re-uses same logic as DineTableGrid)
+  const floors = layout.floors;
+  const preJoinedGroups = useMemo(() => getPreJoinedGroups(floors, tables), [floors, tables]);
+
+  // Table occupancy state (joined-group aware, matching DineTableGrid)
   const { getOccupancy, vacantTables } = use3DTableState(
     tables,
-    allServingTokens
+    allServingTokens,
+    preJoinedGroups
   );
 
-  const floors = layout.floors;
   const sectionKey = selectedSection.toLowerCase();
   const sectionFloor = floors.find((floor) =>
     floor.id.toLowerCase() === sectionKey || floor.name.toLowerCase() === sectionKey ||
@@ -233,7 +236,6 @@ export default function DineFloor3D({
     (table.section || "Main Dining").toLowerCase() === sectionKey || sectionFloor?.tables.some((item) => item.id === table.id)
   );
   const vacantCount = visibleTables.filter((table) => getOccupancy(table.id, table.capacity).isVacant && !blockedTableIds.has(table.id)).length;
-  const preJoinedGroups = useMemo(() => getPreJoinedGroups(floors, tables), [floors, tables]);
   const selectedJoinedGroup = useMemo(
     () => (selected ? preJoinedGroups.find((g) => g.tableIds.includes(selected.id)) ?? null : null),
     [preJoinedGroups, selected]
@@ -605,7 +607,7 @@ export default function DineFloor3D({
                       </button>
                     </div>
 
-                    {!isReadOnly && (fitSingle || fitShared || fitJoined) && (
+                    {!isReadOnly && (fitSingle || fitShared || fitJoined || vacantTables.length >= 2) && (
                       <div className="flex items-center gap-1.5">
                         {fitSingle ? (
                           <button
@@ -664,6 +666,16 @@ export default function DineFloor3D({
                                 ? "Seating..."
                                 : `Seat at ${fitJoined.tableIds.map((id) => `T${id}`).join(" + ")} (Joined ${fitJoined.totalCapacity}p)`}
                             </span>
+                          </button>
+                        ) : vacantTables.length >= 2 ? (
+                          <button
+                            type="button"
+                            disabled={isPaused}
+                            onClick={() => openOperation(() => onOpenAssignModal(token))}
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600/90 hover:bg-indigo-500 px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-45 cursor-pointer truncate"
+                          >
+                            <Link2 size={12} />
+                            <span>Join Tables to Seat ({pax}p)</span>
                           </button>
                         ) : null}
                       </div>

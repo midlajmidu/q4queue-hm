@@ -77,8 +77,9 @@ export default function DineTableCard({
   // 2. Occupancy & Seating Computations
   const isOccupied = tokens.length > 0;
   const primaryToken = tokens[0] || null;
-  const seatedPax = tokens.reduce((sum, t) => sum + (t.pax_count || 1), 0);
-  const spareSeats = Math.max(0, table.capacity - seatedPax);
+  const seatedPax = table.seatedPax !== undefined ? table.seatedPax : tokens.reduce((sum, t) => sum + (t.pax_count || 1), 0);
+  const spareSeats = table.spareSeats !== undefined ? table.spareSeats : Math.max(0, table.capacity - seatedPax);
+  const effectiveTableCapacity = Math.max(table.capacity, seatedPax + spareSeats);
   const isShared = tokens.length > 1;
   const isPartiallyOccupied = seatedPax > 0 && spareSeats > 0;
 
@@ -284,7 +285,7 @@ export default function DineTableCard({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider">
-                    Shared Table ({tokens.length} Parties · {seatedPax}/{table.capacity}p)
+                    Shared Table ({tokens.length} Parties · {seatedPax}/{effectiveTableCapacity}p)
                   </span>
                   {isPartiallyOccupied && (
                     <span className="text-teal-600 dark:text-teal-400 font-bold text-[10.5px] shrink-0">

@@ -61,6 +61,7 @@ export interface QuickWalkInPayload {
   notes?: string;
   preferences?: string[];
   immediateTableId?: number | null;
+  immediateTableIds?: number[];
 }
 
 /**

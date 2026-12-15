@@ -427,7 +427,7 @@ const DineTable3D = React.memo(function DineTable3D({
   onUpdateTable?: (tableId: number, updates: Partial<FloorTable>) => void;
   onDeleteTable?: (tableId: number) => void;
 }) {
-  const { seatedPax, isVacant, isExtended, isLingering } = occupancy;
+  const { tableSeatedPax, isVacant, isExtended, isLingering } = occupancy;
   const isOccupied = !isVacant;
   const pin = useRef<THREE.Group>(null);
   const rim = useRef<THREE.MeshBasicMaterial>(null);
@@ -628,12 +628,12 @@ const DineTable3D = React.memo(function DineTable3D({
         </>
       )}
 
-      <TableFurniture slots={chairSlots} seated={seatedPax} color={chairColor} isBooth={table.shape === "booth"} />
+      <TableFurniture slots={chairSlots} seated={tableSeatedPax} color={chairColor} isBooth={table.shape === "booth"} />
       <SceneLabel text={`T${table.id}`} position={[0, tableY + 0.045, 0]} size={1.2}
         color={isVacant && !dimmed && !blocked ? "#1e293b" : "#ffffff"} flat />
       {isOccupied && !isEditorMode && !dimmed && (
         <SceneLabel
-          text={`${seatedPax}/${table.capacity}P`}
+          text={`${tableSeatedPax}/${table.capacity}P`}
           position={[0, tableY + 0.048, isRound ? tableD * 0.24 : Math.min(0.45, tableD * 0.28)]}
           size={0.75}
           color="#fde68a"

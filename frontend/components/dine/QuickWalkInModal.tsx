@@ -1,15 +1,18 @@
 "use client";
 
-import React, { useEffect, useId, useRef, useState } from "react";
-import { AlertCircle, Check, X } from "lucide-react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { AlertCircle, Check, Link2, X } from "lucide-react";
 import { EnhancedTableConfig, QuickWalkInPayload, resolveTableStatus } from "@/types/dine";
 import ModalPortal from "@/components/ui/ModalPortal";
 import { getFloorAbbreviation, resolveFloorFullName } from "./floorLabels";
+import type { FloorLayout } from "./hooks/useFloorLayout";
+import { findSuggestedJoinCombo } from "./tableNeighbors";
 
 export interface QuickWalkInModalProps {
   isOpen: boolean;
   onClose: () => void;
   tables: EnhancedTableConfig[];
+  floors?: FloorLayout[];
   initialTableId?: number | null;
   onSubmit: (payload: QuickWalkInPayload) => void | Promise<void>;
   isSubmitting?: boolean;
@@ -27,6 +30,7 @@ export default function QuickWalkInModal({ isOpen, ...props }: QuickWalkInModalP
 function WalkInDialog({
   onClose,
   tables,
+  floors = [],
   initialTableId = null,
   onSubmit,
   isSubmitting = false,
@@ -59,6 +63,11 @@ function WalkInDialog({
 
   const pax = Number(partySize);
   const validPartySize = Number.isInteger(pax) && pax >= 1 && pax <= 50;
+  const vacantTables = useMemo(
+    () => tables.filter((table) => resolveTableStatus(table) === "available"),
+    [tables]
+  );
+
   const fittingTables = validPartySize
     ? tables
         .filter((table) => {
@@ -74,6 +83,21 @@ function WalkInDialog({
           return getRemainingSeats(first) - getRemainingSeats(second);
         })
     : [];
+
+  const joinCombo = useMemo(() => {
+    if (!validPartySize || vacantTables.length < 2) return null;
+    const initialTbl = initialTableId ? vacantTables.find((t) => t.id === initialTableId) : undefined;
+    // Offer a join option when staff opened Walk-in on a smaller table OR no single table fits pax
+    if (initialTbl && initialTbl.capacity < pax) {
+      return findSuggestedJoinCombo(initialTbl, pax, vacantTables, floors);
+    }
+    if (fittingTables.length === 0) {
+      const largest = [...vacantTables].sort((a, b) => b.capacity - a.capacity)[0];
+      return largest ? findSuggestedJoinCombo(largest, pax, vacantTables, floors) : null;
+    }
+    return null;
+  }, [validPartySize, vacantTables, initialTableId, pax, floors, fittingTables.length]);
+
   const selectedTable = tableChoice === null
     ? fittingTables[0]
     : fittingTables.find(table => table.id === tableChoice);
@@ -109,7 +133,7 @@ function WalkInDialog({
     return null;
   };
 
-  const submit = (immediateTableId: number | null) => {
+  const submit = (immediateTableId: number | null, immediateTableIds?: number[]) => {
     if (isSubmitting) return;
     const err = validateFields();
     if (err) {
@@ -122,6 +146,7 @@ function WalkInDialog({
       customerName: customerName.trim() || undefined,
       customerPhone: customerPhone.trim() || undefined,
       immediateTableId,
+      immediateTableIds,
     });
   };
 
@@ -212,6 +237,31 @@ function WalkInDialog({
               <p role="status" className="mb-2 text-right text-xs text-slate-600 dark:text-slate-400">
                 {fittingTables.length} {fittingTables.length === 1 ? "table fits" : "tables fit"}
               </p>
+            )}
+            {joinCombo && (
+              <div className="clear-both mb-3 flex items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50/90 px-3 py-2.5 dark:border-indigo-800 dark:bg-indigo-950/50">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+                    <Link2 size={13} className="shrink-0" />
+                    <span>
+                      Join {joinCombo.tables.map((t) => t.name || `T${t.id}`).join(" + ")} ({joinCombo.totalCapacity} seats)
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-indigo-700 dark:text-indigo-300 mt-0.5">
+                    {initialTableId && vacantTables.find((t) => t.id === initialTableId && t.capacity < pax)
+                      ? `Selected table is too small for ${pax} guests — join neighboring tables to seat immediately.`
+                      : `No single table fits ${pax} guests — combine neighboring tables to seat now.`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => submit(joinCombo.tableIds[0], joinCombo.tableIds)}
+                  className="shrink-0 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {isSubmitting ? "Joining…" : "Join & Seat"}
+                </button>
+              </div>
             )}
             {fittingTables.length > 0 ? (
               <>

@@ -74,6 +74,63 @@ export function getSortedNeighborCandidates<T extends TableConfig>(
 }
 
 /**
+ * Given an anchor table smaller than `neededPax`, finds the closest combination
+ * of vacant same-floor tables (starting with immediate neighbors) whose combined
+ * capacity reaches at least `neededPax`.
+ */
+export function findSuggestedJoinCombo<T extends TableConfig>(
+  anchor: T,
+  neededPax: number,
+  vacantTables: T[],
+  floors: FloorLayout[] = []
+): { tableIds: number[]; tables: T[]; totalCapacity: number } | null {
+  if (neededPax <= anchor.capacity) {
+    return { tableIds: [anchor.id], tables: [anchor], totalCapacity: anchor.capacity };
+  }
+  const sameFloorTableIds = (() => {
+    const fl = floors.find((f) => f.tables.some((t) => t.id === anchor.id));
+    return fl ? new Set(fl.tables.map((t) => t.id)) : null;
+  })();
+
+  const sorted = getSortedNeighborCandidates(anchor.id, vacantTables, floors).filter((c) => {
+    if (sameFloorTableIds) return sameFloorTableIds.has(c.id);
+    if (anchor.section && c.section) {
+      return anchor.section.trim().toLowerCase() === c.section.trim().toLowerCase();
+    }
+    return true;
+  });
+
+  if (sorted.length === 0) return null;
+
+  const shortfall = neededPax - anchor.capacity;
+  // Prefer a single closest neighbor that immediately satisfies the shortfall (e.g. T13 4p + T14 4p for 6p)
+  const singleFit = sorted.find((c) => c.capacity >= shortfall);
+  if (singleFit) {
+    return {
+      tableIds: [anchor.id, singleFit.id],
+      tables: [anchor, singleFit],
+      totalCapacity: anchor.capacity + singleFit.capacity,
+    };
+  }
+
+  // Otherwise accumulate closest neighbors until reaching neededPax (3+ tables merged)
+  const picked: T[] = [];
+  let sum = anchor.capacity;
+  for (const cand of sorted) {
+    picked.push(cand);
+    sum += cand.capacity;
+    if (sum >= neededPax) {
+      return {
+        tableIds: [anchor.id, ...picked.map((p) => p.id)],
+        tables: [anchor, ...picked],
+        totalCapacity: sum,
+      };
+    }
+  }
+  return null;
+}
+
+/**
  * Extracts all distinct connected pre-joined table groups from floor layout or table configs.
  */
 export function getPreJoinedGroups(

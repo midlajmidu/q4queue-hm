@@ -43,6 +43,7 @@ export interface WaitlistPeekDrawerProps {
   tables: EnhancedTableConfig[];
   prefix?: string;
   onSeatParty: (token: WaitingToken, tableId?: number) => void | Promise<void>;
+  onOpenJoinModal?: (token: WaitingToken) => void;
   onPageParty?: (token: WaitingToken) => void | Promise<void>;
   onNoShowParty?: (token: WaitingToken) => void | Promise<void>;
   onOpenWalkInModal?: () => void;
@@ -206,6 +207,7 @@ export default function WaitlistPeekDrawer({
   tables = [],
   prefix = "",
   onSeatParty,
+  onOpenJoinModal,
   onPageParty,
   onNoShowParty,
   onOpenWalkInModal,
@@ -737,13 +739,13 @@ export default function WaitlistPeekDrawer({
                               key={t.id}
                               type="button"
                               onClick={() => handleSeatParty(token, t.id)}
-                              disabled={isSeatingThis || isReadOnly || (isSharedTable && !isFit)}
+                              disabled={isSeatingThis || isReadOnly || !isFit}
                               className={`w-full p-2 rounded-lg text-left text-xs font-medium flex items-center justify-between transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                                 isFit
                                   ? isSharedTable
                                     ? "bg-teal-50/70 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 hover:border-teal-500 text-slate-800 dark:text-slate-200"
                                     : "bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 hover:border-emerald-500 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/30 text-slate-800 dark:text-slate-200"
-                                  : "bg-white/50 dark:bg-slate-900/50 border border-slate-200/50 dark:border-slate-800 opacity-60 hover:opacity-100 text-slate-500"
+                                  : "bg-white/50 dark:bg-slate-900/50 border border-slate-200/50 dark:border-slate-800 opacity-50 text-slate-500"
                               }`}
                             >
                               <div className="flex items-center gap-2 min-w-0">
@@ -800,6 +802,16 @@ export default function WaitlistPeekDrawer({
                             ? `Share ${bestTable.name || `T${bestTable.id}`} (${bestTable.spareSeats} left)`
                             : `Seat at ${bestTable.name || `T${bestTable.id}`} (${bestTable.capacity}p)`}
                         </span>
+                      </button>
+                    ) : !bestTable && onOpenJoinModal && vacantTables.length >= 2 ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenJoinModal(token)}
+                        disabled={isSeatingThis || isLoading || isReadOnly}
+                        className="flex-1 h-[38px] min-h-[38px] py-1.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <span>Join Tables to Seat ({pax}p)</span>
+                        <ChevronRight size={13} />
                       </button>
                     ) : (
                       <button
