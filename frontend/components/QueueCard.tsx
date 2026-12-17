@@ -318,6 +318,7 @@ const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBr
     };
 
     return (
+        <>
         <div 
             onClick={handleCardClick}
             className={`bg-white dark:bg-slate-900 rounded-2xl border ${
@@ -533,8 +534,9 @@ const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBr
                     </Link>
                 </div>
             </div>
+        </div>
 
-            {/* ── Modals ── */}
+            {/* ── Modals (rendered outside clickable card to prevent click-through navigation) ── */}
             <ConfirmModal
                 isOpen={showDeleteConfirm}
                 title="Delete Queue"
@@ -655,7 +657,7 @@ const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBr
                     </ModalPortal>
                 )}
             </AnimatePresence>
-        </div>
+        </>
     );
 });
 
