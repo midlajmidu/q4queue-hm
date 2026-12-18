@@ -115,22 +115,6 @@ export function NowServingDineTable({
         return [];
     }, [allServingTokens, serving, assignedLine, customerName, servingPax, recentTokens]);
 
-    // Detect if venue has multiple distinct floors configured in table_config or floor_layout
-    const hasMultipleFloors = useMemo(() => {
-        const distinct = new Set<string>();
-        if (floors.length > 1) {
-            return true;
-        }
-        if (Array.isArray(tableConfig) && tableConfig.length > 0) {
-            for (const tbl of tableConfig) {
-                if (tbl.section && tbl.section.trim()) {
-                    distinct.add(resolveFloorFullName(tbl.section, floors).toLowerCase());
-                }
-            }
-        }
-        return distinct.size > 1;
-    }, [tableConfig, floors]);
-
     const getTableNo = (
         line: number | string | null | undefined,
         sharedLines?: number[],
@@ -168,7 +152,7 @@ export function NowServingDineTable({
         const tbl = tableConfig.find((t) => String(t.id) === String(line));
         const floorFromLayout = floors.find((f) => f.tables?.some((t) => String(t.id) === String(line)));
         const sectionKey = tbl?.section || floorFromLayout?.id;
-        if (!sectionKey) return "Ground Floor";
+        if (!sectionKey) return "Ground Floor (GF)";
         return `${resolveFloorFullName(sectionKey, floors)} (${getFloorAbbreviation(sectionKey, floors)})`;
     };
 
@@ -185,38 +169,100 @@ export function NowServingDineTable({
     // ─────────────────────────────────────────────────────────────────────────
     if (isMobile) {
         return (
-            <div className={`rounded-xl border overflow-hidden ${isDark ? "border-slate-700 bg-slate-900" : "border-slate-300 bg-white shadow-sm"}`}>
-                <div className="grid grid-cols-12 bg-[#0a4b68] text-white text-[10px] font-extrabold uppercase tracking-wider px-3 py-2.5">
-                    <div className="col-span-3">Table No</div>
-                    <div className={hasMultipleFloors ? "col-span-5" : "col-span-7"}>Table Assigned</div>
-                    {hasMultipleFloors && <div className="col-span-2 text-center">Floor</div>}
-                    <div className="col-span-2 text-right">Pax</div>
+            <div
+                className={`rounded-2xl border overflow-hidden p-2 ${
+                    isDark
+                        ? "border-[#232A45] bg-[#12172B] shadow-xl"
+                        : "border-[#E6E4F8] bg-white shadow-[0_6px_24px_rgba(81,59,250,0.06)]"
+                }`}
+            >
+                <div
+                    className={`grid grid-cols-12 rounded-t-xl text-[10px] font-bold uppercase tracking-[0.08em] ${
+                        isDark
+                            ? "bg-[#1A1F3A] text-slate-400 border-b border-[#282F52]"
+                            : "bg-[#F0EEFF] text-[#71809F] border-b border-[#E3DFFC]"
+                    }`}
+                >
+                    <div className="col-span-3 px-2.5 py-2.5 truncate">Table No</div>
+                    <div
+                        className={`col-span-4 px-2.5 py-2.5 border-l truncate ${
+                            isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
+                        }`}
+                    >
+                        Assigned
+                    </div>
+                    <div
+                        className={`col-span-3 px-2 py-2.5 border-l truncate ${
+                            isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
+                        }`}
+                    >
+                        Floor
+                    </div>
+                    <div
+                        className={`col-span-2 px-2 py-2.5 border-l text-center ${
+                            isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
+                        }`}
+                    >
+                        Pax
+                    </div>
                 </div>
                 {dineTokens.length === 0 ? (
-                    <div className="px-4 py-8 text-center text-xs text-slate-500">
+                    <div
+                        className={`px-4 py-8 text-center text-xs font-medium ${
+                            isDark ? "text-slate-400" : "text-[#71809F]"
+                        }`}
+                    >
                         No tables assigned yet
                     </div>
                 ) : (
-                    <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                    <div className={`divide-y ${isDark ? "divide-[#232A45]" : "divide-[#ECEEF7]"}`}>
                         {dineTokens.map((token: any, idx: number) => {
                             const pax = resolveDisplayPax(token);
-                            const mobileFloorKey = tableConfig.find((t) => String(t.id) === String(token.assigned_line))?.section
-                                || floors.find((f) => f.tables?.some((t) => String(t.id) === String(token.assigned_line)))?.id;
+                            const mobileFloorKey =
+                                tableConfig.find((t) => String(t.id) === String(token.assigned_line))?.section ||
+                                floors.find((f) => f.tables?.some((t) => String(t.id) === String(token.assigned_line)))?.id;
+                            const floorShort = mobileFloorKey ? getFloorAbbreviation(mobileFloorKey, floors) : "GF";
                             return (
-                                <div key={token.id || idx} className="grid grid-cols-12 items-center text-xs">
-                                    <div className="col-span-3 bg-[#0277bd] text-white font-black px-3 py-3 truncate">
-                                        {getTableNo(token.assigned_line, token.shared_lines, token.completed_lines)}
+                                <div key={token.id || idx} className="grid grid-cols-12 items-stretch text-xs">
+                                    <div
+                                        className={`col-span-3 px-2.5 py-3 flex items-center font-extrabold tracking-tight tabular-nums truncate border-b-[2px] ${
+                                            isDark
+                                                ? "bg-[#191D38] text-white border-[#12172B]"
+                                                : "bg-[#F0EEFF] text-[#151B35] border-white"
+                                        }`}
+                                    >
+                                        <span className="truncate">
+                                            {getTableNo(token.assigned_line, token.shared_lines, token.completed_lines)}
+                                        </span>
                                     </div>
-                                    <div className={`${hasMultipleFloors ? "col-span-5" : "col-span-7"} px-3 py-3 font-bold truncate ${isDark ? "text-white" : "text-slate-900"}`}>
-                                        {getAssignedLabel(token)}
+                                    <div
+                                        className={`col-span-4 px-2.5 py-3 flex items-center font-extrabold uppercase truncate border-l ${
+                                            isDark ? "border-[#232A45] text-white" : "border-[#ECEEF7] text-[#151B35]"
+                                        }`}
+                                    >
+                                        <span className="truncate">{getAssignedLabel(token)}</span>
                                     </div>
-                                    {hasMultipleFloors && (
-                                        <div className="col-span-2 px-1 py-3 text-center text-[11px] font-bold text-slate-600 dark:text-slate-300 truncate">
-                                            {getFloorAbbreviation(mobileFloorKey, floors)}
-                                        </div>
-                                    )}
-                                    <div className="col-span-2 bg-[#0277bd] text-[#fde047] font-black px-3 py-3 text-right tabular-nums">
-                                        {pax ?? "—"}
+                                    <div
+                                        className={`col-span-3 px-2 py-3 flex items-center font-semibold truncate border-l ${
+                                            isDark ? "border-[#232A45] text-slate-300" : "border-[#ECEEF7] text-[#151B35]"
+                                        }`}
+                                    >
+                                        <span className="truncate">{floorShort}</span>
+                                    </div>
+                                    <div
+                                        className={`col-span-2 px-1.5 py-2.5 flex items-center justify-center border-l ${
+                                            isDark ? "border-[#232A45]" : "border-[#ECEEF7]"
+                                        }`}
+                                    >
+                                        <span
+                                            className={`inline-flex min-w-[34px] items-center justify-center rounded-full px-2.5 py-1 text-xs font-extrabold tabular-nums ${
+                                                isDark
+                                                    ? "bg-[#513BFA]/20 text-[#A78BFA] border border-[#513BFA]/30"
+                                                    : "bg-[#F0EEFF] text-[#513BFA]"
+                                            }`}
+                                        >
+                                            {pax ?? "—"}
+                                        </span>
                                     </div>
                                 </div>
                             );
@@ -228,28 +274,46 @@ export function NowServingDineTable({
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // DESKTOP TV DISPLAY (Clean Reference-Inspired Tabular Board)
+    // DESKTOP TV DISPLAY (Modern Q4Queue Lavender & White Dashboard Board)
     // ─────────────────────────────────────────────────────────────────────────
     return (
         <div
-            className={`flex-1 flex flex-col overflow-hidden rounded-2xl border-2 ${
-                isDark ? "border-slate-700 bg-slate-950" : "border-[#0a4b68] bg-white"
-            } shadow-xl`}
+            className={`flex-1 flex flex-col min-h-0 overflow-hidden rounded-[20px] border p-2.5 lg:p-3.5 transition-colors duration-300 ${
+                isDark
+                    ? "border-[#232A45] bg-[#12172B] shadow-2xl"
+                    : "border-[#E6E4F8] bg-white shadow-[0_8px_32px_rgba(81,59,250,0.06)]"
+            }`}
         >
             {/* Column Header Bar */}
-            <div className="grid grid-cols-12 shrink-0 bg-[#0a4b68] text-white text-sm lg:text-base font-black uppercase tracking-wider border-b-2 border-[#083c54] select-none">
-                <div className="col-span-2 px-5 py-3.5 bg-[#026aa7] border-r border-white/15">
+            <div
+                className={`grid grid-cols-12 shrink-0 rounded-t-[14px] overflow-hidden border-b text-xs lg:text-sm xl:text-[15px] font-bold uppercase tracking-[0.08em] select-none ${
+                    isDark
+                        ? "bg-[#1A1F3A] text-slate-400 border-[#282F52]"
+                        : "bg-[#F0EEFF] text-[#71809F] border-[#E3DFFC]"
+                }`}
+            >
+                <div className="col-span-2 px-5 lg:px-7 py-3.5 lg:py-4 flex items-center">
                     Table No
                 </div>
-                <div className={`${hasMultipleFloors ? "col-span-5" : "col-span-8"} px-6 py-3.5 border-r border-white/15`}>
+                <div
+                    className={`col-span-5 px-6 lg:px-8 py-3.5 lg:py-4 flex items-center border-l ${
+                        isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
+                    }`}
+                >
                     Table Assigned
                 </div>
-                {hasMultipleFloors && (
-                    <div className="col-span-3 px-5 py-3.5 bg-[#026aa7] border-r border-white/15">
-                        Floor Name
-                    </div>
-                )}
-                <div className="col-span-2 px-5 py-3.5 bg-[#026aa7] text-center">
+                <div
+                    className={`col-span-3 px-6 lg:px-7 py-3.5 lg:py-4 flex items-center border-l ${
+                        isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
+                    }`}
+                >
+                    Floor Name
+                </div>
+                <div
+                    className={`col-span-2 px-4 lg:px-6 py-3.5 lg:py-4 flex items-center justify-center border-l ${
+                        isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
+                    }`}
+                >
                     Pax
                 </div>
             </div>
@@ -257,60 +321,119 @@ export function NowServingDineTable({
             {/* Data Rows */}
             {dineTokens.length === 0 ? (
                 <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
-                    <p className={`text-2xl lg:text-3xl font-bold ${isDark ? "text-slate-300" : "text-slate-700"}`}>
+                    <div
+                        className={`w-16 h-16 rounded-2xl flex items-center justify-center mb-4 ${
+                            isDark
+                                ? "bg-[#513BFA]/15 text-[#A78BFA] border border-[#513BFA]/30"
+                                : "bg-[#F0EEFF] text-[#513BFA]"
+                        }`}
+                    >
+                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2" />
+                            <path d="M7 2v20" />
+                            <path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7" />
+                        </svg>
+                    </div>
+                    <p
+                        className={`font-[family-name:var(--font-display)] text-2xl lg:text-3xl font-bold ${
+                            isDark ? "text-white" : "text-[#151B35]"
+                        }`}
+                    >
                         Waiting for Table Assignments
                     </p>
-                    <p className="text-sm lg:text-base text-slate-400 mt-2">
+                    <p
+                        className={`text-sm lg:text-base mt-2 ${
+                            isDark ? "text-slate-400" : "text-[#71809F]"
+                        }`}
+                    >
                         Assigned tables will appear automatically on this screen.
                     </p>
                 </div>
             ) : (
-                <div className="flex-1 overflow-y-auto hide-scrollbar divide-y-2 divide-slate-200 dark:divide-slate-800">
+                <div className="flex-1 min-h-0 overflow-y-auto hide-scrollbar flex flex-col">
                     {dineTokens.map((token: any, index: number) => {
                         const tableNo = getTableNo(token.assigned_line, token.shared_lines, token.completed_lines);
                         const assignedText = getAssignedLabel(token);
                         const floorText = getFloorLabel(token.assigned_line);
                         const pax = resolveDisplayPax(token);
-                        const isEven = index % 2 === 0;
+                        const isLast = index === dineTokens.length - 1;
 
                         return (
                             <div
                                 key={token.id || `${token.token_number}-${index}`}
-                                className="grid grid-cols-12 items-stretch min-h-[76px] lg:min-h-[88px]"
+                                className={`grid grid-cols-12 items-stretch min-h-[76px] lg:min-h-[92px] flex-1 max-h-[126px] ${
+                                    !isLast
+                                        ? isDark
+                                            ? "border-b border-[#232A45]"
+                                            : "border-b border-[#ECEEF7]"
+                                        : ""
+                                }`}
                             >
                                 {/* 1. Table No */}
-                                <div className="col-span-2 px-5 py-4 bg-[#0277bd] text-white flex items-center border-r border-white/15">
-                                    <span className="text-2xl lg:text-4xl font-black tracking-tight tabular-nums truncate">
+                                <div
+                                    className={`col-span-2 px-5 lg:px-7 py-4 flex items-center transition-colors ${
+                                        isLast ? "rounded-bl-[14px]" : isDark ? "border-b-[3px] border-[#12172B]" : "border-b-[3px] border-white"
+                                    } ${
+                                        isDark
+                                            ? "bg-[#191D38] text-white"
+                                            : "bg-[#F0EEFF] text-[#151B35]"
+                                    }`}
+                                >
+                                    <span className="font-[family-name:var(--font-display)] text-2xl lg:text-4xl xl:text-[2.5rem] font-extrabold tracking-tight tabular-nums truncate">
                                         {tableNo}
                                     </span>
                                 </div>
 
                                 {/* 2. Table Assigned */}
                                 <div
-                                    className={`${hasMultipleFloors ? "col-span-5" : "col-span-8"} px-6 py-4 flex items-center border-r ${
+                                    className={`col-span-5 px-6 lg:px-8 py-4 flex items-center border-l ${
                                         isDark
-                                            ? `${isEven ? "bg-slate-900" : "bg-slate-900/70"} border-slate-800 text-white`
-                                            : `${isEven ? "bg-white" : "bg-slate-50"} border-slate-200 text-slate-900`
+                                            ? "bg-[#12172B] border-[#232A45] text-white"
+                                            : "bg-white border-[#ECEEF7] text-[#151B35]"
                                     }`}
                                 >
-                                    <span className="text-2xl lg:text-4xl font-black tracking-tight truncate uppercase">
+                                    <span className="font-[family-name:var(--font-display)] text-2xl lg:text-4xl xl:text-[2.5rem] font-extrabold tracking-tight truncate uppercase">
                                         {assignedText}
                                     </span>
                                 </div>
 
-                                {/* 3. Floor Name (only when multiple floors exist) */}
-                                {hasMultipleFloors && (
-                                    <div className="col-span-3 px-5 py-4 bg-[#0277bd] text-white flex items-center border-r border-white/15">
-                                        <span className="text-xl lg:text-2xl font-extrabold truncate">
-                                            {floorText}
-                                        </span>
-                                    </div>
-                                )}
+                                {/* 3. Floor Name */}
+                                <div
+                                    className={`col-span-3 px-6 lg:px-7 py-4 flex items-center border-l ${
+                                        isDark
+                                            ? "bg-[#12172B] border-[#232A45] text-slate-200"
+                                            : "bg-white border-[#ECEEF7] text-[#151B35]"
+                                    }`}
+                                >
+                                    <span className="text-lg lg:text-2xl xl:text-[1.6rem] font-bold tracking-tight truncate">
+                                        {floorText}
+                                    </span>
+                                </div>
 
                                 {/* 4. Pax */}
-                                <div className="col-span-2 px-5 py-4 bg-[#0277bd] text-[#fde047] flex items-center justify-center">
-                                    <span className="text-3xl lg:text-5xl font-black tabular-nums">
-                                        {pax ?? "—"}
+                                <div
+                                    className={`col-span-2 px-4 lg:px-6 py-4 flex items-center justify-center border-l ${
+                                        isLast ? "rounded-br-[14px]" : ""
+                                    } ${
+                                        isDark
+                                            ? "bg-[#12172B] border-[#232A45]"
+                                            : "bg-white border-[#ECEEF7]"
+                                    }`}
+                                >
+                                    <span
+                                        className={`inline-flex min-w-[92px] lg:min-w-[140px] xl:min-w-[164px] items-center justify-center rounded-full px-6 lg:px-8 py-2 lg:py-2.5 ${
+                                            isDark
+                                                ? "bg-[#513BFA]/20 border border-[#513BFA]/30"
+                                                : "bg-[#F0EEFF]"
+                                        }`}
+                                    >
+                                        <span
+                                            className={`font-[family-name:var(--font-display)] text-2xl lg:text-4xl xl:text-[2.5rem] font-extrabold tabular-nums leading-none ${
+                                                isDark ? "text-[#A78BFA]" : "text-[#513BFA]"
+                                            }`}
+                                        >
+                                            {pax ?? "—"}
+                                        </span>
                                     </span>
                                 </div>
                             </div>
