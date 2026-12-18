@@ -10,6 +10,7 @@ import {
 } from "@/types/dine";
 import { ServingToken } from "@/types/api";
 import { getFloorAbbreviation, resolveFloorFullName } from "./floorLabels";
+import { assignGroupColors, getTokenKey, PARTY_GROUP_COLORS } from "./hooks/use3DTableState";
 import {
   Clock,
   Check,
@@ -92,6 +93,7 @@ export default function DineTableCard({
 
   const tableName = table.name || `Table ${table.id}`;
   const isUnpaid = primaryToken?.payment_status === "unpaid" || tokens.some(t => t.payment_status === "unpaid");
+  const tokenColorMap = React.useMemo(() => assignGroupColors(tokens), [tokens]);
 
   return (
     <div
@@ -294,12 +296,19 @@ export default function DineTableCard({
                   )}
                 </div>
                 <div className="space-y-1 max-h-[82px] overflow-y-auto pr-0.5">
-                  {tokens.map((tok) => (
+                  {tokens.map((tok) => {
+                    const partyColor = tokenColorMap[getTokenKey(tok)] || PARTY_GROUP_COLORS[0];
+                    return (
                     <div
                       key={tok.id || tok.token_number}
                       className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 text-[11px]"
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: partyColor }}
+                          aria-hidden="true"
+                        />
                         <span className="font-mono font-black text-indigo-600 dark:text-indigo-400 shrink-0">
                           #{prefix}{tok.token_number}
                         </span>
@@ -320,7 +329,8 @@ export default function DineTableCard({
                         {tok.payment_status === "paid" ? "Paid" : "Pending"}
                       </span>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             ) : (

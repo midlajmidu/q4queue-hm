@@ -47,7 +47,7 @@ import ServerRotationBar from "./ServerRotationBar";
 import DineFloatingViewToggle from "./DineFloatingViewToggle";
 import ModalPortal from "@/components/ui/ModalPortal";
 import { useSmartSeatingMatcher } from "./hooks/useSmartSeatingMatcher";
-import { resolveJoinedGroupStats } from "./hooks/use3DTableState";
+import { resolveJoinedGroupStats, assignGroupColors, getTokenKey, PARTY_GROUP_COLORS } from "./hooks/use3DTableState";
 import { reconcileTables, createEmptyFloor, parseLayout, readLegacyFloorLayout, type RestaurantLayout } from "./hooks/useFloorLayout";
 import { generateFloorId, getFloorAbbreviation, resolveFloorFullName, formatDisplayPhone } from "./floorLabels";
 import { findSuggestedJoinCombo, getSortedNeighborCandidates, getPreJoinedGroups, type JoinedTableGroup } from "./tableNeighbors";
@@ -2072,10 +2072,13 @@ export default function DineTableGrid({
                             </div>
 
                             <div className="space-y-2.5 max-h-72 overflow-y-auto mb-4 pr-0.5">
-                                {freeSharedConfirm.tokens.map((tok) => {
+                                {(() => {
+                                    const freeColors = assignGroupColors(freeSharedConfirm.tokens);
+                                    return freeSharedConfirm.tokens.map((tok) => {
                                     const phoneText = formatDisplayPhone(tok.customer_phone);
                                     const minsSeated = tok.served_at ? getElapsedMinutes(tok.served_at) : 0;
                                     const isPaid = tok.payment_status === "paid";
+                                    const partyColor = freeColors[getTokenKey(tok)] || PARTY_GROUP_COLORS[0];
                                     return (
                                         <div
                                             key={tok.id || tok.token_number}
@@ -2083,7 +2086,15 @@ export default function DineTableGrid({
                                         >
                                             <div className="min-w-0 flex-1">
                                                 <div className="flex items-center gap-1.5 flex-wrap">
-                                                    <span className="font-mono text-xs font-black text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950 px-2 py-0.5 rounded-md">
+                                                    <span
+                                                        className="inline-flex items-center gap-1.5 font-mono text-xs font-black text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950 px-2 py-0.5 rounded-md"
+                                                        style={{ borderLeft: `3px solid ${partyColor}` }}
+                                                    >
+                                                        <span
+                                                            className="w-2 h-2 rounded-full shrink-0"
+                                                            style={{ backgroundColor: partyColor }}
+                                                            aria-hidden="true"
+                                                        />
                                                         #{prefix}{tok.token_number}
                                                     </span>
                                                     <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
@@ -2132,7 +2143,8 @@ export default function DineTableGrid({
                                             </button>
                                         </div>
                                     );
-                                })}
+                                });
+                                })()}
                             </div>
 
                             <div className="flex flex-col gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -2199,11 +2211,14 @@ export default function DineTableGrid({
                             </div>
 
                             <div className="space-y-2.5 max-h-72 overflow-y-auto mb-4 pr-0.5">
-                                {paymentPickerModal.tokens.map((tok) => {
+                                {(() => {
+                                    const payColors = assignGroupColors(paymentPickerModal.tokens);
+                                    return paymentPickerModal.tokens.map((tok) => {
                                     const isPaid = tok.payment_status === "paid";
                                     const isBusy = updatingPaymentTokenId === tok.id;
                                     const phoneText = formatDisplayPhone(tok.customer_phone);
                                     const minsSeated = tok.served_at ? getElapsedMinutes(tok.served_at) : 0;
+                                    const partyColor = payColors[getTokenKey(tok)] || PARTY_GROUP_COLORS[0];
                                     return (
                                         <div
                                             key={tok.id || tok.token_number}
@@ -2211,7 +2226,15 @@ export default function DineTableGrid({
                                         >
                                             <div className="min-w-0 flex-1">
                                                 <div className="flex items-center gap-1.5 flex-wrap">
-                                                    <span className="font-mono text-xs font-black text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950 px-2 py-0.5 rounded-md">
+                                                    <span
+                                                        className="inline-flex items-center gap-1.5 font-mono text-xs font-black text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950 px-2 py-0.5 rounded-md"
+                                                        style={{ borderLeft: `3px solid ${partyColor}` }}
+                                                    >
+                                                        <span
+                                                            className="w-2 h-2 rounded-full shrink-0"
+                                                            style={{ backgroundColor: partyColor }}
+                                                            aria-hidden="true"
+                                                        />
                                                         #{prefix}{tok.token_number}
                                                     </span>
                                                     <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
@@ -2275,7 +2298,8 @@ export default function DineTableGrid({
                                             </button>
                                         </div>
                                     );
-                                })}
+                                });
+                                })()}
                             </div>
 
                             <button

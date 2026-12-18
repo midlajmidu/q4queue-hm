@@ -184,12 +184,15 @@ function FurnitureInstances({ count, matrices, offset, color, children }: {
   </instancedMesh>;
 }
 
-function TableFurniture({ slots, seated, color, isBooth = false }: {
+function TableFurniture({ slots, seated, seatColors, dimmed = false, color, isBooth = false }: {
   slots: ReturnType<typeof getChairSlots>;
   seated: number;
+  seatColors?: string[];
+  dimmed?: boolean;
   color: string;
   isBooth?: boolean;
 }) {
+  const invalidate = useThree(state => state.invalidate);
   const matrices = useMemo(() => {
     const transform = new THREE.Object3D();
     return slots.map(({ position, rotation }) => {
@@ -200,37 +203,50 @@ function TableFurniture({ slots, seated, color, isBooth = false }: {
     });
   }, [slots]);
 
-  const parts = [
-    ...(isBooth
-      ? []
-      : [
-          { at: [0, 0.45, 0], size: [0.52, 0.14, 0.52], color, occupied: false, kind: "seat" as const },
-          { at: [0, 0.78, -0.24], size: [0.5, 0.6, 0.13], color, occupied: false, kind: "back" as const },
-          { at: [0, 0.22, 0], size: [0.1, 0.44, 0.1], color: "#292531", occupied: false, kind: "leg" as const },
-        ]),
-    // High-contrast vivid guest figures so seated parties are immediately distinguishable across the floor
-    { at: [0, 0.72, 0.04], size: [0.28, 0.42, 0.23], color: "#f97316", occupied: true, kind: "torso" as const },
-    { at: [0, 1.07, 0.04], size: [0.25, 0.25, 0.25], color: "#fde68a", occupied: true, kind: "head" as const },
-  ];
+  const chairParts = isBooth
+    ? []
+    : [
+        { at: [0, 0.45, 0], size: [0.52, 0.14, 0.52], color, kind: "seat" as const },
+        { at: [0, 0.78, -0.24], size: [0.5, 0.6, 0.13], color, kind: "back" as const },
+        { at: [0, 0.22, 0], size: [0.1, 0.44, 0.1], color: "#292531", kind: "leg" as const },
+      ];
+
+  const guestCount = Math.min(seated, slots.length);
+  const seatColorSignature = seatColors?.join(",") ?? "";
+
+  React.useLayoutEffect(() => {
+    invalidate();
+  }, [guestCount, seatColorSignature, dimmed, invalidate]);
 
   return (
     <>
-      {parts.map(({ at, size, color: tone, occupied, kind }, index) => {
-        const count = occupied ? Math.min(seated, slots.length) : slots.length;
+      {chairParts.map(({ at, size, color: tone, kind }, index) => {
+        const count = slots.length;
         if (!count) return null;
         const offset = new THREE.Matrix4().makeTranslation(at[0], at[1], at[2]);
         if (kind === "back") offset.multiply(new THREE.Matrix4().makeRotationX(-0.13));
-        if (kind === "torso") offset.scale(new THREE.Vector3(0.22, 0.27, 0.16));
         return (
           <FurnitureInstances key={`${kind}-${index}`} count={count} matrices={matrices} offset={offset} color={tone}>
-            {kind === "torso" ? (
-              <sphereGeometry args={[1, 14, 10]} />
-            ) : kind === "head" ? (
-              <sphereGeometry args={[0.135, 10, 8]} />
-            ) : (
-              <boxGeometry args={[size[0], size[1], size[2]]} />
-            )}
+            <boxGeometry args={[size[0], size[1], size[2]]} />
           </FurnitureInstances>
+        );
+      })}
+      {/* Per-seat party avatars so each customer group keeps its own distinct color across normal & joined tables */}
+      {Array.from({ length: guestCount }, (_, i) => {
+        const slot = slots[i];
+        const torsoColor = dimmed ? "#524d5c" : (seatColors?.[i] || "#f97316");
+        const headColor = dimmed ? "#8f8575" : "#fde68a";
+        return (
+          <group key={`guest-${i}`} position={slot.position} rotation={[0, slot.rotation, 0]}>
+            <mesh position={[0, 0.72, 0.04]} scale={[0.23, 0.27, 0.17]}>
+              <sphereGeometry args={[1, 14, 10]} />
+              <meshStandardMaterial color={torsoColor} roughness={0.68} />
+            </mesh>
+            <mesh position={[0, 1.07, 0.04]}>
+              <sphereGeometry args={[0.135, 10, 8]} />
+              <meshStandardMaterial color={headColor} roughness={0.72} />
+            </mesh>
+          </group>
         );
       })}
     </>
@@ -427,7 +443,7 @@ const DineTable3D = React.memo(function DineTable3D({
   onUpdateTable?: (tableId: number, updates: Partial<FloorTable>) => void;
   onDeleteTable?: (tableId: number) => void;
 }) {
-  const { tableSeatedPax, isVacant, isExtended, isLingering } = occupancy;
+  const { tableSeatedPax, seatColors, isVacant, isExtended, isLingering } = occupancy;
   const isOccupied = !isVacant;
   const pin = useRef<THREE.Group>(null);
   const rim = useRef<THREE.MeshBasicMaterial>(null);
@@ -628,7 +644,7 @@ const DineTable3D = React.memo(function DineTable3D({
         </>
       )}
 
-      <TableFurniture slots={chairSlots} seated={tableSeatedPax} color={chairColor} isBooth={table.shape === "booth"} />
+      <TableFurniture slots={chairSlots} seated={tableSeatedPax} seatColors={seatColors} dimmed={dimmed} color={chairColor} isBooth={table.shape === "booth"} />
       <SceneLabel text={`T${table.id}`} position={[0, tableY + 0.045, 0]} size={1.2}
         color={isVacant && !dimmed && !blocked ? "#1e293b" : "#ffffff"} flat />
       {isOccupied && !isEditorMode && !dimmed && (

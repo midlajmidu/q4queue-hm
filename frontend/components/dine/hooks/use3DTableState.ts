@@ -4,10 +4,58 @@ import { useMemo } from "react";
 import { ServingToken, WaitingToken, TableConfig } from "@/types/api";
 import type { JoinedTableGroup } from "../tableNeighbors";
 
+export const PARTY_GROUP_COLORS = [
+  "#f97316", // 0: Vivid Orange
+  "#06b6d4", // 1: Vivid Cyan
+  "#eab308", // 2: Bright Gold
+  "#22c55e", // 3: Bright Green
+  "#d946ef", // 4: Vivid Magenta
+  "#38bdf8", // 5: Sky Blue
+  "#a3e635", // 6: Bright Lime
+  "#f472b6", // 7: Light Pink
+] as const;
+
+export function getTokenKey(token: Pick<ServingToken, "id" | "token_number">): string {
+  return String(token.id || token.token_number);
+}
+
+/**
+ * Deterministically assigns distinct high-contrast colors to each seated party
+ * in a table or joined-table group so separate groups never share a color.
+ */
+export function assignGroupColors(tokens: ServingToken[]): Record<string, string> {
+  const sorted = [...tokens].sort((a, b) => {
+    const tA = a.served_at ? new Date(a.served_at).getTime() : 0;
+    const tB = b.served_at ? new Date(b.served_at).getTime() : 0;
+    if (tA !== tB) return tA - tB;
+    const numDiff = (a.token_number ?? 0) - (b.token_number ?? 0);
+    if (numDiff !== 0) return numDiff;
+    return getTokenKey(a).localeCompare(getTokenKey(b));
+  });
+
+  const usedIndices = new Set<number>();
+  const colorMap: Record<string, string> = {};
+  for (const tok of sorted) {
+    const key = getTokenKey(tok);
+    const rawNum = Number.isFinite(tok.token_number) ? Math.abs(Math.floor(tok.token_number)) : 0;
+    let colorIdx = rawNum % PARTY_GROUP_COLORS.length;
+    if (usedIndices.size < PARTY_GROUP_COLORS.length) {
+      while (usedIndices.has(colorIdx)) {
+        colorIdx = (colorIdx + 1) % PARTY_GROUP_COLORS.length;
+      }
+    }
+    usedIndices.add(colorIdx);
+    colorMap[key] = PARTY_GROUP_COLORS[colorIdx];
+  }
+  return colorMap;
+}
+
 export interface TableOccupancy {
   tokens: ServingToken[];
   seatedPax: number;
   tableSeatedPax: number;
+  seatColors: string[];
+  tokenColors: Record<string, string>;
   spareSeats: number;
   groupCapacity: number;
   groupTableIds: number[];
@@ -112,7 +160,9 @@ export function resolveJoinedGroupStats(
     const found = tables.find((t) => t.id === id);
     return found ? found.capacity : id === tableId ? capacity : 0;
   };
+  const tokenColors = assignGroupColors(tokens);
   const allocated = new Map<number, number>(groupTableIds.map((id) => [id, 0]));
+  const allocatedColors = new Map<number, string[]>(groupTableIds.map((id) => [id, []]));
   const getTokActiveLines = (tok: ServingToken): number[] => {
     const comp = new Set(tok.completed_lines ?? []);
     const order: number[] = [];
@@ -136,6 +186,7 @@ export function resolveJoinedGroupStats(
 
   for (const tok of tokensBySpecificity) {
     let remaining = getTokenPax(tok);
+    const partyColor = tokenColors[getTokenKey(tok)] || PARTY_GROUP_COLORS[0];
     const activeLines = getTokActiveLines(tok);
     const order = [...activeLines, ...groupTableIds.filter((id) => !activeLines.includes(id))];
     for (const tid of order) {
@@ -145,6 +196,9 @@ export function resolveJoinedGroupStats(
       const put = Math.min(remaining, room);
       if (put > 0) {
         allocated.set(tid, used + put);
+        const list = allocatedColors.get(tid) ?? [];
+        for (let k = 0; k < put; k++) list.push(partyColor);
+        allocatedColors.set(tid, list);
         remaining -= put;
       }
     }
@@ -152,11 +206,16 @@ export function resolveJoinedGroupStats(
     if (remaining > 0 && order.length > 0) {
       const fallbackId = order[0];
       allocated.set(fallbackId, (allocated.get(fallbackId) ?? 0) + remaining);
+      const list = allocatedColors.get(fallbackId) ?? [];
+      for (let k = 0; k < remaining; k++) list.push(partyColor);
+      allocatedColors.set(fallbackId, list);
     }
   }
 
   const seatedPax = tokens.reduce((sum, t) => sum + getTokenPax(t), 0);
-  const tableSeatedPax = Math.min(getCap(tableId), allocated.get(tableId) ?? 0);
+  const cap = getCap(tableId);
+  const tableSeatedPax = Math.min(cap, allocated.get(tableId) ?? 0);
+  const seatColors = (allocatedColors.get(tableId) ?? []).slice(0, tableSeatedPax);
   const spareSeats = Math.max(0, groupCapacity - seatedPax);
   const isVacant = tokens.length === 0;
   const isFull = seatedPax >= groupCapacity;
@@ -167,6 +226,8 @@ export function resolveJoinedGroupStats(
     tokens,
     seatedPax,
     tableSeatedPax,
+    seatColors,
+    tokenColors,
     spareSeats,
     groupCapacity,
     groupTableIds,

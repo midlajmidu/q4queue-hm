@@ -3,7 +3,7 @@
 import React from "react";
 import { Check, Clock, CreditCard, Edit2, Link2, Unlink, UserPlus, Users, X } from "lucide-react";
 import { ServingToken, WaitingToken, TableConfig } from "@/types/api";
-import { TableOccupancy, getTokenPax } from "./hooks/use3DTableState";
+import { TableOccupancy, getTokenPax, getTokenKey, PARTY_GROUP_COLORS } from "./hooks/use3DTableState";
 import { formatDisplayPhone, getFloorAbbreviation, resolveFloorFullName } from "./floorLabels";
 import { JoinedTableGroup } from "./tableNeighbors";
 
@@ -75,7 +75,7 @@ export default function DineTableHUD({
   if (!table) return null;
 
   const {
-    tokens, seatedPax, spareSeats, isVacant, isShared, isMerged, primaryToken,
+    tokens, seatedPax, tokenColors, spareSeats, isVacant, isShared, isMerged, primaryToken,
     elapsedMins, isLingering, isExtended, isPartiallyOccupied, tokenTables,
   } = getOccupancy(tableId, table.capacity);
 
@@ -130,9 +130,18 @@ export default function DineTableHUD({
         <ul className="min-h-0 divide-y divide-white/10 overflow-y-auto overscroll-contain px-3">
           {tokens.map(token => {
             const isTokPaid = token.payment_status === "paid";
+            const partyColor = tokenColors[getTokenKey(token)] || PARTY_GROUP_COLORS[0];
             return (
               <li key={token.id || token.token_number} className="flex min-w-0 items-center gap-2 py-2">
-                <span className="shrink-0 rounded bg-white/10 px-1.5 py-1 text-xs font-semibold tabular-nums">
+                <span
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded bg-white/10 px-1.5 py-1 text-xs font-semibold tabular-nums"
+                  style={{ borderLeft: `3px solid ${partyColor}` }}
+                >
+                  <span
+                    className="size-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: partyColor }}
+                    aria-hidden="true"
+                  />
                   #{prefix}{token.token_number}
                 </span>
                 <div className="min-w-0 flex-1">
