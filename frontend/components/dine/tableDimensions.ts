@@ -7,22 +7,25 @@ export function getTableDimensions(
   customDepth?: number
 ): { tableW: number; tableD: number; isRound: boolean } {
   const isRound = shape === "round";
+  const isSymmetric = isRound || shape === "square";
+  const hasW = typeof customWidth === "number" && Number.isFinite(customWidth) && customWidth > 0;
+  const hasD = typeof customDepth === "number" && Number.isFinite(customDepth) && customDepth > 0;
 
-  if (customWidth && customDepth) {
+  if (hasW && hasD) {
     return {
       tableW: customWidth,
       tableD: isRound ? customWidth : customDepth,
       isRound,
     };
-  } else if (customWidth) {
+  } else if (hasW) {
     return {
       tableW: customWidth,
-      tableD: isRound ? customWidth : Math.max(1.0, customWidth * 0.72),
+      tableD: isSymmetric ? customWidth : Math.max(1.0, customWidth * 0.72),
       isRound,
     };
-  } else if (customDepth) {
+  } else if (hasD) {
     return {
-      tableW: isRound ? customDepth : Math.max(1.4, customDepth * 1.4),
+      tableW: isSymmetric ? customDepth : Math.max(1.4, customDepth * 1.4),
       tableD: customDepth,
       isRound,
     };

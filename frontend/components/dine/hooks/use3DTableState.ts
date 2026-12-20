@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { ServingToken, WaitingToken, TableConfig } from "@/types/api";
+import { EXTENDED_THRESHOLD_MINS, LINGERING_THRESHOLD_MINS } from "@/types/dine";
 import type { JoinedTableGroup } from "../tableNeighbors";
 
 export const PARTY_GROUP_COLORS = [
@@ -25,8 +26,10 @@ export function getTokenKey(token: Pick<ServingToken, "id" | "token_number">): s
  */
 export function assignGroupColors(tokens: ServingToken[]): Record<string, string> {
   const sorted = [...tokens].sort((a, b) => {
-    const tA = a.served_at ? new Date(a.served_at).getTime() : 0;
-    const tB = b.served_at ? new Date(b.served_at).getTime() : 0;
+    const rawA = a.served_at ? new Date(a.served_at).getTime() : 0;
+    const rawB = b.served_at ? new Date(b.served_at).getTime() : 0;
+    const tA = Number.isFinite(rawA) ? rawA : 0;
+    const tB = Number.isFinite(rawB) ? rawB : 0;
     if (tA !== tB) return tA - tB;
     const numDiff = (a.token_number ?? 0) - (b.token_number ?? 0);
     if (numDiff !== 0) return numDiff;
@@ -74,18 +77,23 @@ export interface TableOccupancy {
 
 function getElapsedMinutes(isoString?: string | null): number {
   if (!isoString) return 0;
-  const diffMs = Date.now() - new Date(isoString).getTime();
+  const ts = new Date(isoString).getTime();
+  if (!Number.isFinite(ts)) return 0;
+  const diffMs = Date.now() - ts;
   return Math.max(0, Math.floor(diffMs / 60000));
 }
 
 export function getTokenPax(token: WaitingToken | ServingToken): number {
-  if (token.pax_count && token.pax_count > 0) return token.pax_count;
+  if (token.pax_count && Number.isFinite(token.pax_count) && token.pax_count > 0) {
+    return Math.floor(token.pax_count);
+  }
   const cd = "custom_data" in token ? token.custom_data : undefined;
   if (cd && typeof cd === "object") {
-    const val = cd.pax ?? cd.pax_count ?? cd.no_of_pax ?? cd.number_of_pax;
-    if (val !== undefined && val !== null) {
-      const parsed = parseInt(String(val), 10);
-      if (!isNaN(parsed) && parsed > 0) return parsed;
+    for (const val of [cd.pax, cd.pax_count, cd.no_of_pax, cd.number_of_pax, cd.group_size, cd.party_size, cd.guests]) {
+      if (val !== undefined && val !== null) {
+        const parsed = parseInt(String(val), 10);
+        if (!isNaN(parsed) && parsed > 0) return parsed;
+      }
     }
   }
   return 1;
@@ -98,6 +106,8 @@ export function resolveJoinedGroupStats(
   tableTokensMap: Map<number, ServingToken[]>,
   preJoinedGroups: JoinedTableGroup[] = []
 ) {
+  const tableIdSet = new Set(tables.map((t) => t.id));
+  const isKnownTable = (id: number) => id === tableId || tableIdSet.has(id);
   const groupIds = new Set<number>([tableId]);
   let changed = true;
   while (changed) {
@@ -105,7 +115,7 @@ export function resolveJoinedGroupStats(
     for (const grp of preJoinedGroups) {
       if (grp.tableIds.some((id) => groupIds.has(id))) {
         for (const id of grp.tableIds) {
-          if (!groupIds.has(id)) {
+          if (isKnownTable(id) && !groupIds.has(id)) {
             groupIds.add(id);
             changed = true;
           }
@@ -120,13 +130,14 @@ export function resolveJoinedGroupStats(
           tok.assigned_line !== null &&
           tok.assigned_line !== undefined &&
           !completed.includes(tok.assigned_line) &&
+          isKnownTable(tok.assigned_line) &&
           !groupIds.has(tok.assigned_line)
         ) {
           groupIds.add(tok.assigned_line);
           changed = true;
         }
         for (const sl of tok.shared_lines ?? []) {
-          if (!completed.includes(sl) && !groupIds.has(sl)) {
+          if (!completed.includes(sl) && isKnownTable(sl) && !groupIds.has(sl)) {
             groupIds.add(sl);
             changed = true;
           }
@@ -135,31 +146,29 @@ export function resolveJoinedGroupStats(
     }
   }
 
+  const getCap = (id: number) => {
+    if (id === tableId) return capacity;
+    const found = tables.find((t) => t.id === id);
+    return found ? found.capacity : 0;
+  };
+
   const groupTableIds = Array.from(groupIds).sort((a, b) => a - b);
   const isJoinedGroup = groupTableIds.length > 1;
   const groupCapacity = isJoinedGroup
-    ? groupTableIds.reduce((sum, id) => {
-        const found = tables.find((t) => t.id === id);
-        return sum + (found ? found.capacity : id === tableId ? capacity : 0);
-      }, 0)
+    ? groupTableIds.reduce((sum, id) => sum + getCap(id), 0)
     : capacity;
 
   const seenTokenKeys = new Set<string>();
   const tokens: ServingToken[] = [];
   for (const gid of groupTableIds) {
     for (const tok of tableTokensMap.get(gid) || []) {
-      const key = String(tok.id || tok.token_number);
+      const key = getTokenKey(tok);
       if (!seenTokenKeys.has(key)) {
         seenTokenKeys.add(key);
         tokens.push(tok);
       }
     }
   }
-
-  const getCap = (id: number) => {
-    const found = tables.find((t) => t.id === id);
-    return found ? found.capacity : id === tableId ? capacity : 0;
-  };
   const tokenColors = assignGroupColors(tokens);
   const allocated = new Map<number, number>(groupTableIds.map((id) => [id, 0]));
   const allocatedColors = new Map<number, string[]>(groupTableIds.map((id) => [id, []]));
@@ -218,7 +227,7 @@ export function resolveJoinedGroupStats(
   const seatColors = (allocatedColors.get(tableId) ?? []).slice(0, tableSeatedPax);
   const spareSeats = Math.max(0, groupCapacity - seatedPax);
   const isVacant = tokens.length === 0;
-  const isFull = seatedPax >= groupCapacity;
+  const isFull = !isVacant && seatedPax >= groupCapacity;
   const isPartiallyOccupied = seatedPax > 0 && spareSeats > 0;
   const isShared = tokens.length > 1;
 
@@ -243,24 +252,27 @@ export function use3DTableState(
   allServingTokens: ServingToken[],
   preJoinedGroups: JoinedTableGroup[] = []
 ) {
-  // Build tableTokensMap (same logic as DineTableGrid)
+  // Build tableTokensMap (deduplicated by getTokenKey across assigned & shared lines)
   const tableTokensMap = useMemo(() => {
     const map = new Map<number, ServingToken[]>();
     for (const t of allServingTokens) {
       const completed = t.completed_lines ?? [];
+      const key = getTokenKey(t);
       if (
         t.assigned_line !== null &&
         t.assigned_line !== undefined &&
         !completed.includes(t.assigned_line)
       ) {
         const list = map.get(t.assigned_line) || [];
-        list.push(t);
+        if (!list.some((x) => getTokenKey(x) === key)) {
+          list.push(t);
+        }
         map.set(t.assigned_line, list);
       }
       for (const sl of t.shared_lines ?? []) {
         if (!completed.includes(sl)) {
           const list = map.get(sl) || [];
-          if (!list.some((x) => x.token_number === t.token_number)) {
+          if (!list.some((x) => getTokenKey(x) === key)) {
             list.push(t);
           }
           map.set(sl, list);
@@ -280,11 +292,12 @@ export function use3DTableState(
       preJoinedGroups
     );
     const primaryToken = stats.tokens[0] ?? null;
-    const elapsedMins = primaryToken
-      ? getElapsedMinutes(primaryToken.served_at)
-      : 0;
-    const isLingering = !stats.isVacant && elapsedMins >= 60;
-    const isExtended = !stats.isVacant && elapsedMins >= 45 && elapsedMins < 60;
+    const elapsedMins = stats.tokens.reduce(
+      (max, tok) => Math.max(max, getElapsedMinutes(tok.served_at)),
+      0
+    );
+    const isLingering = !stats.isVacant && elapsedMins >= LINGERING_THRESHOLD_MINS;
+    const isExtended = !stats.isVacant && elapsedMins >= EXTENDED_THRESHOLD_MINS && elapsedMins < LINGERING_THRESHOLD_MINS;
 
     // Token's active tables (assigned + shared minus completed)
     const tokenTables: number[] = (() => {
@@ -307,7 +320,14 @@ export function use3DTableState(
       return list;
     })();
 
-    const isMerged = tokenTables.length > 1;
+    const isMerged = !stats.isVacant && tokenTables.length > 1;
+    const paymentStatus: "pending" | "unpaid" | "paid" = stats.tokens.some(
+      (t) => t.payment_status === "unpaid"
+    )
+      ? "unpaid"
+      : stats.tokens.length > 0 && stats.tokens.every((t) => t.payment_status === "paid")
+      ? "paid"
+      : "pending";
 
     return {
       ...stats,
@@ -317,13 +337,17 @@ export function use3DTableState(
       isLingering,
       isExtended,
       tokenTables,
-      paymentStatus: primaryToken?.payment_status ?? "pending",
+      paymentStatus,
     };
   };
 
   const vacantTables = useMemo(
-    () => tables.filter((t) => (tableTokensMap.get(t.id)?.length ?? 0) === 0),
-    [tables, tableTokensMap]
+    () =>
+      tables.filter(
+        (t) =>
+          resolveJoinedGroupStats(t.id, t.capacity, tables, tableTokensMap, preJoinedGroups).isVacant
+      ),
+    [tables, tableTokensMap, preJoinedGroups]
   );
 
   return {

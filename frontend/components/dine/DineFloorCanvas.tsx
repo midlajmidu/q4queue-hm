@@ -8,6 +8,7 @@ import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import DineFloorScene from "./DineFloorScene";
 import { FloorLayout, FloorTable } from "./hooks/useFloorLayout";
 import { TableOccupancy } from "./hooks/use3DTableState";
+import { getTableDimensions } from "./tableDimensions";
 
 interface Props {
   floors?: FloorLayout[];
@@ -17,6 +18,7 @@ interface Props {
   cameraPreset?: "isometric" | "top_down" | "front";
   focusTableId?: number;
   sectionFloorId?: string;
+  selectedSection?: string;
   recommendedTableIds: ReadonlySet<number>;
   blockedTableIds: ReadonlySet<number>;
   onContextLost: () => void;
@@ -37,30 +39,37 @@ interface Props {
   onDeleteTable?: (tableId: number) => void;
 }
 
-function CameraController({ target, position, request, onContextLost }: {
+function CameraController({ target, position, request, maxDistance, onContextLost }: {
   target: Vector3;
   position: Vector3;
   request: string;
+  maxDistance: number;
   onContextLost: () => void;
 }) {
   const { camera, controls, gl, invalidate, size } = useThree();
   const orbit = controls as OrbitControlsImpl | null;
   const destination = useRef({ target, position });
   const moving = useRef(false);
-  const latest = useRef({ target, position });
-  useEffect(() => { latest.current = { target, position }; }, [target, position]);
+  const latest = useRef({ target, position, width: size.width, height: size.height, maxDistance });
+  useEffect(() => {
+    latest.current = { target, position, width: size.width, height: size.height, maxDistance };
+  }, [target, position, size.width, size.height, maxDistance]);
 
   useEffect(() => {
     const next = latest.current;
-    const aspect = size.width / Math.max(1, size.height);
+    const aspect = next.width / Math.max(1, next.height);
     const scale = Math.max(1, Math.min(1.7, 1.2 / aspect));
+    const offset = next.position.clone().sub(next.target).multiplyScalar(scale);
+    if (offset.length() > next.maxDistance) {
+      offset.setLength(next.maxDistance * 0.98);
+    }
     destination.current = {
       target: next.target,
-      position: next.position.clone().sub(next.target).multiplyScalar(scale).add(next.target),
+      position: next.target.clone().add(offset),
     };
     moving.current = true;
     invalidate();
-  }, [request, orbit, invalidate, size.width, size.height]);
+  }, [request, orbit, invalidate]);
 
   useEffect(() => {
     const stop = () => { moving.current = false; };
@@ -104,7 +113,7 @@ export default function DineFloorCanvas({
   onSwitchFloor,
   viewMode = "single_block",
   cameraPreset = "isometric",
-  focusTableId, sectionFloorId, recommendedTableIds, blockedTableIds, onContextLost,
+  focusTableId, sectionFloorId, selectedSection = "all", recommendedTableIds, blockedTableIds, onContextLost,
   floor,
   getOccupancy,
   prefix,
@@ -150,7 +159,14 @@ export default function DineFloorCanvas({
   const hallWidth = isAvenue ? (floorOffsets.at(-1) ?? 0) + allFloors[allFloors.length - 1].room_width : activeFloor.room_width;
   const hallDepth = isAvenue ? Math.max(...allFloors.map((entry) => entry.room_depth)) : activeFloor.room_depth;
   const entireHall = !sectionFloorId && !isEditorMode;
-  const sectionTables = sectionFloorId ? activeFloor.tables : [];
+  const sectionKey = selectedSection.trim().toLowerCase();
+  const sectionTables = sectionFloorId
+    ? (selectedSection === "all" ||
+        activeFloor.id.toLowerCase() === sectionKey ||
+        activeFloor.name.toLowerCase() === sectionKey
+        ? activeFloor.tables
+        : activeFloor.tables.filter((table) => (table.section || "Main Dining").trim().toLowerCase() === sectionKey))
+    : [];
   const bounds = sectionTables.length ? {
     left: Math.min(...sectionTables.map((table) => table.x)),
     right: Math.max(...sectionTables.map((table) => table.x)),
@@ -163,8 +179,12 @@ export default function DineFloorCanvas({
     bounds ? (bounds.front + bounds.rear) / 2 : activeFloor.room_depth / 2);
   const sectionSize = bounds ? Math.max(bounds.right - bounds.left, bounds.rear - bounds.front) + 7 :
     Math.max(activeFloor.room_width, activeFloor.room_depth);
-  const scale = focusedTable ? Math.max(5, (focusedTable.width ?? 2) * 2.5) :
+  const focusedDims = focusedTable
+    ? getTableDimensions(focusedTable.capacity, focusedTable.shape ?? "square", focusedTable.width, focusedTable.depth)
+    : null;
+  const scale = focusedDims ? Math.max(5, Math.max(focusedDims.tableW, focusedDims.tableD) * 2.5) :
     entireHall ? Math.max(hallWidth, hallDepth) : sectionSize;
+  const maxDistance = Math.max(70, Math.max(hallWidth, hallDepth) * 3.5);
   const target = new Vector3(targetX, focusedTable ? 0.65 : 1.5, targetZ);
   const angle = focusedTable ? "isometric" : cameraPreset;
   const position = angle === "top_down" ? new Vector3(targetX, scale * 1.8, targetZ + 0.025) :
@@ -181,7 +201,7 @@ export default function DineFloorCanvas({
     requestFrame.current?.();
   }, [
     allFloors, activeFloor, getOccupancy, selectedTableId, hoveredTableId,
-    isEditorMode, blockedTableIds, recommendedTableIds, cameraPreset, focusTableId, sectionFloorId,
+    isEditorMode, blockedTableIds, recommendedTableIds, cameraPreset, focusTableId, sectionFloorId, viewMode,
   ]);
 
   useEffect(() => {
@@ -221,7 +241,10 @@ export default function DineFloorCanvas({
     >
       <Suspense fallback={null}>
         <CameraController target={target} position={position}
-          request={`${isEditorMode}:${viewMode}:${isEditorMode ? curActiveFloorId : sectionFloorId ?? "all"}:${focusTableId ?? "hall"}:${cameraPreset}:${scale}:${targetX}:${targetZ}`}
+          maxDistance={maxDistance}
+          request={isEditorMode
+            ? `editor:${viewMode}:${curActiveFloorId}`
+            : `${viewMode}:${sectionFloorId ?? "all"}:${sectionKey}:${focusTableId ?? "hall"}:${cameraPreset}`}
           onContextLost={onContextLost} />
         <DineFloorScene
           floors={allFloors}
@@ -257,7 +280,7 @@ export default function DineFloorCanvas({
           enableDamping
           dampingFactor={0.08}
           minDistance={4}
-          maxDistance={Math.max(70, hallWidth * 3)}
+          maxDistance={maxDistance}
         />
       </Suspense>
     </Canvas>

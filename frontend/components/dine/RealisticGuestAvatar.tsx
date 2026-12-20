@@ -180,7 +180,7 @@ function buildGuestProfile(seedKey: string, groupColorHex: string): GuestProfile
       ? pick(["blouse_cardigan", "dress", "blazer_jacket", "casual_tee", "sweater_knit"] as const, state)
       : pick(["collared_polo", "blazer_jacket", "casual_tee", "sweater_knit"] as const, state);
 
-  const shadeShift = nextRand(state) * 2 - 1;
+  const shadeShift = Math.round((nextRand(state) * 2 - 1) * 2) / 2;
   const topColor = tintGroupClothing(groupColorHex, shadeShift);
   const bottomColor = pick(TROUSER_COLORS, state);
   const innerShirtColor = pick(INNER_SHIRT_COLORS, state);
@@ -420,6 +420,37 @@ function createSculptedHead(isFemale: boolean): THREE.BufferGeometry {
   return geo;
 }
 
+function createContouredBeard(headGeo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const src = headGeo.toNonIndexed();
+  const pos = src.attributes.position;
+  const norm = src.attributes.normal;
+  const outPos: number[] = [];
+  for (let i = 0; i < pos.count; i += 3) {
+    const keep = [i, i + 1, i + 2].every((idx) => {
+      const y = pos.getY(idx);
+      const z = pos.getZ(idx);
+      return y < -0.048 && z > 0.012;
+    });
+    if (!keep) continue;
+    for (let k = 0; k < 3; k++) {
+      const idx = i + k;
+      const nx = norm ? norm.getX(idx) : 0;
+      const ny = norm ? norm.getY(idx) : 0;
+      const nz = norm ? norm.getZ(idx) : 1;
+      outPos.push(
+        pos.getX(idx) + nx * 0.004,
+        pos.getY(idx) + ny * 0.003,
+        pos.getZ(idx) + nz * 0.004
+      );
+    }
+  }
+  const beard = new THREE.BufferGeometry();
+  beard.setAttribute("position", new THREE.Float32BufferAttribute(outPos, 3));
+  beard.computeVertexNormals();
+  src.dispose();
+  return beard;
+}
+
 function createSculptedTorso(isFemale: boolean): THREE.BufferGeometry {
   // Lathe from hip base (y=0) through waist, ribcage, chest to collarbone (y=0.45)
   const pts = isFemale
@@ -511,7 +542,7 @@ function getAvatarGeos(): AvatarGeoCache {
     eyebrow: new THREE.BoxGeometry(0.028, 0.0055, 0.008),
     lipUpper: new THREE.BoxGeometry(0.032, 0.006, 0.01),
     lipLower: new THREE.BoxGeometry(0.028, 0.0068, 0.011),
-    beardJaw: new THREE.SphereGeometry(0.088, 14, 10, Math.PI * 0.08, Math.PI * 0.84, Math.PI * 0.58, Math.PI * 0.42),
+    beardJaw: new THREE.BufferGeometry(),
     torsoMale: createSculptedTorso(false),
     torsoFemale: createSculptedTorso(true),
     pelvis: new THREE.SphereGeometry(0.125, 14, 10),
@@ -546,8 +577,9 @@ function getAvatarGeos(): AvatarGeoCache {
     hairBand: new THREE.TorusGeometry(0.028, 0.007, 6, 12),
   };
 
-  // Scale beard jaw to wrap closely around the chin and lower face (+Z)
-  geoCache.beardJaw.scale(0.95, 1.0, 1.15);
+  // Build contoured beard shell directly from the sculpted male head so it hugs jaw & chin below the lips
+  geoCache.beardJaw.dispose();
+  geoCache.beardJaw = createContouredBeard(geoCache.headMale);
 
   // Align collar & belt rings horizontally
   geoCache.collarRing.rotateX(Math.PI / 2);
@@ -613,9 +645,9 @@ function DinerArm({
   let forearmScale = 1.0;
 
   if (isBooth && onTable) {
-    shoulderRx = -0.58;
+    shoulderRx = pose === "leaning_in" ? -0.78 : -0.74;
     shoulderRz = side * 0.1;
-    elbowRx = -1.2;
+    elbowRx = -1.32;
     elbowRy = -side * 0.18;
     forearmScale = 1.0;
   } else if (onTable) {
@@ -912,10 +944,10 @@ export const RealisticGuestAvatar = React.memo(function RealisticGuestAvatar({
   });
   const bottomMat = getStdMaterial(`bottom-${bottomHex}`, {
     color: bottomHex,
-    roughness: isDress ? 0.64 : 0.88,
+    roughness: 0.88,
     metalness: 0.02,
-    bumpMap: isDress ? textures?.skinBump ?? null : textures?.fabricBump ?? null,
-    bumpScale: isDress ? 0.002 : 0.005,
+    bumpMap: textures?.fabricBump ?? null,
+    bumpScale: 0.005,
   });
   const dressSkirtMat = getStdMaterial(`skirt-${dressSkirtHex}`, {
     color: dressSkirtHex,
@@ -1005,14 +1037,14 @@ export const RealisticGuestAvatar = React.memo(function RealisticGuestAvatar({
             {/* Knee */}
             <mesh
               geometry={geos.knee}
-              material={bottomMat}
+              material={isDress ? skinMat : bottomMat}
               position={[legX + side * 0.012, kneeY, kneeZ]}
               scale={[0.92, 0.95, 0.95]}
             />
             {/* Shin / Calf */}
             <mesh
               geometry={geos.shin}
-              material={bottomMat}
+              material={isDress ? skinMat : bottomMat}
               position={[legX + side * 0.012, kneeY - 0.01, kneeZ]}
               rotation={[-0.08, 0, 0]}
               scale={[0.92, shinLength / 0.44, 0.92]}
@@ -1207,7 +1239,7 @@ export const RealisticGuestAvatar = React.memo(function RealisticGuestAvatar({
             <mesh
               geometry={geos.beardJaw}
               material={hairMat}
-              position={[0, -0.015, 0.004]}
+              position={[0, 0, 0]}
             />
           )}
 

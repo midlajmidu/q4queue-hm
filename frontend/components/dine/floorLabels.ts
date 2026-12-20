@@ -8,7 +8,8 @@ export interface FloorRef {
  */
 export function isRawTimestampFloorId(value?: string | null): boolean {
   if (!value) return false;
-  return /^floor_\d{6,}$/i.test(value.trim());
+  const cleaned = cleanFloorTitle(value);
+  return /^floor[_-]\d{5,}(?:[_-]\d+)?$/i.test(cleaned);
 }
 
 /**
@@ -70,16 +71,16 @@ export function resolveFloorFullName(
   }
 
   const lower = raw.toLowerCase();
-  if (lower === "ground" || lower === "floor_1" || lower === "ground_floor" || lower === "ground-floor") {
+  if (lower === "ground" || lower === "floor_1" || lower === "floor-1" || lower === "ground_floor" || lower === "ground-floor") {
     return "Ground Floor";
   }
-  if (lower === "first_floor" || lower === "first-floor" || lower === "floor_2") {
+  if (lower === "first_floor" || lower === "first-floor" || lower === "floor_2" || lower === "floor-2") {
     return "First Floor";
   }
-  if (lower === "second_floor" || lower === "second-floor" || lower === "floor_3") {
+  if (lower === "second_floor" || lower === "second-floor" || lower === "floor_3" || lower === "floor-3") {
     return "Second Floor";
   }
-  if (lower === "third_floor" || lower === "third-floor" || lower === "floor_4") {
+  if (lower === "third_floor" || lower === "third-floor" || lower === "floor_4" || lower === "floor-4") {
     return "Third Floor";
   }
 
@@ -117,9 +118,16 @@ export function getFloorAbbreviation(
   const normalized = fullName.toLowerCase().trim();
 
   if (normalized === "ground floor" || normalized === "ground") return "GF";
-  if (normalized === "first floor" || normalized === "floor 1") return "FF";
-  if (normalized === "second floor" || normalized === "floor 2") return "SF";
-  if (normalized === "third floor" || normalized === "floor 3") return "TF";
+  if (normalized === "first floor") return "FF";
+  if (normalized === "second floor") return "SF";
+  if (normalized === "third floor") return "TF";
+  if (normalized === "fourth floor") return "4F";
+  if (normalized === "fifth floor") return "5F";
+  if (normalized === "sixth floor") return "6F";
+  if (normalized === "seventh floor") return "7F";
+  if (normalized === "eighth floor") return "8F";
+  if (normalized === "ninth floor") return "9F";
+  if (normalized === "tenth floor") return "10F";
   if (normalized === "basement" || normalized === "lower ground") return normalized === "basement" ? "B1" : "LG";
 
   const ordinalMatch = normalized.match(/^(\d+)(?:st|nd|rd|th)?\s+floor$/i) || normalized.match(/^floor\s+(\d+)$/i);

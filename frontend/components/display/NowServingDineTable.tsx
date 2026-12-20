@@ -29,23 +29,48 @@ function resolveDisplayPax(token: any, fallbackPax?: number | null): number | nu
     }
     const cd = token?.custom_data;
     if (cd && typeof cd === "object") {
-        const raw =
-            cd.pax ??
-            cd.pax_count ??
-            cd.no_of_pax ??
-            cd.number_of_pax ??
-            cd.group_size ??
-            cd.party_size ??
-            cd.guests;
-        const parsed = Number(raw);
-        if (Number.isFinite(parsed) && parsed >= 1) {
-            return Math.floor(parsed);
+        for (const raw of [
+            cd.pax,
+            cd.pax_count,
+            cd.no_of_pax,
+            cd.number_of_pax,
+            cd.group_size,
+            cd.party_size,
+            cd.guests,
+        ]) {
+            if (raw === undefined || raw === null) continue;
+            const parsed = parseInt(String(raw), 10);
+            if (!isNaN(parsed) && parsed >= 1) {
+                return parsed;
+            }
         }
     }
     if (typeof fallbackPax === "number" && Number.isFinite(fallbackPax) && fallbackPax >= 1) {
         return Math.floor(fallbackPax);
     }
     return null;
+}
+
+function getActiveLines(token: any): Array<number | string> {
+    const completedSet = new Set(
+        Array.isArray(token?.completed_lines)
+            ? token.completed_lines.map((id: any) => String(id))
+            : []
+    );
+    const lines: Array<number | string> = [];
+    const seen = new Set<string>();
+    const addLine = (id: any) => {
+        if (id === null || id === undefined) return;
+        const key = String(id);
+        if (key === "" || completedSet.has(key) || seen.has(key)) return;
+        seen.add(key);
+        lines.push(id);
+    };
+    addLine(token?.assigned_line);
+    if (Array.isArray(token?.shared_lines)) {
+        for (const sl of token.shared_lines) addLine(sl);
+    }
+    return lines;
 }
 
 export function NowServingDineTable({
@@ -67,7 +92,7 @@ export function NowServingDineTable({
     const dineTokens = useMemo(() => {
         const active =
             allServingTokens && allServingTokens.length > 0
-                ? allServingTokens.filter((t) => t && t.token_number)
+                ? allServingTokens.filter((t) => t && t.token_number && getActiveLines(t).length > 0)
                 : serving !== 0 && assignedLine !== undefined && assignedLine !== null
                 ? [
                       {
@@ -85,14 +110,16 @@ export function NowServingDineTable({
             return [...active].sort((a, b) => {
                 const timeA = a.served_at ? new Date(a.served_at).getTime() : 0;
                 const timeB = b.served_at ? new Date(b.served_at).getTime() : 0;
-                if (timeB !== timeA) return timeB - timeA;
+                const safeA = Number.isFinite(timeA) ? timeA : 0;
+                const safeB = Number.isFinite(timeB) ? timeB : 0;
+                if (safeB !== safeA) return safeB - safeA;
                 return (b.token_number || 0) - (a.token_number || 0);
             });
         }
 
         if (recentTokens && recentTokens.length > 0) {
             return recentTokens
-                .filter((t: any) => t.assigned_line && (t.status === "serving" || t.status === "done"))
+                .filter((t: any) => t && t.assigned_line !== null && t.assigned_line !== undefined && t.status === "serving")
                 .map((t: any) => ({
                     id: `recent-${t.token_number}`,
                     token_number: t.token_number,
@@ -104,10 +131,13 @@ export function NowServingDineTable({
                     pax_count: t.pax_count,
                     custom_data: t.custom_data,
                 }))
+                .filter((t: any) => getActiveLines(t).length > 0)
                 .sort((a: any, b: any) => {
                     const timeA = a.served_at ? new Date(a.served_at).getTime() : 0;
                     const timeB = b.served_at ? new Date(b.served_at).getTime() : 0;
-                    if (timeB !== timeA) return timeB - timeA;
+                    const safeA = Number.isFinite(timeA) ? timeA : 0;
+                    const safeB = Number.isFinite(timeB) ? timeB : 0;
+                    if (safeB !== safeA) return safeB - safeA;
                     return (b.token_number || 0) - (a.token_number || 0);
                 });
         }
@@ -115,12 +145,9 @@ export function NowServingDineTable({
         return [];
     }, [allServingTokens, serving, assignedLine, customerName, servingPax, recentTokens]);
 
-    const getTableNo = (
-        line: number | string | null | undefined,
-        sharedLines?: number[],
-        completedLines?: number[]
-    ): string => {
-        if (!line) return "—";
+    const getTableNo = (token: any): string => {
+        const activeLines = getActiveLines(token);
+        if (activeLines.length === 0) return "—";
         const formatShort = (tbl?: TableConfig, idFallback?: any) => {
             if (tbl?.name) {
                 const trimmed = String(tbl.name).trim();
@@ -129,30 +156,22 @@ export function NowServingDineTable({
             }
             return `T${idFallback}`;
         };
-        const mainTable = Array.isArray(tableConfig) ? tableConfig.find((t) => String(t.id) === String(line)) : undefined;
-        const mainLabel = formatShort(mainTable, line);
-        const completedSet = new Set(completedLines || []);
-        const activeExtras = (sharedLines || []).filter(
-            (id) => String(id) !== String(line) && !completedSet.has(id)
-        );
-        if (activeExtras.length > 0) {
-            const extra = activeExtras
-                .map((id) => {
-                    const extraTbl = Array.isArray(tableConfig) ? tableConfig.find((t) => String(t.id) === String(id)) : undefined;
-                    return formatShort(extraTbl, id);
-                })
-                .join(" + ");
-            return `${mainLabel} + ${extra}`;
-        }
-        return mainLabel;
+        return activeLines
+            .map((id) => {
+                const tbl = Array.isArray(tableConfig)
+                    ? tableConfig.find((t) => String(t.id) === String(id))
+                    : undefined;
+                return formatShort(tbl, id);
+            })
+            .join(" + ");
     };
 
     const getFloorLabel = (line: number | string | null | undefined): string => {
-        if (!line || !Array.isArray(tableConfig)) return "—";
+        if (line === null || line === undefined || line === "" || !Array.isArray(tableConfig)) return "—";
         const tbl = tableConfig.find((t) => String(t.id) === String(line));
         const floorFromLayout = floors.find((f) => f.tables?.some((t) => String(t.id) === String(line)));
-        const sectionKey = tbl?.section || floorFromLayout?.id;
-        if (!sectionKey) return "Ground Floor (GF)";
+        const sectionKey = floorFromLayout?.name || floorFromLayout?.id || tbl?.section;
+        if (!sectionKey) return "—";
         return `${resolveFloorFullName(sectionKey, floors)} (${getFloorAbbreviation(sectionKey, floors)})`;
     };
 
@@ -217,11 +236,18 @@ export function NowServingDineTable({
                 ) : (
                     <div className={`divide-y ${isDark ? "divide-[#232A45]" : "divide-[#ECEEF7]"}`}>
                         {dineTokens.map((token: any, idx: number) => {
-                            const pax = resolveDisplayPax(token);
+                            const pax = resolveDisplayPax(token, token.token_number === serving ? servingPax : null);
+                            const primaryLine = getActiveLines(token)[0];
+                            const floorFromLayout = primaryLine != null
+                                ? floors.find((f) => f.tables?.some((t) => String(t.id) === String(primaryLine)))
+                                : undefined;
                             const mobileFloorKey =
-                                tableConfig.find((t) => String(t.id) === String(token.assigned_line))?.section ||
-                                floors.find((f) => f.tables?.some((t) => String(t.id) === String(token.assigned_line)))?.id;
-                            const floorShort = mobileFloorKey ? getFloorAbbreviation(mobileFloorKey, floors) : "GF";
+                                floorFromLayout?.name ||
+                                floorFromLayout?.id ||
+                                (primaryLine != null
+                                    ? tableConfig.find((t) => String(t.id) === String(primaryLine))?.section
+                                    : undefined);
+                            const floorShort = mobileFloorKey ? getFloorAbbreviation(mobileFloorKey, floors) : "—";
                             return (
                                 <div key={token.id || idx} className="grid grid-cols-12 items-stretch text-xs">
                                     <div
@@ -232,7 +258,7 @@ export function NowServingDineTable({
                                         }`}
                                     >
                                         <span className="truncate">
-                                            {getTableNo(token.assigned_line, token.shared_lines, token.completed_lines)}
+                                            {getTableNo(token)}
                                         </span>
                                     </div>
                                     <div
@@ -352,10 +378,11 @@ export function NowServingDineTable({
             ) : (
                 <div className="flex-1 min-h-0 overflow-y-auto hide-scrollbar flex flex-col">
                     {dineTokens.map((token: any, index: number) => {
-                        const tableNo = getTableNo(token.assigned_line, token.shared_lines, token.completed_lines);
+                        const activeLines = getActiveLines(token);
+                        const tableNo = getTableNo(token);
                         const assignedText = getAssignedLabel(token);
-                        const floorText = getFloorLabel(token.assigned_line);
-                        const pax = resolveDisplayPax(token);
+                        const floorText = getFloorLabel(activeLines[0]);
+                        const pax = resolveDisplayPax(token, token.token_number === serving ? servingPax : null);
                         const isLast = index === dineTokens.length - 1;
 
                         return (

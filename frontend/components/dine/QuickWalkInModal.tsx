@@ -15,6 +15,7 @@ export interface QuickWalkInModalProps {
   floors?: FloorLayout[];
   initialTableId?: number | null;
   onSubmit: (payload: QuickWalkInPayload) => void | Promise<void>;
+  onClearError?: () => void;
   isSubmitting?: boolean;
   submitError?: string | null;
 }
@@ -33,6 +34,7 @@ function WalkInDialog({
   floors = [],
   initialTableId = null,
   onSubmit,
+  onClearError,
   isSubmitting = false,
   submitError = null,
 }: Omit<QuickWalkInModalProps, "isOpen">) {
@@ -169,7 +171,11 @@ function WalkInDialog({
         className="flex max-h-[calc(100dvh-1.5rem)] flex-col"
         onSubmit={event => {
           event.preventDefault();
-          if (selectedTable) submit(selectedTable.id);
+          if (selectedTable) {
+            submit(selectedTable.id);
+          } else {
+            setValidationError("No single table fits this party. Click Join & Seat or Add to waitlist.");
+          }
         }}
       >
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-700 sm:px-5">
@@ -180,13 +186,14 @@ function WalkInDialog({
           </button>
         </header>
 
+        {displayedError && (
+          <div role="alert" className="mx-4 mt-3 shrink-0 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 sm:mx-5">
+            <AlertCircle size={15} className="shrink-0 mt-0.5" />
+            <span>{displayedError}</span>
+          </div>
+        )}
+
         <div className="min-h-0 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
-          {displayedError && (
-            <div role="alert" className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
-              <AlertCircle size={15} className="shrink-0 mt-0.5" />
-              <span>{displayedError}</span>
-            </div>
-          )}
 
           <fieldset disabled={isSubmitting}>
             <legend className="mb-2 text-sm font-medium">Party size</legend>
@@ -198,7 +205,7 @@ function WalkInDialog({
                     type="button"
                     aria-label={`${size} ${size === 1 ? "guest" : "guests"}`}
                     aria-pressed={partySize === String(size)}
-                    onClick={() => setPartySize(String(size))}
+                    onClick={() => { setPartySize(String(size)); setValidationError(null); onClearError?.(); }}
                     className="h-9 min-w-9 rounded-md border border-slate-300 px-2 text-sm font-medium tabular-nums hover:bg-slate-100 aria-pressed:border-indigo-500 aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700 dark:border-slate-700 dark:hover:bg-slate-800 dark:aria-pressed:bg-indigo-950 dark:aria-pressed:text-indigo-200"
                   >
                     {size}
@@ -207,7 +214,7 @@ function WalkInDialog({
               </div>
               <label htmlFor={sizeId} className="text-xs text-slate-600 dark:text-slate-400">Guests</label>
               <input id={sizeId} type="number" inputMode="numeric" min={1} max={50} required value={partySize}
-                onChange={event => { setPartySize(event.target.value); setValidationError(null); }} className={`${fieldClass} h-9 w-16 px-2 tabular-nums`} />
+                onChange={event => { setPartySize(event.target.value); setValidationError(null); onClearError?.(); }} className={`${fieldClass} h-9 w-16 px-2 tabular-nums`} />
             </div>
             {!validPartySize && <p className="mt-2 text-xs text-rose-700 dark:text-rose-300">Enter a whole number from 1 to 50.</p>}
           </fieldset>
@@ -219,7 +226,7 @@ function WalkInDialog({
               </label>
               <input id={nameId} autoComplete="name" disabled={isSubmitting} value={customerName}
                 placeholder="Walk-in Guest"
-                onChange={event => { setCustomerName(event.target.value); setValidationError(null); }} className={`${fieldClass} h-10 w-full px-3`} />
+                onChange={event => { setCustomerName(event.target.value); setValidationError(null); onClearError?.(); }} className={`${fieldClass} h-10 w-full px-3`} />
             </div>
             <div>
               <label htmlFor={phoneId} className="mb-1.5 block text-sm font-medium">
@@ -227,7 +234,7 @@ function WalkInDialog({
               </label>
               <input id={phoneId} type="tel" autoComplete="tel" disabled={isSubmitting} value={customerPhone}
                 placeholder="10-digit mobile or leave blank"
-                onChange={event => { setCustomerPhone(event.target.value); setValidationError(null); }} className={`${fieldClass} h-10 w-full px-3`} />
+                onChange={event => { setCustomerPhone(event.target.value); setValidationError(null); onClearError?.(); }} className={`${fieldClass} h-10 w-full px-3`} />
             </div>
           </div>
 
@@ -277,12 +284,12 @@ function WalkInDialog({
                     return (
                       <label key={table.id} className="relative flex min-w-0 cursor-pointer items-center gap-2 rounded-md border border-slate-200 px-2.5 py-2 hover:bg-slate-50 has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50 dark:border-slate-700 dark:hover:bg-slate-800 dark:has-[:checked]:bg-indigo-950/70">
                         <input type="radio" name="walk-in-table" checked={table.id === selectedTable?.id}
-                          onChange={() => setTableChoice(table.id)} className="peer sr-only" />
+                          onChange={() => { setTableChoice(table.id); setValidationError(null); onClearError?.(); }} className="peer sr-only" />
                         <span className="pointer-events-none absolute inset-0 rounded-md peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500" />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium">{table.name || `Table ${table.id}`}</span>
                           <span className="block truncate text-xs text-slate-600 dark:text-slate-400">
-                            {resolveFloorFullName(table.section)} ({getFloorAbbreviation(table.section)})
+                            {resolveFloorFullName(table.section, floors)} ({getFloorAbbreviation(table.section, floors)})
                           </span>
                         </span>
                         <span className={`shrink-0 text-xs font-medium ${isSharedCandidate ? "text-teal-700 dark:text-teal-300" : "text-slate-600 dark:text-slate-400"}`}>

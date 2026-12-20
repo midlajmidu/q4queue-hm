@@ -26,11 +26,20 @@ export function areTablesNeighbors(a: FloorTable, b: FloorTable): boolean {
   const dimsA = getTableDimensions(a.capacity, a.shape ?? "square", a.width, a.depth);
   const dimsB = getTableDimensions(b.capacity, b.shape ?? "square", b.width, b.depth);
 
+  const rotatedExtents = (w: number, d: number, deg = 0) => {
+    const rad = (deg * Math.PI) / 180;
+    const c = Math.abs(Math.cos(rad));
+    const s = Math.abs(Math.sin(rad));
+    return { w: w * c + d * s, d: w * s + d * c };
+  };
+  const extA = rotatedExtents(dimsA.tableW, dimsA.tableD, a.rotation);
+  const extB = rotatedExtents(dimsB.tableW, dimsB.tableD, b.rotation);
+
   const dx = Math.abs((a.x ?? 0) - (b.x ?? 0));
   const dz = Math.abs((a.z ?? 0) - (b.z ?? 0));
 
-  const reachX = (dimsA.tableW + dimsB.tableW) / 2 + 3.4;
-  const reachZ = (dimsA.tableD + dimsB.tableD) / 2 + 3.4;
+  const reachX = (extA.w + extB.w) / 2 + 3.4;
+  const reachZ = (extA.d + extB.d) / 2 + 3.4;
 
   // Same row or column neighbors or close diagonal neighbors
   return dx <= reachX && dz <= reachZ;
@@ -47,30 +56,35 @@ export function getSortedNeighborCandidates<T extends TableConfig>(
 ): Array<T & { isNeighbor: boolean; distance: number }> {
   const flatFloorTables = floors.flatMap((f) => f.tables.map((t) => ({ floorId: f.id, table: t })));
   const anchorEntry = flatFloorTables.find((entry) => entry.table.id === anchorId);
+  const anchorCandidate = candidates.find((c) => c.id === anchorId);
+  const normalizeSec = (s?: string | null) => (s && s.trim() ? s.trim().toLowerCase() : "main dining");
 
-  return candidates
-    .filter((c) => c.id !== anchorId)
-    .map((candidate) => {
+  const results: Array<T & { isNeighbor: boolean; distance: number }> = [];
+  for (const candidate of candidates) {
+    if (candidate.id === anchorId) continue;
+    if (floors.length > 0 && anchorEntry) {
       const candEntry = flatFloorTables.find((entry) => entry.table.id === candidate.id);
-      if (!anchorEntry || !candEntry || anchorEntry.floorId !== candEntry.floorId) {
-        return {
-          ...candidate,
-          isNeighbor: false,
-          distance: Number.MAX_SAFE_INTEGER,
-        };
-      }
-      const distance = tableCenterDistance(anchorEntry.table, candEntry.table);
-      const isNeighbor = areTablesNeighbors(anchorEntry.table, candEntry.table);
-      return {
+      if (!candEntry || anchorEntry.floorId !== candEntry.floorId) continue;
+      results.push({
         ...candidate,
-        isNeighbor,
-        distance,
-      };
-    })
-    .sort((a, b) => {
-      if (a.isNeighbor !== b.isNeighbor) return a.isNeighbor ? -1 : 1;
-      return a.distance - b.distance;
-    });
+        isNeighbor: areTablesNeighbors(anchorEntry.table, candEntry.table),
+        distance: tableCenterDistance(anchorEntry.table, candEntry.table),
+      });
+    } else if (anchorCandidate && normalizeSec(anchorCandidate.section) !== normalizeSec(candidate.section)) {
+      continue;
+    } else {
+      results.push({
+        ...candidate,
+        isNeighbor: false,
+        distance: Number.MAX_SAFE_INTEGER,
+      });
+    }
+  }
+
+  return results.sort((a, b) => {
+    if (a.isNeighbor !== b.isNeighbor) return a.isNeighbor ? -1 : 1;
+    return a.distance - b.distance;
+  });
 }
 
 /**
@@ -92,18 +106,44 @@ export function findSuggestedJoinCombo<T extends TableConfig>(
     return fl ? new Set(fl.tables.map((t) => t.id)) : null;
   })();
 
+  const normalizeSec = (s?: string | null) => (s && s.trim() ? s.trim().toLowerCase() : "main dining");
   const sorted = getSortedNeighborCandidates(anchor.id, vacantTables, floors).filter((c) => {
     if (sameFloorTableIds) return sameFloorTableIds.has(c.id);
-    if (anchor.section && c.section) {
-      return anchor.section.trim().toLowerCase() === c.section.trim().toLowerCase();
-    }
-    return true;
+    return normalizeSec(anchor.section) === normalizeSec(c.section);
   });
 
   if (sorted.length === 0) return null;
 
   const shortfall = neededPax - anchor.capacity;
-  // Prefer a single closest neighbor that immediately satisfies the shortfall (e.g. T13 4p + T14 4p for 6p)
+  // Prefer a single closest immediate neighbor that satisfies the shortfall first
+  const singleNeighborFit = sorted.find((c) => c.isNeighbor && c.capacity >= shortfall);
+  if (singleNeighborFit) {
+    return {
+      tableIds: [anchor.id, singleNeighborFit.id],
+      tables: [anchor, singleNeighborFit],
+      totalCapacity: anchor.capacity + singleNeighborFit.capacity,
+    };
+  }
+
+  // Next check contiguous immediate neighbors before jumping to a distant single table
+  const neighborsOnly = sorted.filter((c) => c.isNeighbor);
+  if (neighborsOnly.length >= 2) {
+    const pickedN: T[] = [];
+    let sumN = anchor.capacity;
+    for (const cand of neighborsOnly) {
+      pickedN.push(cand);
+      sumN += cand.capacity;
+      if (sumN >= neededPax) {
+        return {
+          tableIds: [anchor.id, ...pickedN.map((p) => p.id)],
+          tables: [anchor, ...pickedN],
+          totalCapacity: sumN,
+        };
+      }
+    }
+  }
+
+  // Fallback to any single same-floor table satisfying shortfall
   const singleFit = sorted.find((c) => c.capacity >= shortfall);
   if (singleFit) {
     return {
@@ -144,7 +184,20 @@ export function getPreJoinedGroups(
     }
   }
 
-  // Adjacency map built from joinedWith + joinedGroupId across both layout and plainTables
+  // Prefer plainTables as authoritative for join metadata & capacity when provided
+  const plainById = new Map(plainTables.map((t) => [t.id, t]));
+  const hasFloors = floorByTableId.size > 0;
+  const sameFloor = (idA: number, idB: number) => {
+    if (!hasFloors) return true;
+    const fA = floorByTableId.get(idA)?.floorId;
+    const fB = floorByTableId.get(idB)?.floorId;
+    return Boolean(fA && fB && fA === fB);
+  };
+  const validIdSet = plainTables.length > 0
+    ? new Set(plainTables.map((t) => t.id))
+    : new Set(floorByTableId.keys());
+
+  // Adjacency map built from authoritative source without mixing across floors
   const adjacency = new Map<number, Set<number>>();
   const ensure = (id: number) => {
     if (!adjacency.has(id)) adjacency.set(id, new Set());
@@ -152,32 +205,36 @@ export function getPreJoinedGroups(
   };
 
   const groupBuckets = new Map<string, number[]>();
-  const allSources: TableConfig[] = [
-    ...plainTables,
-    ...floors.flatMap((f) => f.tables),
-  ];
+  const allSources: TableConfig[] = plainTables.length > 0
+    ? plainTables
+    : floors.flatMap((f) => f.tables);
 
   for (const tbl of allSources) {
     if (Array.isArray(tbl.joinedWith) && tbl.joinedWith.length > 0) {
       for (const peerId of tbl.joinedWith) {
-        if (peerId !== tbl.id) {
+        if (peerId !== tbl.id && validIdSet.has(peerId) && sameFloor(tbl.id, peerId)) {
           ensure(tbl.id).add(peerId);
           ensure(peerId).add(tbl.id);
         }
       }
     }
     if (tbl.joinedGroupId) {
-      const list = groupBuckets.get(tbl.joinedGroupId) || [];
+      const floorKey = hasFloors ? (floorByTableId.get(tbl.id)?.floorId ?? "") : "";
+      if (hasFloors && !floorKey) continue;
+      const bucketKey = `${floorKey}::${tbl.joinedGroupId}`;
+      const list = groupBuckets.get(bucketKey) || [];
       if (!list.includes(tbl.id)) list.push(tbl.id);
-      groupBuckets.set(tbl.joinedGroupId, list);
+      groupBuckets.set(bucketKey, list);
     }
   }
 
   for (const ids of groupBuckets.values()) {
     for (let i = 0; i < ids.length; i++) {
       for (let j = i + 1; j < ids.length; j++) {
-        ensure(ids[i]).add(ids[j]);
-        ensure(ids[j]).add(ids[i]);
+        if (sameFloor(ids[i], ids[j])) {
+          ensure(ids[i]).add(ids[j]);
+          ensure(ids[j]).add(ids[i]);
+        }
       }
     }
   }
@@ -207,8 +264,18 @@ export function getPreJoinedGroups(
       const groupTables = component
         .map((id) => {
           const entry = floorByTableId.get(id);
-          if (entry) return entry.table;
-          const plain = plainTables.find((t) => t.id === id);
+          const plain = plainById.get(id);
+          if (entry && plain) {
+            return {
+              ...entry.table,
+              name: plain.name,
+              capacity: plain.capacity,
+              section: plain.section,
+              joinedWith: plain.joinedWith,
+              joinedGroupId: plain.joinedGroupId,
+            } as FloorTable;
+          }
+          if (entry && plainTables.length === 0) return entry.table;
           if (!plain) return null;
           return {
             ...plain,
@@ -221,10 +288,11 @@ export function getPreJoinedGroups(
         .filter((t): t is FloorTable => Boolean(t));
 
       if (groupTables.length >= 2) {
-        const floorId = floorByTableId.get(component[0])?.floorId || groupTables[0].section || "ground";
+        const validIds = groupTables.map((t) => t.id);
+        const floorId = floorByTableId.get(validIds[0])?.floorId || groupTables[0].section || "ground";
         groups.push({
-          groupId: groupTables[0].joinedGroupId || `joined_${component.join("_")}`,
-          tableIds: component,
+          groupId: groupTables[0].joinedGroupId || `joined_${validIds.join("_")}`,
+          tableIds: validIds,
           tables: groupTables,
           totalCapacity: groupTables.reduce((sum, t) => sum + (t.capacity || 0), 0),
           floorId,
@@ -285,11 +353,11 @@ export function collectFloorJoinedEdges(
     isVacant: boolean;
   },
   preJoinedGroups: JoinedTableGroup[]
-): Array<{ a: FloorTable; b: FloorTable; isOccupied: boolean; totalSeats: number }> {
-  const edgeMap = new Map<string, { a: FloorTable; b: FloorTable; isOccupied: boolean; totalSeats: number }>();
+): Array<{ a: FloorTable; b: FloorTable; isOccupied: boolean; totalSeats: number; showLabel: boolean }> {
+  const edgeMap = new Map<string, { a: FloorTable; b: FloorTable; isOccupied: boolean; totalSeats: number; showLabel: boolean }>();
   const tableById = new Map(floorTables.map((t) => [t.id, t]));
 
-  const addEdge = (a: FloorTable, b: FloorTable, isOccupied: boolean, totalSeats: number) => {
+  const addEdge = (a: FloorTable, b: FloorTable, isOccupied: boolean, totalSeats: number, showLabel: boolean) => {
     const key = a.id < b.id ? `${a.id}-${b.id}` : `${b.id}-${a.id}`;
     const existing = edgeMap.get(key);
     edgeMap.set(key, {
@@ -297,6 +365,7 @@ export function collectFloorJoinedEdges(
       b: a.id < b.id ? b : a,
       isOccupied: Boolean(existing?.isOccupied || isOccupied),
       totalSeats: Math.max(existing?.totalSeats ?? 0, totalSeats),
+      showLabel: Boolean(existing?.showLabel || showLabel),
     });
   };
 
@@ -308,24 +377,31 @@ export function collectFloorJoinedEdges(
     if (onThisFloor.length < 2) continue;
     const isOccupied = onThisFloor.some((t) => !getOccupancy(t.id, t.capacity).isVacant);
     const totalSeats = onThisFloor.reduce((sum, t) => sum + (t.capacity || 0), 0);
-    for (const [a, b] of buildJoinedEdges(onThisFloor)) {
-      addEdge(a, b, isOccupied, totalSeats);
-    }
+    const edges = buildJoinedEdges(onThisFloor);
+    const labelIdx = Math.floor((edges.length - 1) / 2);
+    edges.forEach(([a, b], idx) => {
+      addEdge(a, b, isOccupied, totalSeats, idx === labelIdx);
+    });
   }
 
   // 2. Actively merged serving tokens (assigned_line + shared_lines)
-  const seenTokens = new Set<number>();
+  const seenTokens = new Set<string>();
   for (const tbl of floorTables) {
     const occ = getOccupancy(tbl.id, tbl.capacity);
-    if (occ.isMerged && occ.primaryToken && !seenTokens.has(occ.primaryToken.token_number)) {
-      seenTokens.add(occ.primaryToken.token_number);
-      const linked = occ.tokenTables
-        .map((id) => tableById.get(id))
-        .filter((t): t is FloorTable => Boolean(t));
-      if (linked.length >= 2) {
-        const totalSeats = linked.reduce((sum, t) => sum + (t.capacity || 0), 0);
-        for (const [a, b] of buildJoinedEdges(linked)) {
-          addEdge(a, b, true, totalSeats);
+    if (occ.isMerged && occ.primaryToken) {
+      const tokKey = String(occ.primaryToken.id || occ.primaryToken.token_number);
+      if (!seenTokens.has(tokKey)) {
+        seenTokens.add(tokKey);
+        const linked = occ.tokenTables
+          .map((id) => tableById.get(id))
+          .filter((t): t is FloorTable => Boolean(t));
+        if (linked.length >= 2) {
+          const totalSeats = linked.reduce((sum, t) => sum + (t.capacity || 0), 0);
+          const edges = buildJoinedEdges(linked);
+          const labelIdx = Math.floor((edges.length - 1) / 2);
+          edges.forEach(([a, b], idx) => {
+            addEdge(a, b, true, totalSeats, idx === labelIdx);
+          });
         }
       }
     }

@@ -110,6 +110,8 @@ export function getChairSlots(
   tableW: number,
   tableD: number
 ): ChairSlot[] {
+  if (capacity <= 0) return [];
+
   if (shape === "round") {
     const r = tableW / 2 + 0.52;
     return Array.from({ length: capacity }).map((_, i) => {
@@ -126,6 +128,11 @@ export function getChairSlots(
   // For booths, align seats slightly closer so seated guests sit cleanly on the booth bench rather than inside the backrest
   const sideOffset = shape === "booth" ? tableD / 2 + 0.33 : tableD / 2 + 0.46;
   const endOffset = tableW / 2 + 0.46;
+
+  if (capacity === 1 && shape !== "booth") {
+    slots.push({ position: [0, 0, sideOffset], rotation: Math.PI });
+    return slots;
+  }
 
   if (capacity <= 2 && shape !== "booth") {
     slots.push({ position: [0, 0, sideOffset], rotation: Math.PI });
@@ -195,6 +202,7 @@ function TableFurniture({
   isSofa = false,
   tableId = 0,
   tableEdgeZ = 0.46,
+  seedPrefix,
 }: {
   slots: ReturnType<typeof getChairSlots>;
   seated: number;
@@ -205,6 +213,7 @@ function TableFurniture({
   isSofa?: boolean;
   tableId?: number;
   tableEdgeZ?: number;
+  seedPrefix?: string;
 }) {
   const invalidate = useThree(state => state.invalidate);
   const matrices = useMemo(() => {
@@ -255,7 +264,7 @@ function TableFurniture({
             seatPosition={slot.position}
             seatRotation={slot.rotation}
             groupColor={groupColor}
-            seedKey={`tbl-${tableId}-seat-${i}`}
+            seedKey={`${seedPrefix ?? `tbl-${tableId}`}-seat-${i}`}
             dimmed={dimmed}
             isBooth={isBooth}
             isSofa={isSofa}
@@ -307,10 +316,12 @@ function SofaLounge({
   position,
   rotation,
   colorIndex = 0,
+  seedPrefix,
 }: {
   position: [number, number, number];
   rotation: number;
   colorIndex?: number;
+  seedPrefix?: string;
 }) {
   const fabricColor = SOFA_FABRIC_COLORS[colorIndex % SOFA_FABRIC_COLORS.length];
   const trimColor = colorIndex % 2 === 0 ? "#4a3359" : "#234d5c";
@@ -364,6 +375,7 @@ function SofaLounge({
         color={fabricColor}
         isSofa
         tableId={900 + colorIndex}
+        seedPrefix={seedPrefix ?? `sofa-${colorIndex}`}
       />
     </group>
   );
@@ -482,7 +494,7 @@ const DineTable3D = React.memo(function DineTable3D({
   const triggerOperationalClick = useCallback((cx: number, cy: number) => {
     if (isEditorMode) return;
     const now = Date.now();
-    if (now - lastSelectTsRef.current < 120) return;
+    if (now - lastSelectTsRef.current < 350) return;
     lastSelectTsRef.current = now;
     onTableClick(table.id, cx, cy);
   }, [isEditorMode, table.id, onTableClick]);
@@ -520,20 +532,29 @@ const DineTable3D = React.memo(function DineTable3D({
   }, [table.id, isEditorMode, onTableHover]);
 
   const handlePointerOut = useCallback(() => {
+    pointerDownPosRef.current = null;
     if (!isEditorMode) document.body.style.cursor = "default";
     onTableHover(null);
   }, [isEditorMode, onTableHover]);
+
+  useEffect(() => {
+    return () => {
+      document.body.style.cursor = "default";
+    };
+  }, []);
 
   const glowColor = dimmed
     ? "#45404a"
     : isSelected
     ? "#fb7185"
-    : isLingering || blocked
+    : isLingering
     ? "#ef4444"
     : isExtended
-    ? "#f59e0b"
+    ? "#fb923c"
     : isOccupied
     ? "#6366f1"
+    : blocked
+    ? "#64748b"
     : recommended
     ? "#f59e0b"
     : "#10b981";
@@ -547,6 +568,9 @@ const DineTable3D = React.memo(function DineTable3D({
   );
   const tableH = 0.08;
   const tableY = 0.76;
+  const mainLabelSize = Math.min(1.05, Math.max(0.42, (tableW * 0.76) / 2.7));
+  const countLabelSize = Math.min(0.66, Math.max(0.34, (tableW * 0.62) / 2.7));
+  const labelShiftZ = isOccupied && !isEditorMode && !dimmed ? Math.min(0.24, tableD * 0.19) : 0;
   const tableColor = dimmed
     ? "#39323d"
     : isSelected
@@ -554,12 +578,14 @@ const DineTable3D = React.memo(function DineTable3D({
     : isLingering
     ? "#dc2626"
     : isExtended
-    ? "#d97706"
+    ? "#ea580c"
     : isOccupied
     ? "#4f46e5"
+    : blocked
+    ? "#64748b"
     : recommended
     ? "#f59e0b"
-    : isVacant && !blocked
+    : isVacant
     ? "#f3eadc"
     : "#64748b";
   const chairColor = dimmed
@@ -568,11 +594,15 @@ const DineTable3D = React.memo(function DineTable3D({
     ? "#fda4af"
     : isLingering
     ? "#fca5a5"
+    : isExtended
+    ? "#fdba74"
     : isOccupied
     ? "#818cf8"
+    : blocked
+    ? "#64748b"
     : recommended
     ? "#fcd34d"
-    : isVacant && !blocked
+    : isVacant
     ? "#e6dac9"
     : "#64748b";
 
@@ -652,8 +682,8 @@ const DineTable3D = React.memo(function DineTable3D({
         <>
           {[-tableD / 2 - 0.35, tableD / 2 + 0.35].map((bz, i) => (
             <group key={i} position={[0, 0, bz]} rotation={[0, i === 0 ? 0 : Math.PI, 0]}>
-              <mesh position={[0, 0.3, 0]}>
-                <boxGeometry args={[tableW, 0.35, 0.35]} />
+              <mesh position={[0, 0.2375, 0]}>
+                <boxGeometry args={[tableW, 0.475, 0.42]} />
                 <meshStandardMaterial color="#3d3752" roughness={0.85} />
               </mesh>
               <mesh position={[0, 0.65, -0.15]}>
@@ -673,15 +703,20 @@ const DineTable3D = React.memo(function DineTable3D({
         color={chairColor}
         isBooth={table.shape === "booth"}
         tableId={table.id}
-        tableEdgeZ={isRound ? tableW / 2 + 0.52 : table.shape === "booth" ? tableD / 2 + 0.33 : tableD / 2 + 0.46}
+        tableEdgeZ={isRound ? 0.52 : table.shape === "booth" ? 0.33 : 0.46}
       />
-      <SceneLabel text={`T${table.id}`} position={[0, tableY + 0.045, 0]} size={1.2}
-        color={isVacant && !dimmed && !blocked ? "#1e293b" : "#ffffff"} flat />
+      <SceneLabel
+        text={`T${table.id}`}
+        position={[0, tableY + 0.045, -labelShiftZ]}
+        size={mainLabelSize}
+        color={isVacant && !dimmed && !blocked ? "#1e293b" : "#ffffff"}
+        flat
+      />
       {isOccupied && !isEditorMode && !dimmed && (
         <SceneLabel
           text={`${tableSeatedPax}/${table.capacity}P`}
-          position={[0, tableY + 0.048, isRound ? tableD * 0.24 : Math.min(0.45, tableD * 0.28)]}
-          size={0.75}
+          position={[0, tableY + 0.048, labelShiftZ]}
+          size={countLabelSize}
           color="#fde68a"
           flat
         />
@@ -727,7 +762,7 @@ const DineTable3D = React.memo(function DineTable3D({
                   onClick={(e) => {
                     e.stopPropagation();
                     onUpdateTable?.(table.id, {
-                      width: Math.min(8.0, Math.round((tableW + 0.2) * 10) / 10),
+                      width: Math.min(10.0, Math.round((tableW + 0.2) * 10) / 10),
                     });
                   }}
                   className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-white font-bold flex items-center justify-center cursor-pointer text-xs"
@@ -758,7 +793,7 @@ const DineTable3D = React.memo(function DineTable3D({
                     onClick={(e) => {
                       e.stopPropagation();
                       onUpdateTable?.(table.id, {
-                        depth: Math.min(6.0, Math.round((tableD + 0.2) * 10) / 10),
+                        depth: Math.min(8.0, Math.round((tableD + 0.2) * 10) / 10),
                       });
                     }}
                     className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-white font-bold flex items-center justify-center cursor-pointer text-xs"
@@ -804,7 +839,7 @@ const DineTable3D = React.memo(function DineTable3D({
         onPointerOut={handlePointerOut}
         visible={true}
       >
-        <boxGeometry args={[Math.max(tableW, tableD) + 1.5, 2.6, Math.max(tableW, tableD) + 1.5]} />
+        <boxGeometry args={[tableW + 1.5, 2.6, tableD + 1.5]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
 
@@ -1455,11 +1490,13 @@ function JoinedTableBridge({
   tableB,
   isOccupied,
   totalSeats,
+  showLabel = true,
 }: {
   tableA: FloorTable;
   tableB: FloorTable;
   isOccupied: boolean;
   totalSeats: number;
+  showLabel?: boolean;
 }) {
   const dx = tableB.x - tableA.x;
   const dz = tableB.z - tableA.z;
@@ -1492,13 +1529,15 @@ function JoinedTableBridge({
         <boxGeometry args={[length, 0.01, bridgeDepth + 0.45]} />
         <meshBasicMaterial color={ringColor} transparent opacity={0.28} />
       </mesh>
-      <SceneLabel
-        text={`${totalSeats}P JOINED`}
-        position={[0, 0.805, 0]}
-        size={0.75}
-        color={isOccupied ? "#ffffff" : "#1e293b"}
-        flat
-      />
+      {showLabel && (
+        <SceneLabel
+          text={`${totalSeats}P JOINED`}
+          position={[0, 0.805, 0]}
+          size={Math.min(0.75, Math.max(0.42, (length * 0.72) / 2.7))}
+          color={isOccupied ? "#ffffff" : "#1e293b"}
+          flat
+        />
+      )}
     </group>
   );
 }
@@ -2205,6 +2244,7 @@ export default function DineFloorScene({
                       position={[0, 0, 0]}
                       rotation={(d.rotation ?? 0) * (Math.PI / 180)}
                       colorIndex={di}
+                      seedPrefix={`sofa-${floorItem.id}-${di}`}
                     />
                   );
                   break;
@@ -2249,6 +2289,7 @@ export default function DineFloorScene({
                 tableB={edge.b}
                 isOccupied={edge.isOccupied}
                 totalSeats={edge.totalSeats}
+                showLabel={edge.showLabel}
               />
             ))}
 

@@ -1,11 +1,11 @@
 "use client";
 
 import React, { useState, useMemo, useEffect, useRef } from "react";
-import { WaitingToken } from "@/types/api";
+import { ServingToken, WaitingToken } from "@/types/api";
 import { EnhancedTableConfig, resolveTableStatus } from "@/types/dine";
-import { getWaitingTokenPax, getElapsedWaitMinutes } from "./hooks/useSmartSeatingMatcher";
+import { getWaitingTokenPax } from "./hooks/useSmartSeatingMatcher";
 import ModalPortal from "@/components/ui/ModalPortal";
-import { formatDisplayPhone, getFloorAbbreviation } from "./floorLabels";
+import { FloorRef, formatDisplayPhone, getFloorAbbreviation } from "./floorLabels";
 import {
   Users,
   Clock,
@@ -41,13 +41,16 @@ export interface WaitlistPeekDrawerProps {
   onClose: () => void;
   waitingTokens: WaitingToken[];
   tables: EnhancedTableConfig[];
+  tableTokensMap?: Map<number, ServingToken[]>;
+  floors?: FloorRef[];
   prefix?: string;
-  onSeatParty: (token: WaitingToken, tableId?: number) => void | Promise<void>;
+  onSeatParty: (token: WaitingToken, tableId?: number) => void | boolean | Promise<boolean | void>;
   onOpenJoinModal?: (token: WaitingToken) => void;
   onPageParty?: (token: WaitingToken) => void | Promise<void>;
   onNoShowParty?: (token: WaitingToken) => void | Promise<void>;
   onOpenWalkInModal?: () => void;
   isReadOnly?: boolean;
+  isPaused?: boolean;
   isLoading?: boolean;
 }
 
@@ -205,6 +208,8 @@ export default function WaitlistPeekDrawer({
   onClose,
   waitingTokens = [],
   tables = [],
+  tableTokensMap,
+  floors = [],
   prefix = "",
   onSeatParty,
   onOpenJoinModal,
@@ -212,6 +217,7 @@ export default function WaitlistPeekDrawer({
   onNoShowParty,
   onOpenWalkInModal,
   isReadOnly = false,
+  isPaused = false,
   isLoading = false,
 }: WaitlistPeekDrawerProps) {
   const [searchQuery, setSearchQuery] = useState("");
@@ -223,18 +229,33 @@ export default function WaitlistPeekDrawer({
   const [seatingTokenId, setSeatingTokenId] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
+  const getEffectiveStatus = (t: EnhancedTableConfig) => {
+    if (tableTokensMap) {
+      return resolveTableStatus(t, tableTokensMap.get(t.id) || []);
+    }
+    return t.status ?? resolveTableStatus(t, []);
+  };
+
   // Available vacant tables that can seat guests immediately
   const vacantTables = useMemo(() => {
-    return tables.filter((t) => resolveTableStatus(t) === "available");
-  }, [tables]);
+    return tables.filter((t) => getEffectiveStatus(t) === "available");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tables, tableTokensMap]);
 
   // Partially occupied tables that still have open spare seats available for sharing
   const shareableTables = useMemo(() => {
     return tables.filter((t) => {
-      const st = resolveTableStatus(t);
+      const st = getEffectiveStatus(t);
       return (st === "seated" || st === "check_dropped") && (t.spareSeats ?? 0) > 0;
     });
-  }, [tables]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tables, tableTokensMap]);
+
+  const queueIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    waitingTokens.forEach((tok, idx) => map.set(tok.id, idx + 1));
+    return map;
+  }, [waitingTokens]);
 
   const totalVacantSeats = useMemo(() => {
     return vacantTables.reduce((sum, t) => sum + (t.capacity || 0), 0);
@@ -328,7 +349,7 @@ export default function WaitlistPeekDrawer({
 
   // Page SMS button handler with debounce & visual feedback
   const handlePageClick = async (token: WaitingToken) => {
-    if (isReadOnly) return;
+    if (isReadOnly || isPaused || isLoading) return;
     const now = Date.now();
     setPagedCooldownMap((prev) => ({ ...prev, [token.id]: now }));
     if (onPageParty) {
@@ -337,7 +358,7 @@ export default function WaitlistPeekDrawer({
   };
 
   const handleConfirmNoShow = async (token: WaitingToken) => {
-    if (isReadOnly) return;
+    if (isReadOnly || isPaused || isLoading) return;
     setConfirmNoShowId(null);
     if (onNoShowParty) {
       await onNoShowParty(token);
@@ -345,7 +366,7 @@ export default function WaitlistPeekDrawer({
   };
 
   const handleSeatParty = async (token: WaitingToken, tableId?: number) => {
-    if (isReadOnly || isLoading) return;
+    if (isReadOnly || isPaused || isLoading) return;
     setSeatingTokenId(token.id);
     try {
       await onSeatParty(token, tableId);
@@ -440,7 +461,8 @@ export default function WaitlistPeekDrawer({
               <button
                 type="button"
                 onClick={onOpenWalkInModal}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white shadow-2xs transition-all cursor-pointer"
+                disabled={isReadOnly || isPaused || isLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-2xs transition-all cursor-pointer"
                 title="Add new walk-in guest"
               >
                 <Plus size={13} strokeWidth={2.5} />
@@ -558,7 +580,8 @@ export default function WaitlistPeekDrawer({
                 <button
                   type="button"
                   onClick={onOpenWalkInModal}
-                  className="mt-4 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm transition-all cursor-pointer"
+                  disabled={isReadOnly || isPaused || isLoading}
+                  className="mt-4 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs shadow-sm transition-all cursor-pointer"
                 >
                   <Plus size={14} />
                   <span>Add First Walk-In Party</span>
@@ -656,7 +679,7 @@ export default function WaitlistPeekDrawer({
                       </span>
 
                       <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-slate-100/80 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400">
-                        #{index + 1} in queue
+                        #{queueIndexById.get(token.id) ?? index + 1} in queue
                       </span>
                     </div>
                   </div>
@@ -694,7 +717,7 @@ export default function WaitlistPeekDrawer({
                           <span className="font-extrabold text-slate-900 dark:text-white">{bestTable.name || `Table ${bestTable.id}`}</span>
                           <span className="text-slate-400 dark:text-slate-500 font-medium">
                             ({isBestTableShared ? `${bestTable.spareSeats} left` : `${bestTable.capacity}p`}
-                            {bestTable.section ? ` · ${getFloorAbbreviation(bestTable.section)}` : ""})
+                            {bestTable.section ? ` · ${getFloorAbbreviation(bestTable.section, floors)}` : ""})
                           </span>
                         </div>
                       </div>
@@ -731,7 +754,7 @@ export default function WaitlistPeekDrawer({
 
                       <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
                         {selectableTables.map((t) => {
-                          const isSharedTable = resolveTableStatus(t) !== "available";
+                          const isSharedTable = getEffectiveStatus(t) !== "available";
                           const availCap = isSharedTable ? (t.spareSeats ?? 0) : t.capacity;
                           const isFit = availCap >= pax;
                           return (
@@ -739,7 +762,7 @@ export default function WaitlistPeekDrawer({
                               key={t.id}
                               type="button"
                               onClick={() => handleSeatParty(token, t.id)}
-                              disabled={isSeatingThis || isReadOnly || !isFit}
+                              disabled={isSeatingThis || isReadOnly || isPaused || isLoading || !isFit}
                               className={`w-full p-2 rounded-lg text-left text-xs font-medium flex items-center justify-between transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                                 isFit
                                   ? isSharedTable
@@ -757,7 +780,7 @@ export default function WaitlistPeekDrawer({
                                 </span>
                                 {t.section && (
                                   <span className="text-[10px] text-slate-400 flex items-center gap-0.5 shrink-0">
-                                    <MapPin size={9} /> {getFloorAbbreviation(t.section)}
+                                    <MapPin size={9} /> {getFloorAbbreviation(t.section, floors)}
                                   </span>
                                 )}
                               </div>
@@ -789,8 +812,8 @@ export default function WaitlistPeekDrawer({
                       <button
                         type="button"
                         onClick={() => handleSeatParty(token, bestTable.id)}
-                        disabled={isSeatingThis || isLoading || isReadOnly}
-                        className={`flex-1 h-[38px] min-h-[38px] py-1.5 px-3 rounded-xl active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer disabled:opacity-50 ${
+                        disabled={isSeatingThis || isLoading || isReadOnly || isPaused}
+                        className={`flex-1 h-[38px] min-h-[38px] py-1.5 px-3 rounded-xl active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                           isBestTableShared
                             ? "bg-teal-600 hover:bg-teal-700"
                             : "bg-emerald-600 hover:bg-emerald-700"
@@ -803,12 +826,12 @@ export default function WaitlistPeekDrawer({
                             : `Seat at ${bestTable.name || `T${bestTable.id}`} (${bestTable.capacity}p)`}
                         </span>
                       </button>
-                    ) : !bestTable && onOpenJoinModal && vacantTables.length >= 2 ? (
+                    ) : !bestTable && onOpenJoinModal && vacantTables.length >= 2 && totalVacantSeats >= pax ? (
                       <button
                         type="button"
                         onClick={() => onOpenJoinModal(token)}
-                        disabled={isSeatingThis || isLoading || isReadOnly}
-                        className="flex-1 h-[38px] min-h-[38px] py-1.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                        disabled={isSeatingThis || isLoading || isReadOnly || isPaused}
+                        className="flex-1 h-[38px] min-h-[38px] py-1.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <span>Join Tables to Seat ({pax}p)</span>
                         <ChevronRight size={13} />
@@ -817,8 +840,8 @@ export default function WaitlistPeekDrawer({
                       <button
                         type="button"
                         onClick={() => setTablePickerTokenId((prev) => (prev === token.id ? null : token.id))}
-                        disabled={isSeatingThis || isLoading || isReadOnly}
-                        className="flex-1 h-[38px] min-h-[38px] py-1.5 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                        disabled={isSeatingThis || isLoading || isReadOnly || isPaused}
+                        className="flex-1 h-[38px] min-h-[38px] py-1.5 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <span>Choose Table to Seat</span>
                         <ChevronRight size={13} />
@@ -829,9 +852,9 @@ export default function WaitlistPeekDrawer({
                     <button
                       type="button"
                       onClick={() => handlePageClick(token)}
-                      disabled={isRecentlyPaged || isReadOnly}
+                      disabled={isRecentlyPaged || isReadOnly || isPaused || isLoading}
                       title={isRecentlyPaged ? "SMS already sent to this party" : "Send SMS notification"}
-                      className={`h-[38px] px-3.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-all cursor-pointer ${
+                      className={`h-[38px] px-3.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                         isRecentlyPaged
                           ? "bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800"
                           : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700"
@@ -854,9 +877,9 @@ export default function WaitlistPeekDrawer({
                     <button
                       type="button"
                       onClick={() => setConfirmNoShowId((prev) => (prev === token.id ? null : token.id))}
-                      disabled={isLoading || isReadOnly}
+                      disabled={isLoading || isReadOnly || isPaused}
                       title="Mark party as no-show or cancel"
-                      className="w-[38px] h-[38px] rounded-xl flex items-center justify-center text-slate-400 hover:text-rose-600 bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-slate-200/80 dark:border-slate-700 hover:border-rose-200 dark:hover:border-rose-900 transition-colors cursor-pointer shrink-0"
+                      className="w-[38px] h-[38px] rounded-xl flex items-center justify-center text-slate-400 hover:text-rose-600 bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-50 disabled:cursor-not-allowed border border-slate-200/80 dark:border-slate-700 hover:border-rose-200 dark:hover:border-rose-900 transition-colors cursor-pointer shrink-0"
                     >
                       <UserX size={14} />
                     </button>
@@ -873,7 +896,8 @@ export default function WaitlistPeekDrawer({
                         <button
                           type="button"
                           onClick={() => handleConfirmNoShow(token)}
-                          className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-2xs cursor-pointer"
+                          disabled={isLoading || isReadOnly || isPaused}
+                          className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold shadow-2xs cursor-pointer"
                         >
                           Confirm
                         </button>

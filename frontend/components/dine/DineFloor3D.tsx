@@ -175,6 +175,8 @@ export default function DineFloor3D({
         e.preventDefault();
         toggleFullscreen();
       } else if (e.key === "Escape" && isFullscreen) {
+        // Let top-level dialogs / modals handle Escape first before exiting CSS fullscreen
+        if (document.querySelector("dialog[open], [role='dialog']")) return;
         setIsFullscreen(false);
       }
     };
@@ -218,30 +220,45 @@ export default function DineFloor3D({
     viewMode,
     setViewMode,
   } = useFloorLayout(queueId, tables, sharedLayout);
-  const isEditorMode = canEditLayout && editing;
+  const canEdit = canEditLayout && !isReadOnly;
+  const isEditorMode = canEdit && editing;
 
   const floors = layout.floors;
   const preJoinedGroups = useMemo(() => getPreJoinedGroups(floors, tables), [floors, tables]);
 
   // Table occupancy state (joined-group aware, matching DineTableGrid)
-  const { getOccupancy, vacantTables } = use3DTableState(
+  const { getOccupancy } = use3DTableState(
     tables,
     allServingTokens,
     preJoinedGroups
   );
 
-  const sectionKey = selectedSection.toLowerCase();
-  const sectionFloor = floors.find((floor) =>
-    floor.id.toLowerCase() === sectionKey || floor.name.toLowerCase() === sectionKey ||
-    floor.tables.some((table) => (table.section || "Main Dining").toLowerCase() === sectionKey)
+  // Ready & unblocked vacant tables (respects pre-joined group occupancy)
+  const readyVacantTables = useMemo(
+    () => tables.filter((t) => getOccupancy(t.id, t.capacity).isVacant && !blockedTableIds.has(t.id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tables, allServingTokens, preJoinedGroups, blockedTableIds]
   );
+
+  const sectionKey = selectedSection.trim().toLowerCase();
+  const exactFloor = floors.find(
+    (floor) => floor.id.toLowerCase() === sectionKey || floor.name.toLowerCase() === sectionKey
+  );
+  const sectionFloor =
+    exactFloor ??
+    floors.find((floor) =>
+      floor.tables.some((table) => (table.section || "Main Dining").trim().toLowerCase() === sectionKey)
+    );
   const activeFloor = (isEditorMode ? floors.find((floor) => floor.id === activeFloorId) : sectionFloor) ?? floors[0];
   const allTables = floors.flatMap((floor) => floor.tables);
   const selected = allTables.find((table) => table.id === selectedTableId);
   const hovered = allTables.find((table) => table.id === hoveredTableId);
-  const visibleTables = selectedSection === "all" ? allTables : allTables.filter((table) =>
-    (table.section || "Main Dining").toLowerCase() === sectionKey || sectionFloor?.tables.some((item) => item.id === table.id)
-  );
+  const visibleTables =
+    selectedSection === "all"
+      ? allTables
+      : exactFloor
+        ? allTables.filter((table) => exactFloor.tables.some((item) => item.id === table.id))
+        : allTables.filter((table) => (table.section || "Main Dining").trim().toLowerCase() === sectionKey);
   const vacantCount = visibleTables.filter((table) => getOccupancy(table.id, table.capacity).isVacant && !blockedTableIds.has(table.id)).length;
   const selectedJoinedGroup = useMemo(
     () => (selected ? preJoinedGroups.find((g) => g.tableIds.includes(selected.id)) ?? null : null),
@@ -274,6 +291,7 @@ export default function DineFloor3D({
     setSelectedTableId(null);
     setHoveredTableId(null);
     setFocusTable(false);
+    setSaveError(false);
   }, [selectedSection, isEditorMode]);
 
   // Keep user in fullscreen during customer assignment, walk-in, and table operations!
@@ -335,11 +353,11 @@ export default function DineFloor3D({
           : undefined
       }
     >
-      {isEditorMode ? <DineFloorTabs
+      {isEditorMode && activeFloor ? <DineFloorTabs
         floors={floors} activeFloorId={activeFloor.id} onSwitch={setActiveFloorId}
         viewMode={viewMode} onToggleViewMode={() => setViewMode(viewMode === "avenue" ? "single_block" : "avenue")}
-        isReadOnly={!canEditLayout} isEditorMode={isEditorMode}
-        onToggleEditor={() => setEditorMode(false)} isDirty={isDirty}
+        isReadOnly={!canEdit} isEditorMode={isEditorMode}
+        onToggleEditor={() => { setSaveError(false); setEditorMode(false); }} isDirty={isDirty}
         isSaving={isSaving} onSave={handleSave} onAddFloor={addFloor}
         isFullscreen={isFullscreen} onToggleFullscreen={toggleFullscreen}
       /> : <div className="absolute inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 bg-slate-950/85 p-2 text-xs text-slate-100">
@@ -394,8 +412,9 @@ export default function DineFloor3D({
               </span>
             )}
           </button>
-          {canEditLayout && <button type="button" className="p-1.5 hover:text-white cursor-pointer" onClick={() => {
+          {canEdit && activeFloor && <button type="button" className="p-1.5 hover:text-white cursor-pointer" onClick={() => {
             setPaperViewOpen(false);
+            setSaveError(false);
             setActiveFloorId(activeFloor.id);
             setEditorMode(true);
           }}>Edit Layout</button>}
@@ -418,6 +437,7 @@ export default function DineFloor3D({
             cameraPreset={cameraPreset}
             focusTableId={focusTable ? selected?.id : undefined}
             sectionFloorId={sectionFloor?.id}
+            selectedSection={selectedSection}
             recommendedTableIds={recommendedTableIds}
             blockedTableIds={blockedTableIds}
             onContextLost={handleWebGLFailure}
@@ -466,7 +486,10 @@ export default function DineFloor3D({
             onUpdateTable={(tblId, updates) =>
               updateTable(activeFloor.id, tblId, updates)
             }
-            onDeleteTable={(tblId) => deleteTable(activeFloor.id, tblId)}
+            onDeleteTable={(tblId) => {
+              deleteTable(activeFloor.id, tblId);
+              if (selectedTableId === tblId) setSelectedTableId(null);
+            }}
           />
         )}
       </div>
@@ -497,7 +520,14 @@ export default function DineFloor3D({
                 <button
                   type="button"
                   disabled={isPaused}
-                  onClick={() => openOperation(() => onWalkIn(vacantTables[0]?.id ?? visibleTables[0]?.id ?? 1))}
+                  onClick={() => openOperation(() => {
+                    const preferred =
+                      readyVacantTables.find((t) => visibleTables.some((v) => v.id === t.id)) ??
+                      readyVacantTables[0] ??
+                      visibleTables.find((t) => !blockedTableIds.has(t.id)) ??
+                      visibleTables[0];
+                    onWalkIn(preferred?.id ?? 1);
+                  })}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#513BFA] hover:bg-[#432EE0] px-3 py-1.5 text-xs font-bold text-white shadow-[0_4px_12px_rgba(81,59,250,0.24)] transition-colors disabled:opacity-50 cursor-pointer"
                 >
                   <UserPlus size={13} />
@@ -573,8 +603,8 @@ export default function DineFloor3D({
             ) : (
               filteredPaperWaiting.map((token) => {
                 const pax = getTokenPax(token);
-                const fitSingle = [...vacantTables]
-                  .filter((t) => !blockedTableIds.has(t.id) && t.capacity >= pax)
+                const fitSingle = [...readyVacantTables]
+                  .filter((t) => t.capacity >= pax)
                   .sort((a, b) => a.capacity - b.capacity)[0] || null;
                 const fitShared = !fitSingle
                   ? tables
@@ -594,10 +624,15 @@ export default function DineFloor3D({
                       .filter(
                         (grp) =>
                           grp.totalCapacity >= pax &&
-                          grp.tableIds.every((id) => getOccupancy(id, 1).isVacant && !blockedTableIds.has(id))
+                          grp.tableIds.every((id) => {
+                            const tbl = tables.find((t) => t.id === id);
+                            return Boolean(tbl && getOccupancy(id, tbl.capacity).isVacant && !blockedTableIds.has(id));
+                          })
                       )
                       .sort((a, b) => a.totalCapacity - b.totalCapacity)[0] || null
                   : null;
+                const totalReadySeats = readyVacantTables.reduce((sum, t) => sum + (t.capacity || 0), 0);
+                const canJoinToSeat = readyVacantTables.length >= 2 && totalReadySeats >= pax;
                 const cleanPhone = formatDisplayPhone(token.customer_phone);
                 const isBusy = seatingPaperId === token.id;
 
@@ -634,7 +669,7 @@ export default function DineFloor3D({
                       </button>
                     </div>
 
-                    {!isReadOnly && (fitSingle || fitShared || fitJoined || vacantTables.length >= 2) && (
+                    {!isReadOnly && (fitSingle || fitShared || fitJoined || canJoinToSeat) && (
                       <div className="flex items-center gap-1.5">
                         {fitSingle ? (
                           <button
@@ -643,8 +678,8 @@ export default function DineFloor3D({
                             onClick={async () => {
                               setSeatingPaperId(token.id);
                               try {
-                                await onSeatWaitingParty?.(token, fitSingle.id, null);
-                                setSelectedTableId(fitSingle.id);
+                                const ok = await onSeatWaitingParty?.(token, fitSingle.id, null);
+                                if (ok !== false) setSelectedTableId(fitSingle.id);
                               } finally {
                                 setSeatingPaperId(null);
                               }
@@ -660,8 +695,8 @@ export default function DineFloor3D({
                             onClick={async () => {
                               setSeatingPaperId(token.id);
                               try {
-                                await onSeatWaitingParty?.(token, fitShared.id, null);
-                                setSelectedTableId(fitShared.id);
+                                const ok = await onSeatWaitingParty?.(token, fitShared.id, null);
+                                if (ok !== false) setSelectedTableId(fitShared.id);
                               } finally {
                                 setSeatingPaperId(null);
                               }
@@ -679,8 +714,8 @@ export default function DineFloor3D({
                             onClick={async () => {
                               setSeatingPaperId(token.id);
                               try {
-                                await onSeatWaitingParty?.(token, fitJoined.tableIds[0], fitJoined);
-                                setSelectedTableId(fitJoined.tableIds[0]);
+                                const ok = await onSeatWaitingParty?.(token, fitJoined.tableIds[0], fitJoined);
+                                if (ok !== false) setSelectedTableId(fitJoined.tableIds[0]);
                               } finally {
                                 setSeatingPaperId(null);
                               }
@@ -694,7 +729,7 @@ export default function DineFloor3D({
                                 : `Seat at ${fitJoined.tableIds.map((id) => `T${id}`).join(" + ")} (${fitJoined.totalCapacity}p)`}
                             </span>
                           </button>
-                        ) : vacantTables.length >= 2 ? (
+                        ) : canJoinToSeat ? (
                           <button
                             type="button"
                             disabled={isPaused}
@@ -744,9 +779,9 @@ export default function DineFloor3D({
             onGiveBillSingleParty={onGiveBillSingleParty}
             onUpdatePaymentStatus={onUpdatePaymentStatus}
             onOpenPaymentPicker={onOpenPaymentPicker}
-            vacantTables={vacantTables.filter((table) => !blockedTableIds.has(table.id))}
+            vacantTables={readyVacantTables.filter((table) => table.id !== selected.id)}
             isBlocked={blockedTableIds.has(selected.id)}
-            canEditLayout={canEditLayout}
+            canEditLayout={canEdit}
             preJoinedGroup={selectedJoinedGroup}
             sectionName={floors.find((floor) => floor.tables.some((table) => table.id === selected.id))?.name}
             onClose={handleHudClose}
@@ -792,19 +827,23 @@ export default function DineFloor3D({
         />
       )}
 
-      {!isEditorMode && hovered && hoverPoint && !selected && (
-        <div className="pointer-events-none fixed z-30 max-w-[min(90vw,24rem)] rounded-full bg-slate-950/95 px-3 py-1.5 text-xs text-white shadow" style={{
-          left: Math.max(8, Math.min(hoverPoint.x, window.innerWidth - 290)),
-          top: Math.max(8, hoverPoint.y - 42),
-        }}>
-          {hovered.name} · {hovered.capacity}p · {getFloorAbbreviation(resolveFloorFullName(hovered.section, floors))} · {(() => {
-            const status = getOccupancy(hovered.id, hovered.capacity);
-            return status.primaryToken
-              ? `Token ${prefix}${status.primaryToken.token_number} · ${status.elapsedMins}m dining`
-              : blockedTableIds.has(hovered.id) ? "Unavailable" : "Clean & Ready";
-          })()}
-        </div>
-      )}
+      {!isEditorMode && hovered && hoverPoint && !selected && (() => {
+        const hoverFloorName = floors.find((floor) => floor.tables.some((table) => table.id === hovered.id))?.name;
+        const status = getOccupancy(hovered.id, hovered.capacity);
+        const partyText = status.tokens.length > 1
+          ? `${status.tokens.length} parties · ${status.seatedPax}/${status.groupCapacity}p · ${status.elapsedMins}m`
+          : status.primaryToken
+            ? `Token ${prefix}${status.primaryToken.token_number} · ${status.elapsedMins}m dining`
+            : blockedTableIds.has(hovered.id) ? "Unavailable" : "Clean & Ready";
+        return (
+          <div className="pointer-events-none fixed z-30 max-w-[min(90vw,24rem)] rounded-full bg-slate-950/95 px-3 py-1.5 text-xs text-white shadow" style={{
+            left: Math.max(8, Math.min(hoverPoint.x, window.innerWidth - 290)),
+            top: Math.max(8, hoverPoint.y - 42),
+          }}>
+            {hovered.name} · {hovered.capacity}p · {getFloorAbbreviation(resolveFloorFullName(hoverFloorName || hovered.section, floors))} · {partyText}
+          </div>
+        );
+      })()}
 
       {!selected && !isEditorMode && <p className="pointer-events-none absolute inset-x-0 bottom-12 text-center text-xs text-slate-300">
         Drag to orbit · scroll or pinch to zoom · select a table

@@ -76,7 +76,9 @@ interface Props {
 
 function getElapsedMinutes(isoString?: string | null): number {
     if (!isoString) return 0;
-    const diffMs = Date.now() - new Date(isoString).getTime();
+    const ts = new Date(isoString).getTime();
+    if (!Number.isFinite(ts)) return 0;
+    const diffMs = Date.now() - ts;
     return Math.max(0, Math.floor(diffMs / 60000));
 }
 
@@ -86,7 +88,14 @@ function getTokenPax(token: WaitingToken | ServingToken): number {
     }
     const cd = (token as any).custom_data;
     if (cd && typeof cd === "object") {
-        const val = cd.pax ?? cd.pax_count ?? cd.no_of_pax ?? cd.number_of_pax;
+        const val =
+            cd.pax ??
+            cd.pax_count ??
+            cd.no_of_pax ??
+            cd.number_of_pax ??
+            cd.group_size ??
+            cd.party_size ??
+            cd.guests;
         if (val !== undefined && val !== null) {
             const parsed = parseInt(String(val), 10);
             if (!isNaN(parsed) && parsed > 0) return parsed;
@@ -97,7 +106,9 @@ function getTokenPax(token: WaitingToken | ServingToken): number {
 
 function formatPaperWaitDuration(isoString?: string | null): { text: string; severity: "low" | "medium" | "high" } {
     if (!isoString) return { text: "Just now", severity: "low" };
-    const diffMs = Date.now() - new Date(isoString).getTime();
+    const ts = new Date(isoString).getTime();
+    if (!Number.isFinite(ts)) return { text: "Just now", severity: "low" };
+    const diffMs = Date.now() - ts;
     const mins = Math.max(0, Math.floor(diffMs / 60000));
 
     if (mins < 1) return { text: "Just now", severity: "low" };
@@ -162,7 +173,7 @@ export default function DineTableGrid({
     useEffect(() => {
         try {
             const saved = localStorage.getItem(preferenceKey);
-            setViewMode(saved === "2d" || saved === "paper" ? saved : "3d");
+            setViewMode(saved === "2d" ? "2d" : "3d");
         } catch {
             setViewMode("3d");
         }
@@ -242,15 +253,32 @@ export default function DineTableGrid({
                 const saved = localStorage.getItem(`dining_custom_zones_${queueId}`);
                 if (saved) {
                     const parsed = JSON.parse(saved);
-                    if (Array.isArray(parsed)) setCustomZones(parsed);
+                    if (Array.isArray(parsed)) {
+                        setCustomZones(parsed);
+                        return;
+                    }
                 }
             } catch {}
+            setCustomZones([]);
         }
     }, [queueId]);
 
+    const layoutSyncSignature = (layout: RestaurantLayout | null | undefined) => {
+        if (!layout) return "";
+        return JSON.stringify(
+            (layout.floors ?? []).map((f) => [
+                f.id,
+                f.name,
+                (f.tables ?? [])
+                    .map((t) => [t.id, t.joinedGroupId ?? null, [...(t.joinedWith ?? [])].sort((a, b) => a - b)])
+                    .sort((a, b) => Number(a[0]) - Number(b[0])),
+            ])
+        );
+    };
+
     const [pendingZoneLayout, setPendingZoneLayout] = useState<RestaurantLayout | null>(null);
     const [savingZone, setSavingZone] = useState(false);
-    const layoutVersion = JSON.stringify(sharedLayout ?? null);
+    const layoutVersion = layoutSyncSignature(sharedLayout);
     const currentLayout = pendingZoneLayout ?? sharedLayout;
     const changeZone = async (name: string, remove: boolean) => {
         const zone = name.trim();
@@ -294,11 +322,16 @@ export default function DineTableGrid({
     };
 
     useEffect(() => {
-        if (pendingZoneLayout && sharedLayout) {
-            // The staff snapshot supersedes the immediate response once refreshed.
+        if (!pendingZoneLayout) return;
+        if (sharedLayout && layoutSyncSignature(sharedLayout) === layoutSyncSignature(pendingZoneLayout)) {
             setPendingZoneLayout(null);
+            return;
         }
-    }, [layoutVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+        const timer = setTimeout(() => {
+            setPendingZoneLayout(null);
+        }, 8000);
+        return () => clearTimeout(timer);
+    }, [layoutVersion, pendingZoneLayout]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Join extra table from floor view (token is null when pre-joining two vacant neighboring tables)
     const [joinTargetTable, setJoinTargetTable] = useState<{ token: ServingToken | null; currentTableId: number; currentTableName: string } | null>(null);
@@ -313,7 +346,15 @@ export default function DineTableGrid({
     const [paymentPickerModal, setPaymentPickerModal] = useState<{ tableId: number; tableName: string; tokens: ServingToken[] } | null>(null);
     // Unpaid bill warning popup (prevents freeing a table/party before bill is marked Paid)
     const [unpaidWarningModal, setUnpaidWarningModal] = useState<{ tableId: number; tableName: string; unpaidTokens: ServingToken[]; groupTableIds: number[] } | null>(null);
-    const [updatingPaymentTokenId, setUpdatingPaymentTokenId] = useState<string | null>(null);
+    const [updatingPaymentTokenIds, setUpdatingPaymentTokenIds] = useState<Set<string>>(() => new Set());
+    const setPaymentTokenBusy = (tokenKey: string, busy: boolean) => {
+        setUpdatingPaymentTokenIds((prev) => {
+            const next = new Set(prev);
+            if (busy) next.add(tokenKey);
+            else next.delete(tokenKey);
+            return next;
+        });
+    };
 
     // Host Stand & Lifecycle Enhancement States
     const [isWaitlistOpen, setIsWaitlistOpen] = useState(false);
@@ -331,20 +372,22 @@ export default function DineTableGrid({
 
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === "Escape") {
-                if (assignTableToken) { setAssignTableToken(null); setModalSelectedTableIds([]); }
-                if (joinTargetTable) { setJoinTargetTable(null); setSelectedJoinTableId(null); }
-                if (editingCapacityTable) { setEditingCapacityTable(null); }
-                if (freeMergedConfirm) { setFreeMergedConfirm(null); }
-                if (freeSharedConfirm) { setFreeSharedConfirm(null); }
-                if (paymentPickerModal) { setPaymentPickerModal(null); }
-                if (unpaidWarningModal) { setUnpaidWarningModal(null); }
-                if (assigningTargetTable) { setAssigningTargetTable(null); setAssignModalSearch(""); }
+            if (e.key !== "Escape") return;
+            if (isSubmittingSeating || isSubmittingJoin || isSavingCapacity || loadingTable !== null || updatingPaymentTokenIds.size > 0) {
+                return;
             }
+            if (unpaidWarningModal) { setUnpaidWarningModal(null); }
+            else if (paymentPickerModal) { setPaymentPickerModal(null); }
+            else if (freeSharedConfirm) { setFreeSharedConfirm(null); }
+            else if (freeMergedConfirm) { setFreeMergedConfirm(null); }
+            else if (joinTargetTable) { setJoinTargetTable(null); setSelectedJoinTableId(null); }
+            else if (editingCapacityTable) { setEditingCapacityTable(null); }
+            else if (assignTableToken) { setAssignTableToken(null); setModalSelectedTableIds([]); }
+            else if (assigningTargetTable) { setAssigningTargetTable(null); setAssignModalSearch(""); }
         };
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [assignTableToken, joinTargetTable, editingCapacityTable, freeMergedConfirm, freeSharedConfirm, paymentPickerModal, unpaidWarningModal, assigningTargetTable]);
+    }, [assignTableToken, joinTargetTable, editingCapacityTable, freeMergedConfirm, freeSharedConfirm, paymentPickerModal, unpaidWarningModal, assigningTargetTable, isSubmittingSeating, isSubmittingJoin, isSavingCapacity, loadingTable, updatingPaymentTokenIds]);
 
     // Helper: Return all active table IDs for a serving token (assigned_line + shared_lines)
     const getTokenAllActiveTables = (token: ServingToken): number[] => {
@@ -365,16 +408,19 @@ export default function DineTableGrid({
     const tableTokensMap = useMemo(() => {
         const map = new Map<number, ServingToken[]>();
         for (const t of allServingTokens) {
+            const key = getTokenKey(t);
             const completed = t.completed_lines ?? [];
             if (t.assigned_line !== null && t.assigned_line !== undefined && !completed.includes(t.assigned_line)) {
                 const list = map.get(t.assigned_line) || [];
-                list.push(t);
+                if (!list.some(x => getTokenKey(x) === key)) {
+                    list.push(t);
+                }
                 map.set(t.assigned_line, list);
             }
             for (const sl of (t.shared_lines ?? [])) {
                 if (!completed.includes(sl)) {
                     const list = map.get(sl) || [];
-                    if (!list.some(x => x.token_number === t.token_number)) {
+                    if (!list.some(x => getTokenKey(x) === key)) {
                         list.push(t);
                     }
                     map.set(sl, list);
@@ -455,20 +501,20 @@ export default function DineTableGrid({
     const section = availableSections.some((item) => item.toLowerCase() === selectedSection.toLowerCase())
         ? selectedSection : "all";
 
+    // Expanded token map including pre-joined sibling peers so 2D/3D/Waitlist/Bars stay in sync
+    const occupancyTokensMap = useMemo(() => {
+        const map = new Map<number, ServingToken[]>();
+        for (const t of tables) {
+            map.set(t.id, resolveJoinedGroupStats(t.id, t.capacity, tables, tableTokensMap, preJoinedGroups).tokens);
+        }
+        return map;
+    }, [tables, tableTokensMap, preJoinedGroups]);
+
     const enhancedTables = useMemo<EnhancedTableConfig[]>(() => {
         return tables.map(t => {
             const override = tableStatusOverrides[t.id];
             const occ = getTableOccupancy(t.id, t.capacity);
-            let status: TableLifecycleStatus;
-            if (occ.tokens.length > 0) {
-                status = (override === "check_dropped" || override === "seated") ? override : "seated";
-            } else {
-                if (override === "held" || override === "blocked") {
-                    status = override;
-                } else {
-                    status = "available";
-                }
-            }
+            const status = resolveTableStatus({ ...t, status: override }, occ.tokens);
             return {
                 ...t,
                 status,
@@ -478,7 +524,7 @@ export default function DineTableGrid({
         });
     }, [tables, tableStatusOverrides, tableTokensMap, preJoinedGroups]);
 
-    const matcher = useSmartSeatingMatcher(enhancedTables, waitingTokens, tableTokensMap);
+    const matcher = useSmartSeatingMatcher(enhancedTables, waitingTokens, occupancyTokensMap);
 
     const filteredTables = useMemo(() => {
         let result = enhancedTables;
@@ -490,18 +536,18 @@ export default function DineTableGrid({
         }
         if (activeStatusFilter === "unpaid") {
             result = result.filter(t => {
-                const tokens = tableTokensMap.get(t.id) || [];
+                const tokens = occupancyTokensMap.get(t.id) || [];
                 return tokens.some(tok => tok.payment_status === "unpaid");
             });
         } else if (activeStatusFilter !== "all") {
             result = result.filter(t => {
-                const tokens = tableTokensMap.get(t.id) || [];
+                const tokens = occupancyTokensMap.get(t.id) || [];
                 const st = resolveTableStatus(t, tokens);
                 return st === activeStatusFilter;
             });
         }
         return result;
-    }, [enhancedTables, section, activeStatusFilter, tableTokensMap]);
+    }, [enhancedTables, section, activeStatusFilter, occupancyTokensMap]);
 
     const displayZones = useMemo(() => {
         if (section !== "all") {
@@ -570,41 +616,55 @@ export default function DineTableGrid({
 
     // Call / Seat next customer to this table (prioritizing best capacity or remaining spare seats fit)
     const seatNextToTable = async (tableId: number, tableCapacity: number, preJoinedGroup?: JoinedTableGroup | null) => {
+        if (isReadOnly || isPaused) return;
+        const override = tableStatusOverrides[tableId];
+        if (override === "blocked" || override === "held") {
+            const label = tables.find(t => t.id === tableId)?.name || `Table ${tableId}`;
+            toast.error(`${label} is currently ${override} and cannot seat guests.`);
+            return;
+        }
+        const tbl = tables.find(t => t.id === tableId);
+        const occ = getTableOccupancy(tableId, tbl?.capacity ?? tableCapacity);
+        const isGroupPreJoined = Boolean(preJoinedGroup && preJoinedGroup.tableIds.includes(tableId));
+        const effectiveCapacity = isGroupPreJoined && preJoinedGroup
+            ? preJoinedGroup.totalCapacity
+            : occ.isVacant
+                ? occ.groupCapacity
+                : occ.spareSeats;
+        if (effectiveCapacity <= 0) {
+            toast.error(`${tbl?.name || `Table ${tableId}`} has no spare seats available.`);
+            return;
+        }
         setLoadingTable(tableId);
         try {
-            const tbl = tables.find(t => t.id === tableId);
-            const occ = getTableOccupancy(tableId, tbl?.capacity ?? tableCapacity);
-            const effectiveCapacity = preJoinedGroup && preJoinedGroup.tableIds.includes(tableId)
-                ? preJoinedGroup.totalCapacity
-                : occ.isPartiallyOccupied
-                    ? occ.spareSeats
-                    : tableCapacity;
             const fittingMatches = waitingTokens
                 .filter(w => getTokenPax(w) <= effectiveCapacity)
-                .sort((a, b) => getTokenPax(b) - getTokenPax(a));
+                .sort((a, b) => {
+                    const diff = getTokenPax(b) - getTokenPax(a);
+                    if (diff !== 0) return diff;
+                    const ta = new Date(a.created_at || 0).getTime();
+                    const tb = new Date(b.created_at || 0).getTime();
+                    return (Number.isFinite(ta) ? ta : 0) - (Number.isFinite(tb) ? tb : 0);
+                });
             const match = fittingMatches[0];
             if (match) {
-                if (preJoinedGroup && preJoinedGroup.tableIds.length >= 2) {
+                if (isGroupPreJoined && preJoinedGroup && preJoinedGroup.tableIds.length >= 2) {
                     await handleSeatWaitingToken(match, preJoinedGroup.tableIds[0], preJoinedGroup);
-                } else {
-                    await api.serveSpecificToken(queueId, match.token_number, tableId);
-                    setTableStatusOverrides(prev => {
-                        const copy = { ...prev };
-                        delete copy[tableId];
-                        return copy;
-                    });
-                    toast.success(`Seated Party #${prefix}${match.token_number} (${getTokenPax(match)}p) at Table ${tableId}`);
+                    return;
                 }
+                await api.serveSpecificToken(queueId, match.token_number, tableId);
+                setTableStatusOverrides(prev => {
+                    const copy = { ...prev };
+                    delete copy[tableId];
+                    return copy;
+                });
+                toast.success(`Seated Party #${prefix}${match.token_number} (${getTokenPax(match)}p) at ${tbl?.name || `Table ${tableId}`}`);
+                onUpdate();
+            } else if (waitingTokens.length > 0) {
+                toast.info(`No waiting party fits ${effectiveCapacity} seat${effectiveCapacity === 1 ? "" : "s"} at ${tbl?.name || `Table ${tableId}`}. Join neighboring tables or pick manually.`);
             } else {
-                // Fallback to calling next in queue to this line
-                const res = await api.callNext(queueId, "done", tableId);
-                if ("message" in res) {
-                    toast.info(res.message);
-                } else {
-                    toast.success(`Called next customer to Table ${tableId}`);
-                }
+                toast.info("No waiting parties in queue right now.");
             }
-            onUpdate();
         } catch (err: unknown) {
             const msg = err instanceof ApiError ? err.detail : `Failed to seat customer at Table ${tableId}`;
             toast.error(msg);
@@ -652,6 +712,7 @@ export default function DineTableGrid({
 
     // Free / Clear Table (Bill must be Paid first)
     const freeSingleTable = async (tableId: number, tableName: string): Promise<boolean> => {
+        if (isReadOnly) return false;
         const tbl = tables.find(t => t.id === tableId);
         const occ = getTableOccupancy(tableId, tbl?.capacity ?? 0);
         const unpaidTokens = getUnpaidTokens(occ.tokens);
@@ -670,8 +731,9 @@ export default function DineTableGrid({
             toast.success(`${tableName} cleared & marked Available`);
             onUpdate();
             return true;
-        } catch {
-            toast.error(`Failed to clear ${tableName}`);
+        } catch (err: unknown) {
+            const msg = err instanceof ApiError ? err.detail : `Failed to clear ${tableName}`;
+            toast.error(msg);
             return false;
         } finally {
             setLoadingTable(null);
@@ -679,6 +741,7 @@ export default function DineTableGrid({
     };
 
     const freeAllJoinedTables = async (tableIds: number[]): Promise<boolean> => {
+        if (isReadOnly) return false;
         const uniqueIds = Array.from(new Set(tableIds));
         const seen = new Set<string>();
         const groupTokens: ServingToken[] = [];
@@ -702,21 +765,37 @@ export default function DineTableGrid({
         }
         setLoadingTable(uniqueIds[0]);
         try {
-            await Promise.all(uniqueIds.map(id => api.clearLine(queueId, id)));
-            setTableStatusOverrides(prev => {
-                const copy = { ...prev };
-                for (const id of uniqueIds) {
-                    delete copy[id];
+            const results = await Promise.allSettled(uniqueIds.map(id => api.clearLine(queueId, id)));
+            const succeededIds: number[] = [];
+            let firstError: string | null = null;
+            results.forEach((res, idx) => {
+                if (res.status === "fulfilled") {
+                    succeededIds.push(uniqueIds[idx]);
+                } else if (!firstError) {
+                    firstError = res.reason instanceof ApiError ? res.reason.detail : "Failed to clear joined tables";
                 }
-                return copy;
             });
-            const names = uniqueIds.map(id => tables.find(t => t.id === id)?.name || `T${id}`).join(" + ");
-            toast.success(`Cleared joined tables [${names}]`);
-            setFreeMergedConfirm(null);
-            onUpdate();
-            return true;
-        } catch {
-            toast.error(`Failed to clear joined tables`);
+            if (succeededIds.length > 0) {
+                setTableStatusOverrides(prev => {
+                    const copy = { ...prev };
+                    for (const id of succeededIds) {
+                        delete copy[id];
+                    }
+                    return copy;
+                });
+                onUpdate();
+            }
+            if (succeededIds.length === uniqueIds.length) {
+                const names = uniqueIds.map(id => tables.find(t => t.id === id)?.name || `T${id}`).join(" + ");
+                toast.success(`Cleared joined tables [${names}]`);
+                setFreeMergedConfirm(null);
+                return true;
+            }
+            toast.error(
+                succeededIds.length > 0
+                    ? `Cleared ${succeededIds.length}/${uniqueIds.length} joined tables. ${firstError ?? ""}`
+                    : (firstError ?? "Failed to clear joined tables")
+            );
             return false;
         } finally {
             setLoadingTable(null);
@@ -725,6 +804,7 @@ export default function DineTableGrid({
 
     // Free an individual party on a shared/joined table (Bill must be Paid first)
     const handleFreeSingleParty = async (token: ServingToken, tableId: number, tableName: string): Promise<boolean> => {
+        if (isReadOnly) return false;
         const tbl = tables.find(t => t.id === tableId);
         const occ = getTableOccupancy(tableId, tbl?.capacity ?? 0);
         if (token.payment_status !== "paid") {
@@ -740,8 +820,11 @@ export default function DineTableGrid({
         try {
             if (token.id) {
                 await api.completeToken(token.id);
-            } else {
+            } else if (occ.tokens.length <= 1) {
                 await api.clearLine(queueId, tableId);
+            } else {
+                toast.error(`Cannot individually complete Party #${prefix}${token.token_number} without a token ID.`);
+                return false;
             }
             const remainingTokens = occ.tokens.filter((item) => getTokenKey(item) !== getTokenKey(token));
             const remainingHasBill = remainingTokens.some(
@@ -759,8 +842,9 @@ export default function DineTableGrid({
             toast.success(`Completed Party #${prefix}${token.token_number} at ${tableName}`);
             onUpdate();
             return true;
-        } catch {
-            toast.error(`Failed to complete Party #${prefix}${token.token_number}`);
+        } catch (err: unknown) {
+            const msg = err instanceof ApiError ? err.detail : `Failed to complete Party #${prefix}${token.token_number}`;
+            toast.error(msg);
             return false;
         } finally {
             setLoadingTable(null);
@@ -801,23 +885,55 @@ export default function DineTableGrid({
 
     // Unified Seating Handler (Seats single table OR merges multiple tables)
     const handleConfirmUnifiedSeating = async () => {
-        if (!assignTableToken || modalSelectedTableIds.length === 0 || isReadOnly || isPaused) return;
-        setIsSubmittingSeating(true);
+        if (!assignTableToken || modalSelectedTableIds.length === 0 || isReadOnly || isPaused || isSubmittingSeating) return;
         const token = assignTableToken;
-        const selectedIds = [...modalSelectedTableIds];
-        setAssignTableToken(null);
-        setModalSelectedTableIds([]);
+        const selectedIds = Array.from(new Set(modalSelectedTableIds));
+        const partyPax = getTokenPax(token);
 
+        for (const id of selectedIds) {
+            const tbl = tables.find(t => t.id === id);
+            const ov = tableStatusOverrides[id];
+            const label = tbl?.name || `Table ${id}`;
+            if (ov === "blocked" || ov === "held") {
+                toast.error(`${label} is currently ${ov} and cannot seat guests.`);
+                return;
+            }
+            const occ = getTableOccupancy(id, tbl?.capacity ?? 0);
+            if (selectedIds.length > 1 && !occ.isVacant) {
+                toast.error(`${label} is no longer vacant for multi-table joining.`);
+                return;
+            }
+            if (selectedIds.length === 1) {
+                const avail = occ.isVacant ? occ.groupCapacity : occ.spareSeats;
+                if (partyPax > avail) {
+                    toast.error(`${label} only has ${avail} seat${avail === 1 ? "" : "s"} available (needs ${partyPax}).`);
+                    return;
+                }
+            }
+        }
+        if (selectedIds.length > 1) {
+            const totalCap = selectedIds.reduce((sum, id) => sum + (tables.find(t => t.id === id)?.capacity ?? 0), 0);
+            if (partyPax > totalCap) {
+                toast.error(`Selected tables only provide ${totalCap} seat${totalCap === 1 ? "" : "s"} (needs ${partyPax}).`);
+                return;
+            }
+        }
+
+        setIsSubmittingSeating(true);
+        let seatedPrimary = false;
         try {
             if (selectedIds.length === 1) {
-                // Single table seating
-                await handleSeatWaitingToken(token, selectedIds[0]);
+                const ok = await handleSeatWaitingToken(token, selectedIds[0]);
+                if (ok) {
+                    setAssignTableToken(null);
+                    setModalSelectedTableIds([]);
+                }
             } else {
-                // Multi-table merged seating
                 const primaryId = selectedIds[0];
                 const additionalIds = selectedIds.slice(1);
 
                 await api.serveSpecificToken(queueId, token.token_number, primaryId);
+                seatedPrimary = true;
                 for (const addId of additionalIds) {
                     await api.shareToken(queueId, token.token_number, addId);
                 }
@@ -831,12 +947,25 @@ export default function DineTableGrid({
                 });
 
                 const names = selectedIds.map(id => tables.find(t => t.id === id)?.name || `Table ${id}`).join(" + ");
-                toast.success(`Seated Party #${prefix}${token.token_number} (${getTokenPax(token)}p) across joined [${names}]`);
+                toast.success(`Seated Party #${prefix}${token.token_number} (${partyPax}p) across joined [${names}]`);
+                setAssignTableToken(null);
+                setModalSelectedTableIds([]);
                 onUpdate();
             }
         } catch (err: unknown) {
-            const msg = err instanceof ApiError ? err.detail : "Failed to seat party";
-            toast.error(msg);
+            if (seatedPrimary) {
+                onUpdate();
+                toast.error(
+                    err instanceof ApiError
+                        ? `Seated at primary table, but joining extra table failed: ${err.detail}`
+                        : "Seated at primary table, but joining extra table failed."
+                );
+                setAssignTableToken(null);
+                setModalSelectedTableIds([]);
+            } else {
+                const msg = err instanceof ApiError ? err.detail : "Failed to seat party";
+                toast.error(msg);
+            }
         } finally {
             setIsSubmittingSeating(false);
         }
@@ -844,7 +973,15 @@ export default function DineTableGrid({
 
     // Join extra vacant neighboring table (works both for seated parties & pre-joining empty tables)
     const handleConfirmJoinTable = async () => {
-        if (!joinTargetTable || !selectedJoinTableId || isReadOnly || isPaused) return;
+        if (!joinTargetTable || !selectedJoinTableId || isReadOnly || isPaused || isSubmittingJoin) return;
+        if (!joinTargetTable.token && !canEditLayout) {
+            toast.error("You do not have permission to edit the floor layout.");
+            return;
+        }
+        if (!vacantTables.some(vt => vt.id === selectedJoinTableId)) {
+            toast.error("Selected table is no longer vacant.");
+            return;
+        }
         setIsSubmittingJoin(true);
         try {
             const addedName = tables.find(t => t.id === selectedJoinTableId)?.name || `Table ${selectedJoinTableId}`;
@@ -861,9 +998,10 @@ export default function DineTableGrid({
                     const mergedPartners = Array.from(new Set([...(t.joinedWith ?? []), ...partnerIds]));
                     return { ...t, joinedWith: mergedPartners, joinedGroupId: t.joinedGroupId || groupId };
                 });
+                const reconciled = reconcileTables(layout, updatedTables);
                 const updatedLayout = {
-                    ...reconcileTables(layout, updatedTables),
-                    floors: layout.floors.map((fl) => ({
+                    ...reconciled,
+                    floors: reconciled.floors.map((fl) => ({
                         ...fl,
                         tables: fl.tables.map((t) => {
                             if (!pairIds.includes(t.id)) return t;
@@ -890,24 +1028,33 @@ export default function DineTableGrid({
 
     const handleSplitJoinedGroup = async (group: JoinedTableGroup) => {
         if (!canEditLayout || isReadOnly) return;
+        const hasOccupied = group.tableIds.some((id) => {
+            const tbl = tables.find(t => t.id === id);
+            return !getTableOccupancy(id, tbl?.capacity ?? 0).isVacant;
+        });
+        if (hasOccupied) {
+            toast.error("Free all guests seated at this joined group before splitting tables.");
+            return;
+        }
         const layout = currentLayout ?? readLegacyFloorLayout(queueId) ?? parseLayout(null, tables);
         const groupIdSet = new Set(group.tableIds);
         const updatedTables = tables.map((t) =>
-            groupIdSet.has(t.id) ? { ...t, joinedWith: undefined, joinedGroupId: null } : t
+            groupIdSet.has(t.id) ? { ...t, joinedWith: [], joinedGroupId: null } : t
         );
+        const reconciled = reconcileTables(layout, updatedTables);
         const updatedLayout = {
-            ...reconcileTables(layout, updatedTables),
-            floors: layout.floors.map((fl) => ({
+            ...reconciled,
+            floors: reconciled.floors.map((fl) => ({
                 ...fl,
                 tables: fl.tables.map((t) =>
-                    groupIdSet.has(t.id) ? { ...t, joinedWith: undefined, joinedGroupId: null } : t
+                    groupIdSet.has(t.id) ? { ...t, joinedWith: [], joinedGroupId: null } : t
                 ),
             })),
         };
         try {
             await api.updateQueue(queueId, { table_config: updatedTables, floor_layout: updatedLayout });
             setPendingZoneLayout(updatedLayout);
-            toast.success(`Split joined tables (${group.tableIds.map((id) => `T${id}`).join(" + ")})`);
+            toast.success(`Split joined tables (${group.tableIds.map((id) => tables.find(t => t.id === id)?.name || `T${id}`).join(" + ")})`);
             onUpdate();
         } catch {
             toast.error("Failed to split joined tables");
@@ -936,6 +1083,7 @@ export default function DineTableGrid({
     // Seat specific waiting token (supports single vacant table, shared partially-occupied table/joined group, OR empty pre-joined multi-table group)
     const handleSeatWaitingToken = async (token: WaitingToken, tableId?: number, preJoinedGroup?: JoinedTableGroup | null) => {
         if (isReadOnly || isPaused) return false;
+        if (seatingTokenId === token.id) return false;
         const partyPax = getTokenPax(token);
         const fallbackTable =
             vacantTables[0]?.id ??
@@ -949,12 +1097,25 @@ export default function DineTableGrid({
         const isPreJoinedAllVacant = Boolean(
             preJoinedGroup &&
             preJoinedGroup.tableIds.length >= 2 &&
-            preJoinedGroup.tableIds.every((id) => (tableTokensMap.get(id)?.length ?? 0) === 0)
+            preJoinedGroup.tableIds.every((id) => {
+                const tbl = tables.find((t) => t.id === id);
+                const ov = tableStatusOverrides[id];
+                if (ov === "blocked" || ov === "held") return false;
+                return getTableOccupancy(id, tbl?.capacity ?? 0).isVacant;
+            })
         );
 
+        if (preJoinedGroup && preJoinedGroup.tableIds.length >= 2 && !isPreJoinedAllVacant && tableId == null) {
+            toast.error("This joined table group is no longer completely vacant. Please pick another table.");
+            return false;
+        }
+
+        const candidateId = tableId ?? selectedTableForToken[token.id] ?? preJoinedGroup?.tableIds[0] ?? fallbackTable;
         const targetIds = isPreJoinedAllVacant && preJoinedGroup
             ? preJoinedGroup.tableIds
-            : [tableId ?? selectedTableForToken[token.id] ?? preJoinedGroup?.tableIds[0] ?? fallbackTable].filter((id): id is number => Boolean(id));
+            : candidateId != null
+                ? [candidateId]
+                : [];
 
         if (targetIds.length === 0) {
             toast.error("No table selected or available with enough seats");
@@ -971,7 +1132,7 @@ export default function DineTableGrid({
             return !occ.isVacant && occ.spareSeats < partyPax;
         });
 
-        if (blockingTarget) {
+        if (blockingTarget != null) {
             const tbl = tables.find((t) => t.id === blockingTarget);
             const occ = getTableOccupancy(blockingTarget, tbl?.capacity ?? 0);
             const label = tbl?.name || `Table ${blockingTarget}`;
@@ -985,6 +1146,14 @@ export default function DineTableGrid({
                 toast.error(`${label} only has ${occ.spareSeats} spare seat${occ.spareSeats === 1 ? "" : "s"} left (needs ${partyPax}).`);
             }
             return false;
+        }
+
+        if (isMultiJoinTarget) {
+            const totalMultiCap = targetIds.reduce((sum, id) => sum + (tables.find((t) => t.id === id)?.capacity ?? 0), 0);
+            if (partyPax > totalMultiCap) {
+                toast.error(`Selected joined tables only seat ${totalMultiCap} (needs ${partyPax}).`);
+                return false;
+            }
         }
 
         const primaryId = targetIds[0];
@@ -1005,8 +1174,10 @@ export default function DineTableGrid({
         const wasSharedBefore = !isMultiJoinTarget && primaryOcc.tokens.length > 0;
 
         setSeatingTokenId(token.id);
+        let servedPrimary = false;
         try {
             await api.serveSpecificToken(queueId, token.token_number, primaryId);
+            servedPrimary = true;
             for (const extraId of targetIds.slice(1)) {
                 await api.shareToken(queueId, token.token_number, extraId);
             }
@@ -1028,6 +1199,15 @@ export default function DineTableGrid({
             onUpdate();
             return true;
         } catch (err: unknown) {
+            if (servedPrimary) {
+                onUpdate();
+                toast.error(
+                    err instanceof ApiError
+                        ? `Seated at primary table, but joining extra table failed: ${err.detail}`
+                        : "Seated at primary table, but joining extra table failed."
+                );
+                return false;
+            }
             const msg = err instanceof ApiError ? err.detail : `Failed to seat customer at Table ${targetIds[0]}`;
             toast.error(msg);
             return false;
@@ -1058,7 +1238,7 @@ export default function DineTableGrid({
 
     // Save updated table name, capacity & zone
     const handleSaveCapacity = async () => {
-        if (!editingCapacityTable) return;
+        if (!editingCapacityTable || !canEditLayout || isReadOnly || isSavingCapacity) return;
         const trimmedName = newTableNameInput.trim();
         if (!trimmedName) {
             toast.error("Please enter a valid table name");
@@ -1066,8 +1246,8 @@ export default function DineTableGrid({
         }
 
         const capacityVal = Number(newCapacityInput);
-        if (isNaN(capacityVal) || capacityVal < 1 || capacityVal > 50) {
-            toast.error("Please enter a valid chair count between 1 and 50");
+        if (!Number.isInteger(capacityVal) || capacityVal < 1 || capacityVal > 50) {
+            toast.error("Please enter a valid whole chair count between 1 and 50");
             return;
         }
 
@@ -1096,8 +1276,31 @@ export default function DineTableGrid({
     };
 
     const handleUpdatePaymentStatus = async (tokenId: string, nextStatus: "pending" | "unpaid" | "paid") => {
+        if (isReadOnly || !tokenId) return;
         try {
             await api.updatePaymentStatus(tokenId, nextStatus);
+            if (nextStatus === "pending") {
+                const tok = allServingTokens.find((t) => t.id === tokenId);
+                if (tok) {
+                    const activeTables = getTokenAllActiveTables(tok);
+                    setTableStatusOverrides((prev) => {
+                        const copy = { ...prev };
+                        let changed = false;
+                        for (const tid of activeTables) {
+                            const tbl = tables.find((x) => x.id === tid);
+                            const occ = getTableOccupancy(tid, tbl?.capacity ?? 0);
+                            const otherBilled = occ.tokens.some(
+                                (item) => item.id !== tokenId && (item.payment_status === "unpaid" || item.payment_status === "paid")
+                            );
+                            if (copy[tid] === "check_dropped" && !otherBilled) {
+                                delete copy[tid];
+                                changed = true;
+                            }
+                        }
+                        return changed ? copy : prev;
+                    });
+                }
+            }
             syncTokenPaymentInModals(tokenId, nextStatus);
             toast.success(
                 nextStatus === "paid"
@@ -1108,57 +1311,87 @@ export default function DineTableGrid({
             );
             onUpdate();
         } catch (err: any) {
-            toast.error(err?.message || "Failed to update payment status");
+            toast.error(err instanceof ApiError ? err.detail : (err?.message || "Failed to update payment status"));
         }
     };
 
     const handleGiveBillSingleParty = async (token: ServingToken, tableId: number, tableName: string) => {
-        if (!token.id) return;
+        if (isReadOnly || !token.id) return;
         const tbl = tables.find(t => t.id === tableId);
         const occ = getTableOccupancy(tableId, tbl?.capacity ?? 0);
         try {
             await api.updatePaymentStatus(token.id, "unpaid");
-            setTableStatusOverrides(prev => {
-                const next = { ...prev };
-                for (const id of occ.groupTableIds) {
-                    next[id] = "check_dropped";
-                }
-                return next;
-            });
+            const allOthersBilled = occ.tokens.every(
+                (t) => t.id === token.id || t.payment_status === "unpaid" || t.payment_status === "paid"
+            );
+            if (allOthersBilled) {
+                setTableStatusOverrides(prev => {
+                    const next = { ...prev };
+                    for (const id of occ.groupTableIds) {
+                        next[id] = "check_dropped";
+                    }
+                    return next;
+                });
+            }
             syncTokenPaymentInModals(token.id, "unpaid");
             toast.success(`Bill given for Party #${prefix}${token.token_number} at ${tableName}`);
             onUpdate();
         } catch (err: any) {
-            toast.error(err?.message || `Failed to give bill for Party #${prefix}${token.token_number}`);
+            toast.error(err instanceof ApiError ? err.detail : (err?.message || `Failed to give bill for Party #${prefix}${token.token_number}`));
         }
     };
 
     const handleAdvanceTableStatus = async (tableId: number, nextStatus: TableLifecycleStatus) => {
+        if (isReadOnly) return;
         const tbl = tables.find(t => t.id === tableId);
         const name = tbl?.name || `Table ${tableId}`;
         const occ = getTableOccupancy(tableId, tbl?.capacity ?? 0);
 
         if (nextStatus === "check_dropped") {
             const unbilledTokens = occ.tokens.filter((t) => t.id && (!t.payment_status || t.payment_status === "pending"));
-            setTableStatusOverrides(prev => {
-                const next = { ...prev };
-                for (const id of occ.groupTableIds) {
-                    next[id] = "check_dropped";
-                }
-                return next;
-            });
             if (unbilledTokens.length > 0) {
-                try {
-                    await Promise.all(unbilledTokens.map((t) => api.updatePaymentStatus(t.id, "unpaid")));
-                    for (const t of unbilledTokens) {
-                        syncTokenPaymentInModals(t.id, "unpaid");
+                const results = await Promise.allSettled(
+                    unbilledTokens.map((t) => api.updatePaymentStatus(t.id, "unpaid"))
+                );
+                const fulfilledTokens: ServingToken[] = [];
+                let firstError: string | null = null;
+                results.forEach((res, idx) => {
+                    if (res.status === "fulfilled") {
+                        fulfilledTokens.push(unbilledTokens[idx]);
+                    } else if (!firstError) {
+                        firstError = res.reason instanceof ApiError ? res.reason.detail : (res.reason?.message || null);
                     }
-                    toast.success(`${name}: Bill Given (${unbilledTokens.length} ${unbilledTokens.length === 1 ? "party" : "parties"})`);
+                });
+                for (const t of fulfilledTokens) {
+                    syncTokenPaymentInModals(t.id, "unpaid");
+                }
+                if (fulfilledTokens.length > 0) {
                     onUpdate();
-                } catch (err: any) {
-                    toast.error(err?.message || `Failed to give bill for ${name}`);
+                }
+                if (fulfilledTokens.length === unbilledTokens.length) {
+                    setTableStatusOverrides(prev => {
+                        const next = { ...prev };
+                        for (const id of occ.groupTableIds) {
+                            next[id] = "check_dropped";
+                        }
+                        return next;
+                    });
+                    toast.success(`${name}: Bill Given (${fulfilledTokens.length} ${fulfilledTokens.length === 1 ? "party" : "parties"})`);
+                } else {
+                    toast.error(
+                        fulfilledTokens.length > 0
+                            ? `${name}: Bill given for ${fulfilledTokens.length}/${unbilledTokens.length} parties. ${firstError ?? ""}`
+                            : (firstError ?? `Failed to give bill for ${name}`)
+                    );
                 }
             } else {
+                setTableStatusOverrides(prev => {
+                    const next = { ...prev };
+                    for (const id of occ.groupTableIds) {
+                        next[id] = "check_dropped";
+                    }
+                    return next;
+                });
                 toast.success(`${name}: Bill Given (Settling)`);
             }
         } else if (nextStatus === "available") {
@@ -1180,13 +1413,28 @@ export default function DineTableGrid({
     };
 
     const handleQuickWalkInSubmit = async (payload: QuickWalkInPayload) => {
-        if (isReadOnly || isPaused) return;
+        if (isReadOnly || isPaused || isSubmittingWalkIn) return;
         setWalkInError(null);
-        const requestedIds = payload.immediateTableIds && payload.immediateTableIds.length > 0
-            ? payload.immediateTableIds
-            : payload.immediateTableId
-                ? [payload.immediateTableId]
-                : [];
+        const requestedIds = Array.from(
+            new Set(
+                payload.immediateTableIds && payload.immediateTableIds.length > 0
+                    ? payload.immediateTableIds
+                    : payload.immediateTableId != null
+                        ? [payload.immediateTableId]
+                        : []
+            )
+        );
+
+        for (const id of requestedIds) {
+            const ov = tableStatusOverrides[id];
+            if (ov === "blocked" || ov === "held") {
+                const tblName = tables.find(t => t.id === id)?.name || `Table ${id}`;
+                const msg = `${tblName} is currently ${ov} and cannot seat guests.`;
+                setWalkInError(msg);
+                toast.error(msg);
+                return;
+            }
+        }
 
         if (requestedIds.length === 1) {
             const targetId = requestedIds[0];
@@ -1194,7 +1442,7 @@ export default function DineTableGrid({
             const occ = getTableOccupancy(targetId, targetTbl?.capacity ?? 0);
             const tblName = targetTbl?.name || `Table ${targetId}`;
             const availSeats = occ.isVacant ? occ.groupCapacity : occ.spareSeats;
-            if (availSeats > 0 && payload.pax > availSeats) {
+            if ((!occ.isVacant && occ.spareSeats < payload.pax) || payload.pax > availSeats) {
                 const msg = `${tblName} only has ${availSeats} seat${availSeats === 1 ? "" : "s"} available (needs ${payload.pax}). Join neighboring tables first.`;
                 setWalkInError(msg);
                 toast.error(msg);
@@ -1202,8 +1450,15 @@ export default function DineTableGrid({
             }
         } else if (requestedIds.length > 1) {
             const busy = requestedIds.find((id) => !getTableOccupancy(id, tables.find(t => t.id === id)?.capacity ?? 0).isVacant);
-            if (busy) {
+            if (busy != null) {
                 const msg = `${tables.find(t => t.id === busy)?.name || `Table ${busy}`} is no longer vacant for joining.`;
+                setWalkInError(msg);
+                toast.error(msg);
+                return;
+            }
+            const combinedCap = requestedIds.reduce((sum, id) => sum + (tables.find(t => t.id === id)?.capacity ?? 0), 0);
+            if (payload.pax > combinedCap) {
+                const msg = `Selected joined tables only seat ${combinedCap} (needs ${payload.pax}).`;
                 setWalkInError(msg);
                 toast.error(msg);
                 return;
@@ -1211,6 +1466,8 @@ export default function DineTableGrid({
         }
 
         setIsSubmittingWalkIn(true);
+        let joinedCreatedToken: number | null = null;
+        let seatedPrimary = false;
         try {
             const rawPhone = (payload.customerPhone || "").trim();
             const resolvedPhone = rawPhone || "+910000000000";
@@ -1228,15 +1485,17 @@ export default function DineTableGrid({
                     pax: payload.pax,
                 },
             });
+            joinedCreatedToken = res.token_number;
 
             if (requestedIds.length > 0) {
                 const primaryId = requestedIds[0];
+                await api.serveSpecificToken(queueId, res.token_number, primaryId);
+                seatedPrimary = true;
                 setTableStatusOverrides(prev => {
                     const copy = { ...prev };
                     for (const id of requestedIds) delete copy[id];
                     return copy;
                 });
-                await api.serveSpecificToken(queueId, res.token_number, primaryId);
                 for (const extraId of requestedIds.slice(1)) {
                     await api.shareToken(queueId, res.token_number, extraId);
                 }
@@ -1260,9 +1519,21 @@ export default function DineTableGrid({
             setWalkInError(null);
             onUpdate();
         } catch (err: unknown) {
-            const msg = err instanceof ApiError ? err.detail : "Failed to seat walk-in";
-            setWalkInError(msg);
-            toast.error(msg);
+            const detail = err instanceof ApiError ? err.detail : "Failed to seat walk-in";
+            if (joinedCreatedToken !== null) {
+                onUpdate();
+                setIsWalkInModalOpen(false);
+                setWalkInTargetTableId(null);
+                setWalkInError(null);
+                toast.error(
+                    seatedPrimary
+                        ? `Walk-in #${prefix}${joinedCreatedToken} seated at primary table, but joining extra table failed: ${detail}`
+                        : `Walk-in #${prefix}${joinedCreatedToken} added to waitlist, but seating failed: ${detail}`
+                );
+            } else {
+                setWalkInError(detail);
+                toast.error(detail);
+            }
         } finally {
             setIsSubmittingWalkIn(false);
         }
@@ -1274,7 +1545,7 @@ export default function DineTableGrid({
             toast.info("No waiting parties to page");
             return;
         }
-        toast.success(`Paged Party #${prefix}${nextParty.token_number} (${nextParty.customer_name || "Guest"}) via SMS`);
+        toast.info(`Paging reminder noted for Party #${prefix}${nextParty.token_number} (${nextParty.customer_name || "Guest"}) — call guest inside the lobby`);
     };
 
     const renderTableCard = (tbl: EnhancedTableConfig) => {
@@ -1296,7 +1567,12 @@ export default function DineTableGrid({
                 elapsedMins={elapsedMins}
                 isLoading={loadingTable === tbl.id}
                 isReadOnly={isReadOnly}
+                isPaused={isPaused}
+                canEditLayout={canEditLayout}
+                groupTableIds={occ.groupTableIds}
+                floors={currentLayout?.floors ?? []}
                 sectionDisplayName={floorObj?.name}
+                onGiveBill={(id) => void handleAdvanceTableStatus(id, "check_dropped")}
                 onSeatMatch={async (tableId, waitingTokenId) => {
                     const token = waitingTokens.find((t) => t.id === waitingTokenId);
                     if (token) {
@@ -1338,12 +1614,12 @@ export default function DineTableGrid({
         );
     };
 
-    const occupiedCount = allServingTokens.length;
+    const occupiedCount = tables.filter(t => !getTableOccupancy(t.id, t.capacity).isVacant).length;
 
     return (
         <div className="group/dine-workspace w-full flex flex-col flex-1 pb-1">
             {/* Top Bar: Title, Counts, and View Mode Toggle */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3.5">
                 <div>
                     <div className="flex items-center gap-2.5">
                         <h2 className="text-lg font-bold text-slate-900 dark:text-white m-0">
@@ -1412,7 +1688,8 @@ export default function DineTableGrid({
             {viewMode !== "paper" && (
                 <ServerRotationBar
                         tables={enhancedTables}
-                        tableTokensMap={tableTokensMap}
+                        tableTokensMap={occupancyTokensMap}
+                        floors={currentLayout?.floors ?? []}
                         availableSections={availableSections}
                         sectionLabels={Object.fromEntries((currentLayout?.floors ?? []).map((floor) => [floor.id, floor.name]))}
                         selectedSection={section}
@@ -1435,9 +1712,9 @@ export default function DineTableGrid({
                     onSelectSection={setSelectedSection}
                     canEditLayout={canEditLayout}
                     onFallback={() => selectView("2d")}
-                    onAssignTable={(table, joinedCapacity) => {
+                    onAssignTable={(table) => {
                         const base = enhancedTables.find((item) => item.id === table.id) ?? table;
-                        setAssigningTargetTable(joinedCapacity ? { ...base, capacity: joinedCapacity } : base);
+                        setAssigningTargetTable(base);
                         setAssignModalSearch("");
                         setAssignModalFilter("all");
                     }}
@@ -1469,6 +1746,8 @@ export default function DineTableGrid({
                     onOpenAssignModal={(token) => {
                         setAssignTableToken(token);
                         setModalSelectedTableIds([]);
+                        setModalTableFilter("vacant");
+                        setModalTableSearch("");
                     }}
                     onJoinTable={(token, currentTableId, currentTableName) => {
                         setJoinTargetTable({ token, currentTableId, currentTableName });
@@ -1507,7 +1786,7 @@ export default function DineTableGrid({
                             </p>
                         </div>
                     ) : (
-                        <div className="space-y-7 mb-8">
+                        <div className="space-y-5 mb-6">
                             {displayZones.map((zoneName, index) => {
                                 const zoneTables = filteredTables.filter((tbl) => {
                                     const sec = tbl.section && tbl.section.trim() ? tbl.section.trim() : "Main Dining";
@@ -1515,53 +1794,56 @@ export default function DineTableGrid({
                                 });
 
                                 const zoneAvailable = zoneTables.filter((t) => {
-                                    const tokens = tableTokensMap.get(t.id) || [];
+                                    const tokens = occupancyTokensMap.get(t.id) || [];
                                     return resolveTableStatus(t, tokens) === "available";
                                 }).length;
 
+                                const zoneSeenTokens = new Set<string>();
                                 const zoneCovers = zoneTables.reduce((sum, t) => {
-                                    const tokens = tableTokensMap.get(t.id) || [];
-                                    return sum + tokens.reduce((paxSum, tk) => paxSum + (tk.pax_count || 1), 0);
+                                    const tokens = occupancyTokensMap.get(t.id) || [];
+                                    let added = 0;
+                                    for (const tk of tokens) {
+                                        const k = getTokenKey(tk);
+                                        if (!zoneSeenTokens.has(k)) {
+                                            zoneSeenTokens.add(k);
+                                            added += getTokenPax(tk);
+                                        }
+                                    }
+                                    return sum + added;
                                 }, 0);
 
                                 return (
-                                    <div key={zoneName} className="space-y-4">
+                                    <div key={zoneName} className="space-y-2.5">
                                         {/* Divider line before zone (for zones after the first) */}
                                         {index > 0 && (
-                                            <div className="pt-2 pb-1 border-t border-slate-200/80 dark:border-slate-800/80" />
+                                            <div className="pt-1.5 pb-0.5 border-t border-slate-200/70 dark:border-slate-800/70" />
                                         )}
 
-                                        {/* Zone Section Header */}
-                                        <div className="flex items-center justify-between gap-3 flex-wrap">
-                                            <div className="flex items-center gap-2.5 min-w-0">
-                                                <div className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 border border-slate-200/80 dark:border-slate-700 shadow-2xs">
-                                                    <Layers size={14} />
-                                                </div>
-                                                <div className="flex items-center gap-2.5 flex-wrap min-w-0">
-                                                    <h3 className="text-sm font-bold text-slate-900 dark:text-white tracking-tight">
-                                                        {resolveFloorFullName(zoneName, currentLayout?.floors ?? [])}
-                                                        <span className="ml-1.5 text-[11px] font-black px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
-                                                            {getFloorAbbreviation(zoneName, currentLayout?.floors ?? [])}
-                                                        </span>
-                                                    </h3>
-                                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                                                            {zoneTables.length} {zoneTables.length === 1 ? "table" : "tables"}
-                                                        </span>
-                                                        {zoneAvailable > 0 && (
-                                                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/50 flex items-center gap-1">
-                                                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                                                                <span>{zoneAvailable} available</span>
-                                                            </span>
-                                                        )}
-                                                        {zoneCovers > 0 && (
-                                                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-400 border border-indigo-200/60 dark:border-indigo-800/50 flex items-center gap-1">
-                                                                <Users size={11} className="text-indigo-500 dark:text-indigo-400" />
-                                                                <span>{zoneCovers} {zoneCovers === 1 ? "guest" : "guests"}</span>
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                </div>
+                                        {/* Minimal Zone Section Header */}
+                                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                                            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                                                <Layers size={13} className="text-slate-400 shrink-0" />
+                                                <h3 className="text-[13px] font-bold text-slate-900 dark:text-white tracking-tight">
+                                                    {resolveFloorFullName(zoneName, currentLayout?.floors ?? [])}
+                                                    <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#F0EEFF] dark:bg-indigo-950/60 text-[#513BFA] dark:text-indigo-300">
+                                                        {getFloorAbbreviation(zoneName, currentLayout?.floors ?? [])}
+                                                    </span>
+                                                </h3>
+                                                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                                    {zoneTables.length} {zoneTables.length === 1 ? "table" : "tables"}
+                                                    {zoneAvailable > 0 && (
+                                                        <>
+                                                            <span className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
+                                                            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{zoneAvailable} available</span>
+                                                        </>
+                                                    )}
+                                                    {zoneCovers > 0 && (
+                                                        <>
+                                                            <span className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
+                                                            <span className="text-[#513BFA] dark:text-indigo-400 font-semibold">{zoneCovers} {zoneCovers === 1 ? "guest" : "guests"}</span>
+                                                        </>
+                                                    )}
+                                                </span>
                                             </div>
 
                                             {selectedSection !== "all" && (
@@ -1582,21 +1864,21 @@ export default function DineTableGrid({
                                                     <Layers size={16} />
                                                 </div>
                                                 <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                                                    No tables in {zoneName}
+                                                    No tables in {resolveFloorFullName(zoneName, currentLayout?.floors ?? [])}
                                                 </h4>
                                                 <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5 max-w-xs">
-                                                    Click any table's zone badge to assign it to "{zoneName}".
+                                                    Click any table's zone badge to assign it to "{resolveFloorFullName(zoneName, currentLayout?.floors ?? [])}".
                                                 </p>
                                             </div>
                                         ) : (
                                             <>
                                                 {/* Desktop Card Grid (md and up) */}
-                                                <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4 items-stretch">
+                                                <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-5 gap-2.5 items-stretch">
                                                     {zoneTables.map(renderTableCard)}
                                                 </div>
 
                                                 {/* Mobile Card Grid (below md) */}
-                                                <div className="md:hidden flex flex-col gap-3">
+                                                <div className="md:hidden flex flex-col gap-2">
                                                     {zoneTables.map(renderTableCard)}
                                                 </div>
                                             </>
@@ -1968,7 +2250,9 @@ export default function DineTableGrid({
                                     onKeyDown={(e) => {
                                         if (e.key === "Enter") {
                                             e.preventDefault();
-                                            handleSaveCapacity();
+                                            if (canEditLayout && !isReadOnly && !isSavingCapacity) {
+                                                handleSaveCapacity();
+                                            }
                                         }
                                     }}
                                     placeholder={`e.g. Table ${editingCapacityTable.id}`}
@@ -2050,7 +2334,9 @@ export default function DineTableGrid({
                                         onKeyDown={(e) => {
                                             if (e.key === "Enter") {
                                                 e.preventDefault();
-                                                handleSaveCapacity();
+                                                if (canEditLayout && !isReadOnly && !isSavingCapacity) {
+                                                    handleSaveCapacity();
+                                                }
                                             }
                                         }}
                                         className="flex-1 text-center py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-slate-900 dark:text-white text-base focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
@@ -2128,60 +2414,74 @@ export default function DineTableGrid({
                                 </button>
                             </div>
 
-                            <div className="mb-4">
-                                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">
-                                    Neighboring Vacant Tables (Closest First):
-                                </label>
-                                <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
-                                    {getSortedNeighborCandidates(
-                                        joinTargetTable.currentTableId,
-                                        vacantTables,
-                                        currentLayout?.floors ?? []
-                                    ).map(vt => (
-                                        <button
-                                            key={vt.id}
-                                            type="button"
-                                            onClick={() => setSelectedJoinTableId(vt.id)}
-                                            className={`p-2.5 rounded-xl border text-left transition-all ${selectedJoinTableId === vt.id
-                                                ? "bg-indigo-50 dark:bg-indigo-950/50 border-indigo-500 ring-2 ring-indigo-500/20 shadow-xs"
-                                                : "bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-slate-300"
-                                                }`}
-                                        >
-                                            <div className="flex items-center justify-between gap-1">
-                                                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                                                    {vt.name || `Table ${vt.id}`}
-                                                </span>
-                                                {vt.isNeighbor && (
-                                                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 shrink-0">
-                                                        Neighbor
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                                {vt.capacity} Chairs · {getFloorAbbreviation(vt.section, currentLayout?.floors ?? [])}
-                                            </div>
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
+                            {(() => {
+                                const candidates = getSortedNeighborCandidates(
+                                    joinTargetTable.currentTableId,
+                                    vacantTables,
+                                    currentLayout?.floors ?? []
+                                );
+                                const isSelectionValid = Boolean(selectedJoinTableId && candidates.some(c => c.id === selectedJoinTableId));
+                                return (
+                                    <>
+                                        <div className="mb-4">
+                                            <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">
+                                                Neighboring Vacant Tables (Closest First):
+                                            </label>
+                                            {candidates.length === 0 ? (
+                                                <div className="p-4 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 text-center text-xs text-slate-500 dark:text-slate-400">
+                                                    No vacant tables available on this floor to join right now.
+                                                </div>
+                                            ) : (
+                                                <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                                                    {candidates.map(vt => (
+                                                        <button
+                                                            key={vt.id}
+                                                            type="button"
+                                                            onClick={() => setSelectedJoinTableId(vt.id)}
+                                                            className={`p-2.5 rounded-xl border text-left transition-all ${selectedJoinTableId === vt.id
+                                                                ? "bg-indigo-50 dark:bg-indigo-950/50 border-indigo-500 ring-2 ring-indigo-500/20 shadow-xs"
+                                                                : "bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-slate-300"
+                                                                }`}
+                                                        >
+                                                            <div className="flex items-center justify-between gap-1">
+                                                                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                                                    {vt.name || `Table ${vt.id}`}
+                                                                </span>
+                                                                {vt.isNeighbor && (
+                                                                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 shrink-0">
+                                                                        Neighbor
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                                                {vt.capacity} Chairs · {getFloorAbbreviation(vt.section, currentLayout?.floors ?? [])}
+                                                            </div>
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
 
-                            <div className="flex items-center gap-2">
-                                <button
-                                    type="button"
-                                    onClick={() => { setJoinTargetTable(null); setSelectedJoinTableId(null); }}
-                                    className="flex-1 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors"
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={handleConfirmJoinTable}
-                                    disabled={!selectedJoinTableId || isSubmittingJoin}
-                                    className="flex-1 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-all disabled:opacity-50"
-                                >
-                                    {isSubmittingJoin ? "Joining..." : "Join Tables"}
-                                </button>
-                            </div>
+                                        <div className="flex items-center gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => { setJoinTargetTable(null); setSelectedJoinTableId(null); }}
+                                                className="flex-1 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors"
+                                            >
+                                                Cancel
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={handleConfirmJoinTable}
+                                                disabled={!isSelectionValid || isSubmittingJoin || isReadOnly || isPaused || (!joinTargetTable.token && !canEditLayout)}
+                                                className="flex-1 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-all disabled:opacity-50"
+                                            >
+                                                {isSubmittingJoin ? "Joining..." : "Join Tables"}
+                                            </button>
+                                        </div>
+                                    </>
+                                );
+                            })()}
                         </div>
                     </div>
                 </ModalPortal>
@@ -2218,131 +2518,142 @@ export default function DineTableGrid({
                                 </button>
                             </div>
 
-                            <div className="space-y-2.5 max-h-72 overflow-y-auto mb-4 pr-0.5">
-                                {(() => {
-                                    const freeColors = assignGroupColors(freeSharedConfirm.tokens);
-                                    return freeSharedConfirm.tokens.map((tok) => {
-                                    const phoneText = formatDisplayPhone(tok.customer_phone);
-                                    const minsSeated = tok.served_at ? getElapsedMinutes(tok.served_at) : 0;
-                                    const isPaid = tok.payment_status === "paid";
-                                    const partyColor = freeColors[getTokenKey(tok)] || PARTY_GROUP_COLORS[0];
-                                    return (
-                                        <div
-                                            key={tok.id || tok.token_number}
-                                            className="flex items-center justify-between gap-2.5 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80"
-                                        >
-                                            <div className="min-w-0 flex-1">
-                                                <div className="flex items-center gap-1.5 flex-wrap">
-                                                    <span
-                                                        className="inline-flex items-center gap-1.5 font-mono text-xs font-black text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950 px-2 py-0.5 rounded-md"
-                                                        style={{ borderLeft: `3px solid ${partyColor}` }}
+                            {(() => {
+                                const liveTbl = tables.find(t => t.id === freeSharedConfirm.tableId);
+                                const liveOcc = getTableOccupancy(freeSharedConfirm.tableId, liveTbl?.capacity ?? 0);
+                                const liveTokens = liveOcc.tokens;
+                                const freeColors = assignGroupColors(liveTokens);
+                                return (
+                                    <>
+                                        <div className="space-y-2.5 max-h-72 overflow-y-auto mb-4 pr-0.5">
+                                            {liveTokens.length === 0 ? (
+                                                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 text-center text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                                    All parties at this table have already been freed.
+                                                </div>
+                                            ) : liveTokens.map((tok) => {
+                                                const phoneText = formatDisplayPhone(tok.customer_phone);
+                                                const minsSeated = tok.served_at ? getElapsedMinutes(tok.served_at) : 0;
+                                                const isPaid = tok.payment_status === "paid";
+                                                const partyColor = freeColors[getTokenKey(tok)] || PARTY_GROUP_COLORS[0];
+                                                return (
+                                                    <div
+                                                        key={getTokenKey(tok)}
+                                                        className="flex items-center justify-between gap-2.5 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80"
                                                     >
-                                                        <span
-                                                            className="w-2 h-2 rounded-full shrink-0"
-                                                            style={{ backgroundColor: partyColor }}
-                                                            aria-hidden="true"
-                                                        />
-                                                        #{prefix}{tok.token_number}
-                                                    </span>
-                                                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                                                        {tok.customer_name || "Guest"}
-                                                    </span>
-                                                    <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                                                        · {getTokenPax(tok)} Pax
-                                                    </span>
-                                                </div>
-                                                <div className="mt-1 flex items-center gap-2 flex-wrap text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
-                                                    {phoneText && (
-                                                        <span className="inline-flex items-center gap-1 font-mono">
-                                                            <Phone size={10} />
-                                                            {phoneText}
-                                                        </span>
-                                                    )}
-                                                    {minsSeated > 0 && (
-                                                        <span className="inline-flex items-center gap-1">
-                                                            <Clock size={10} />
-                                                            {minsSeated}m seated
-                                                        </span>
-                                                    )}
-                                                    {isPaid ? (
-                                                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
-                                                            Bill Paid
-                                                        </span>
-                                                    ) : tok.payment_status === "unpaid" ? (
-                                                        <span className="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300">
-                                                            Bill Unpaid
-                                                        </span>
-                                                    ) : (
-                                                        <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
-                                                            No Bill Given
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            </div>
+                                                        <div className="min-w-0 flex-1">
+                                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                                <span
+                                                                    className="inline-flex items-center gap-1.5 font-mono text-xs font-black text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950 px-2 py-0.5 rounded-md"
+                                                                    style={{ borderLeft: `3px solid ${partyColor}` }}
+                                                                >
+                                                                    <span
+                                                                        className="w-2 h-2 rounded-full shrink-0"
+                                                                        style={{ backgroundColor: partyColor }}
+                                                                        aria-hidden="true"
+                                                                    />
+                                                                    #{prefix}{tok.token_number}
+                                                                </span>
+                                                                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                                                    {tok.customer_name || "Guest"}
+                                                                </span>
+                                                                <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                                                    · {getTokenPax(tok)} Pax
+                                                                </span>
+                                                            </div>
+                                                            <div className="mt-1 flex items-center gap-2 flex-wrap text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
+                                                                {phoneText && (
+                                                                    <span className="inline-flex items-center gap-1 font-mono">
+                                                                        <Phone size={10} />
+                                                                        {phoneText}
+                                                                    </span>
+                                                                )}
+                                                                {minsSeated > 0 && (
+                                                                    <span className="inline-flex items-center gap-1">
+                                                                        <Clock size={10} />
+                                                                        {minsSeated}m seated
+                                                                    </span>
+                                                                )}
+                                                                {isPaid ? (
+                                                                    <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                                                                        Bill Paid
+                                                                    </span>
+                                                                ) : tok.payment_status === "unpaid" ? (
+                                                                    <span className="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300">
+                                                                        Bill Unpaid
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+                                                                        No Bill Given
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            disabled={isReadOnly || loadingTable !== null}
+                                                            onClick={async () => {
+                                                                const tblId = freeSharedConfirm.tableId;
+                                                                const tblName = freeSharedConfirm.tableName;
+                                                                const ok = await handleFreeSingleParty(tok, tblId, tblName);
+                                                                if (!ok) return;
+                                                                const remaining = liveTokens.filter((item) => getTokenKey(item) !== getTokenKey(tok));
+                                                                setFreeSharedConfirm(remaining.length > 0 ? { tableId: tblId, tableName: tblName, tokens: remaining } : null);
+                                                            }}
+                                                            className={`px-3 py-1.5 rounded-xl text-white text-xs font-bold shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                                                                isPaid
+                                                                    ? "bg-emerald-600 hover:bg-emerald-700"
+                                                                    : "bg-slate-400 hover:bg-rose-600 dark:bg-slate-600 dark:hover:bg-rose-600"
+                                                            }`}
+                                                        >
+                                                            Free #{prefix}{tok.token_number}
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+
+                                        <div className="flex flex-col gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                                            {liveTokens.length > 1 && (
+                                                <button
+                                                    type="button"
+                                                    disabled={isReadOnly || loadingTable !== null}
+                                                    onClick={() => {
+                                                        const { tableId, tableName } = freeSharedConfirm;
+                                                        const unpaidTokens = getUnpaidTokens(liveTokens);
+                                                        if (unpaidTokens.length > 0) {
+                                                            setUnpaidWarningModal({
+                                                                tableId,
+                                                                tableName: liveOcc.groupTableIds.length > 1
+                                                                    ? liveOcc.groupTableIds.map(id => tables.find(t => t.id === id)?.name || `T${id}`).join(" + ")
+                                                                    : tableName,
+                                                                unpaidTokens,
+                                                                groupTableIds: liveOcc.groupTableIds,
+                                                            });
+                                                            return;
+                                                        }
+                                                        setFreeSharedConfirm(null);
+                                                        if (liveOcc.groupTableIds.length > 1) {
+                                                            void freeAllJoinedTables(liveOcc.groupTableIds);
+                                                        } else {
+                                                            void freeSingleTable(tableId, tableName);
+                                                        }
+                                                    }}
+                                                    className="w-full py-2 px-3 text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 rounded-xl transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                                >
+                                                    Free Entire Table (All {liveTokens.length} Parties)
+                                                </button>
+                                            )}
                                             <button
                                                 type="button"
-                                                onClick={async () => {
-                                                    const tblId = freeSharedConfirm.tableId;
-                                                    const tblName = freeSharedConfirm.tableName;
-                                                    const ok = await handleFreeSingleParty(tok, tblId, tblName);
-                                                    if (!ok) return;
-                                                    const remaining = freeSharedConfirm.tokens.filter((item) => item.id !== tok.id);
-                                                    setFreeSharedConfirm(remaining.length > 0 ? { tableId: tblId, tableName: tblName, tokens: remaining } : null);
-                                                }}
-                                                className={`px-3 py-1.5 rounded-xl text-white text-xs font-bold shrink-0 cursor-pointer transition-colors ${
-                                                    isPaid
-                                                        ? "bg-emerald-600 hover:bg-emerald-700"
-                                                        : "bg-slate-400 hover:bg-rose-600 dark:bg-slate-600 dark:hover:bg-rose-600"
-                                                }`}
+                                                onClick={() => setFreeSharedConfirm(null)}
+                                                className="w-full py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
                                             >
-                                                Free #{prefix}{tok.token_number}
+                                                {liveTokens.length <= 1 ? "Done — Keep Remaining Guests" : "Cancel"}
                                             </button>
                                         </div>
-                                    );
-                                });
-                                })()}
-                            </div>
-
-                            <div className="flex flex-col gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                                {freeSharedConfirm.tokens.length > 1 && (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            const { tableId, tableName, tokens } = freeSharedConfirm;
-                                            const tbl = tables.find(t => t.id === tableId);
-                                            const occ = getTableOccupancy(tableId, tbl?.capacity ?? 0);
-                                            const unpaidTokens = getUnpaidTokens(tokens);
-                                            if (unpaidTokens.length > 0) {
-                                                setUnpaidWarningModal({
-                                                    tableId,
-                                                    tableName: occ.groupTableIds.length > 1
-                                                        ? occ.groupTableIds.map(id => tables.find(t => t.id === id)?.name || `T${id}`).join(" + ")
-                                                        : tableName,
-                                                    unpaidTokens,
-                                                    groupTableIds: occ.groupTableIds,
-                                                });
-                                                return;
-                                            }
-                                            setFreeSharedConfirm(null);
-                                            if (occ.groupTableIds.length > 1) {
-                                                void freeAllJoinedTables(occ.groupTableIds);
-                                            } else {
-                                                void freeSingleTable(tableId, tableName);
-                                            }
-                                        }}
-                                        className="w-full py-2 px-3 text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 rounded-xl transition-colors cursor-pointer"
-                                    >
-                                        Free Entire Table (All {freeSharedConfirm.tokens.length} Parties)
-                                    </button>
-                                )}
-                                <button
-                                    type="button"
-                                    onClick={() => setFreeSharedConfirm(null)}
-                                    className="w-full py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
-                                >
-                                    {freeSharedConfirm.tokens.length === 1 ? "Done — Keep Remaining Guests" : "Cancel"}
-                                </button>
-                            </div>
+                                    </>
+                                );
+                            })()}
                         </div>
                     </div>
                 </ModalPortal>
@@ -2386,16 +2697,27 @@ export default function DineTableGrid({
 
                             <div className="space-y-2.5 max-h-72 overflow-y-auto mb-4 pr-0.5">
                                 {(() => {
-                                    const payColors = assignGroupColors(paymentPickerModal.tokens);
-                                    return paymentPickerModal.tokens.map((tok) => {
+                                    const liveTbl = tables.find(t => t.id === paymentPickerModal.tableId);
+                                    const liveOcc = getTableOccupancy(paymentPickerModal.tableId, liveTbl?.capacity ?? 0);
+                                    const liveTokens = liveOcc.tokens;
+                                    const payColors = assignGroupColors(liveTokens);
+                                    if (liveTokens.length === 0) {
+                                        return (
+                                            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 text-center text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                                No active parties remaining at this table.
+                                            </div>
+                                        );
+                                    }
+                                    return liveTokens.map((tok) => {
+                                    const tokKey = getTokenKey(tok);
                                     const isPaid = tok.payment_status === "paid";
-                                    const isBusy = updatingPaymentTokenId === tok.id;
+                                    const isBusy = updatingPaymentTokenIds.has(tokKey);
                                     const phoneText = formatDisplayPhone(tok.customer_phone);
                                     const minsSeated = tok.served_at ? getElapsedMinutes(tok.served_at) : 0;
-                                    const partyColor = payColors[getTokenKey(tok)] || PARTY_GROUP_COLORS[0];
+                                    const partyColor = payColors[tokKey] || PARTY_GROUP_COLORS[0];
                                     return (
                                         <div
-                                            key={tok.id || tok.token_number}
+                                            key={tokKey}
                                             className="flex items-center justify-between gap-2.5 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80"
                                         >
                                             <div className="min-w-0 flex-1">
@@ -2441,33 +2763,33 @@ export default function DineTableGrid({
                                             {!isPaid && tok.payment_status !== "unpaid" ? (
                                                 <button
                                                     type="button"
-                                                    disabled={isBusy}
+                                                    disabled={isBusy || isReadOnly || !tok.id}
                                                     onClick={async () => {
-                                                        setUpdatingPaymentTokenId(tok.id);
+                                                        setPaymentTokenBusy(tokKey, true);
                                                         try {
                                                             await handleGiveBillSingleParty(tok, paymentPickerModal.tableId, paymentPickerModal.tableName);
                                                         } finally {
-                                                            setUpdatingPaymentTokenId(null);
+                                                            setPaymentTokenBusy(tokKey, false);
                                                         }
                                                     }}
-                                                    className="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors disabled:opacity-50 bg-purple-600 hover:bg-purple-700 text-white"
+                                                    className="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed bg-purple-600 hover:bg-purple-700 text-white"
                                                 >
                                                     {isBusy ? "Saving..." : "Give Bill"}
                                                 </button>
                                             ) : (
                                                 <button
                                                     type="button"
-                                                    disabled={isBusy}
+                                                    disabled={isBusy || isReadOnly || !tok.id}
                                                     onClick={async () => {
                                                         const nextStatus: "paid" | "unpaid" = isPaid ? "unpaid" : "paid";
-                                                        setUpdatingPaymentTokenId(tok.id);
+                                                        setPaymentTokenBusy(tokKey, true);
                                                         try {
                                                             await handleUpdatePaymentStatus(tok.id, nextStatus);
                                                         } finally {
-                                                            setUpdatingPaymentTokenId(null);
+                                                            setPaymentTokenBusy(tokKey, false);
                                                         }
                                                     }}
-                                                    className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors disabled:opacity-50 ${
+                                                    className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                                                         isPaid
                                                             ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:bg-emerald-950 dark:text-emerald-300"
                                                             : "bg-[#513BFA] hover:bg-[#432EE0] text-white"
@@ -2511,8 +2833,27 @@ export default function DineTableGrid({
                             onClick={(e) => e.stopPropagation()}
                         >
                             {(() => {
-                                const allSettled = unpaidWarningModal.unpaidTokens.every((tok) => tok.payment_status === "paid");
-                                const warnColors = assignGroupColors(unpaidWarningModal.unpaidTokens);
+                                const liveByKey = new Map<string, ServingToken>();
+                                for (const gid of unpaidWarningModal.groupTableIds) {
+                                    const t = tables.find(x => x.id === gid);
+                                    for (const tok of getTableOccupancy(gid, t?.capacity ?? 0).tokens) {
+                                        liveByKey.set(getTokenKey(tok), tok);
+                                    }
+                                }
+                                const combinedWarningTokens: ServingToken[] = [];
+                                const seenWarn = new Set<string>();
+                                for (const snapTok of unpaidWarningModal.unpaidTokens) {
+                                    const k = getTokenKey(snapTok);
+                                    seenWarn.add(k);
+                                    combinedWarningTokens.push(liveByKey.get(k) ?? snapTok);
+                                }
+                                for (const [k, liveTok] of liveByKey.entries()) {
+                                    if (!seenWarn.has(k) && liveTok.payment_status !== "paid") {
+                                        combinedWarningTokens.push(liveTok);
+                                    }
+                                }
+                                const allSettled = combinedWarningTokens.every((tok) => tok.payment_status === "paid");
+                                const warnColors = assignGroupColors(combinedWarningTokens);
                                 return (
                                     <>
                                         <div className="flex items-start justify-between gap-3 mb-4">
@@ -2546,14 +2887,15 @@ export default function DineTableGrid({
                                         </div>
 
                                         <div className="space-y-2 max-h-64 overflow-y-auto mb-5 pr-0.5">
-                                            {unpaidWarningModal.unpaidTokens.map((tok) => {
+                                            {combinedWarningTokens.map((tok) => {
+                                                const tokKey = getTokenKey(tok);
                                                 const isPaid = tok.payment_status === "paid";
                                                 const isUnpaid = tok.payment_status === "unpaid";
-                                                const isBusy = updatingPaymentTokenId === tok.id;
-                                                const partyColor = warnColors[getTokenKey(tok)] || PARTY_GROUP_COLORS[0];
+                                                const isBusy = updatingPaymentTokenIds.has(tokKey);
+                                                const partyColor = warnColors[tokKey] || PARTY_GROUP_COLORS[0];
                                                 return (
                                                     <div
-                                                        key={tok.id || tok.token_number}
+                                                        key={tokKey}
                                                         className="flex items-center justify-between gap-2.5 p-3 rounded-2xl bg-[#F7F8FC] dark:bg-slate-800/70 border border-[#E6E8F5] dark:border-slate-700/80"
                                                     >
                                                         <div className="min-w-0 flex-1">
@@ -2594,32 +2936,32 @@ export default function DineTableGrid({
                                                         ) : !isUnpaid ? (
                                                             <button
                                                                 type="button"
-                                                                disabled={isBusy}
+                                                                disabled={isBusy || isReadOnly || !tok.id}
                                                                 onClick={async () => {
-                                                                    setUpdatingPaymentTokenId(tok.id);
+                                                                    setPaymentTokenBusy(tokKey, true);
                                                                     try {
                                                                         await handleGiveBillSingleParty(tok, unpaidWarningModal.tableId, unpaidWarningModal.tableName);
                                                                     } finally {
-                                                                        setUpdatingPaymentTokenId(null);
+                                                                        setPaymentTokenBusy(tokKey, false);
                                                                     }
                                                                 }}
-                                                                className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold shrink-0 cursor-pointer transition-colors disabled:opacity-50"
+                                                                className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                                             >
                                                                 {isBusy ? "Saving..." : "Give Bill"}
                                                             </button>
                                                         ) : (
                                                             <button
                                                                 type="button"
-                                                                disabled={isBusy}
+                                                                disabled={isBusy || isReadOnly || !tok.id}
                                                                 onClick={async () => {
-                                                                    setUpdatingPaymentTokenId(tok.id);
+                                                                    setPaymentTokenBusy(tokKey, true);
                                                                     try {
                                                                         await handleUpdatePaymentStatus(tok.id, "paid");
                                                                     } finally {
-                                                                        setUpdatingPaymentTokenId(null);
+                                                                        setPaymentTokenBusy(tokKey, false);
                                                                     }
                                                                 }}
-                                                                className="px-3 py-1.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-xs font-bold shrink-0 cursor-pointer transition-colors disabled:opacity-50"
+                                                                className="px-3 py-1.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-xs font-bold shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                                             >
                                                                 {isBusy ? "Saving..." : "Mark Paid"}
                                                             </button>
@@ -2651,7 +2993,13 @@ export default function DineTableGrid({
             {/* ========================================================================= */}
             {/* FREE JOINED TABLES CONFIRMATION MODAL */}
             {/* ========================================================================= */}
-            {freeMergedConfirm && (
+            {freeMergedConfirm && (() => {
+                const liveMergedToken =
+                    allServingTokens.find((t) => getTokenKey(t) === getTokenKey(freeMergedConfirm.token)) ??
+                    freeMergedConfirm.token;
+                const liveTableIds = getTokenAllActiveTables(liveMergedToken);
+                const resolvedIds = liveTableIds.length > 0 ? liveTableIds : freeMergedConfirm.tableIds;
+                return (
                 <ModalPortal>
                     <div
                         className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/70 dark:bg-black/80 backdrop-blur-md transition-all animate-in fade-in duration-200"
@@ -2670,8 +3018,8 @@ export default function DineTableGrid({
                                         Free Joined Tables?
                                     </h3>
                                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                                        Party #{prefix}{freeMergedConfirm.token.token_number} is seated across tables:{" "}
-                                        <strong>{freeMergedConfirm.tableIds.map(id => tables.find(t => t.id === id)?.name || `T${id}`).join(" + ")}</strong>
+                                        Party #{prefix}{liveMergedToken.token_number} is seated across tables:{" "}
+                                        <strong>{resolvedIds.map(id => tables.find(t => t.id === id)?.name || `T${id}`).join(" + ")}</strong>
                                     </p>
                                 </div>
                             </div>
@@ -2683,20 +3031,22 @@ export default function DineTableGrid({
                             <div className="flex flex-col gap-2">
                                 <button
                                     type="button"
-                                    onClick={() => freeAllJoinedTables(freeMergedConfirm.tableIds)}
-                                    className="w-full py-2.5 px-3 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition-all cursor-pointer"
+                                    disabled={isReadOnly || loadingTable !== null}
+                                    onClick={() => freeAllJoinedTables(resolvedIds)}
+                                    className="w-full py-2.5 px-3 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
-                                    Free All Joined Tables ({freeMergedConfirm.tableIds.map(id => `T${id}`).join("+")})
+                                    Free All Joined Tables ({resolvedIds.map(id => `T${id}`).join("+")})
                                 </button>
                                 <button
                                     type="button"
+                                    disabled={isReadOnly || loadingTable !== null}
                                     onClick={() => {
                                         const tblId = freeMergedConfirm.clickedTableId;
                                         const tblName = freeMergedConfirm.clickedTableName;
                                         setFreeMergedConfirm(null);
                                         freeSingleTable(tblId, tblName);
                                     }}
-                                    className="w-full py-2 px-3 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl transition-colors cursor-pointer"
+                                    className="w-full py-2 px-3 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
                                     Free Only {freeMergedConfirm.clickedTableName}
                                 </button>
@@ -2711,7 +3061,8 @@ export default function DineTableGrid({
                         </div>
                     </div>
                 </ModalPortal>
-            )}
+                );
+            })()}
 
             {/* ========================================================================= */}
             {/* UNIFIED TABLE SEATING & CUSTOM MERGE MODAL (SCENARIO 2 - METHOD 2) */}
@@ -2723,33 +3074,43 @@ export default function DineTableGrid({
                 const isMerged = selectedTables.length > 1;
                 const fits = totalChairs >= partyPax;
 
-                // Intelligent Filtering & Sorting with Shared Table Awareness
+                // Intelligent Filtering & Sorting with Shared & Blocked/Held Table Awareness
                 const rawFiltered = tables.filter(t => {
+                    const ov = tableStatusOverrides[t.id];
+                    const isBlockedOrHeld = ov === "blocked" || ov === "held";
                     const occ = getTableOccupancy(t.id, t.capacity);
                     if (modalTableFilter === "vacant") {
-                        // In "Available" tab: include vacant tables AND partially occupied tables with spare seats for this party
+                        // In "Available" tab: exclude blocked/held, include vacant OR partially occupied with spare seats
+                        if (isBlockedOrHeld) return false;
                         if (!occ.isVacant && occ.spareSeats < partyPax) return false;
                     }
                     if (modalTableFilter === "occupied") {
                         if (occ.isVacant) return false;
                     }
                     if (modalTableSearch.trim()) {
-                        const q = modalTableSearch.toLowerCase().trim();
+                        const q = modalTableSearch.trim().toLowerCase().replace(/^#/, "");
                         const name = (t.name || `Table ${t.id}`).toLowerCase();
                         const idStr = String(t.id);
-                        if (!name.includes(q) && !idStr.includes(q)) return false;
+                        const shortTag = `t${t.id}`;
+                        if (!name.includes(q) && !idStr.includes(q) && !shortTag.includes(q)) return false;
                     }
                     return true;
                 });
 
-                // Sort: Prioritize matching tables (vacant or shared spare seats) for partyPax first!
+                // Sort: Prioritize available matching tables (vacant or shared spare seats) for partyPax first, blocked/held last!
                 const modalTables = [...rawFiltered].sort((a, b) => {
+                    const aOv = tableStatusOverrides[a.id];
+                    const bOv = tableStatusOverrides[b.id];
+                    const aBlocked = aOv === "blocked" || aOv === "held";
+                    const bBlocked = bOv === "blocked" || bOv === "held";
+                    if (aBlocked !== bBlocked) return aBlocked ? 1 : -1;
+
                     const aOcc = getTableOccupancy(a.id, a.capacity);
                     const bOcc = getTableOccupancy(b.id, b.capacity);
                     const aAvailableSeats = aOcc.isVacant ? a.capacity : aOcc.spareSeats;
                     const bAvailableSeats = bOcc.isVacant ? b.capacity : bOcc.spareSeats;
-                    const aFits = aAvailableSeats >= partyPax;
-                    const bFits = bAvailableSeats >= partyPax;
+                    const aFits = !aBlocked && aAvailableSeats >= partyPax;
+                    const bFits = !bBlocked && bAvailableSeats >= partyPax;
 
                     if (aFits && !bFits) return -1;
                     if (!aFits && bFits) return 1;
@@ -2769,6 +3130,8 @@ export default function DineTableGrid({
                 });
 
                 const availableForPartyCount = tables.filter(t => {
+                    const ov = tableStatusOverrides[t.id];
+                    if (ov === "blocked" || ov === "held") return false;
                     const occ = getTableOccupancy(t.id, t.capacity);
                     return occ.isVacant || occ.spareSeats >= partyPax;
                 }).length;
@@ -2905,8 +3268,9 @@ export default function DineTableGrid({
                                                 <button
                                                     key={grp.groupId}
                                                     type="button"
+                                                    disabled={isSubmittingSeating || isReadOnly || isPaused}
                                                     onClick={() => setModalSelectedTableIds(grp.tableIds)}
-                                                    className="px-3 py-1.5 rounded-xl bg-[#513BFA] hover:bg-[#432EE0] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                                                    className="px-3 py-1.5 rounded-xl bg-[#513BFA] hover:bg-[#432EE0] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
                                                 >
                                                     <Check size={13} />
                                                     <span>
@@ -2947,11 +3311,13 @@ export default function DineTableGrid({
                                         <div className="flex-1 overflow-y-auto divide-y divide-[#ECEEF7] dark:divide-slate-800/80">
                                             {modalTables.map(tbl => {
                                                 const occ = getTableOccupancy(tbl.id, tbl.capacity);
+                                                const tblOverride = tableStatusOverrides[tbl.id];
+                                                const isBlockedOrHeld = tblOverride === "blocked" || tblOverride === "held";
                                                 const isSelected = modalSelectedTableIds.includes(tbl.id);
-                                                const canSharedSeat = occ.isPartiallyOccupied && occ.spareSeats >= partyPax;
+                                                const canSharedSeat = !isBlockedOrHeld && occ.isPartiallyOccupied && occ.spareSeats >= partyPax;
 
-                                                // State 1: Fully occupied OR partially occupied with insufficient spare seats
-                                                if (!occ.isVacant && !canSharedSeat) {
+                                                // State 1: Blocked/Held OR Fully occupied OR partially occupied with insufficient spare seats
+                                                if (isBlockedOrHeld || (!occ.isVacant && !canSharedSeat)) {
                                                     return (
                                                         <div
                                                             key={tbl.id}
@@ -2970,7 +3336,9 @@ export default function DineTableGrid({
                                                                         {tbl.name || `Table ${tbl.id}`}
                                                                     </div>
                                                                     <div className="text-[10px] text-slate-400 truncate">
-                                                                        {occ.tokens.map(t => `#${prefix}${t.token_number}`).join(", ")} ({occ.seatedPax}p seated)
+                                                                        {isBlockedOrHeld
+                                                                            ? (tblOverride === "held" ? "Held / Paged" : "Blocked / Out of service")
+                                                                            : `${occ.tokens.map(t => `#${prefix}${t.token_number}`).join(", ")} (${occ.seatedPax}p seated)`}
                                                                     </div>
                                                                 </div>
                                                             </div>
@@ -2978,13 +3346,13 @@ export default function DineTableGrid({
                                                             {/* Capacity */}
                                                             <div className="col-span-5 sm:col-span-3 text-xs font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                                                                 <Users size={12} className="text-slate-400" />
-                                                                <span>{tbl.capacity} Chairs</span>
+                                                                <span>{occ.groupCapacity} Chairs</span>
                                                             </div>
 
                                                             {/* Action */}
                                                             <div className="hidden sm:block sm:col-span-3 text-right">
                                                                 <span className="text-[10.5px] font-semibold text-slate-400">
-                                                                    Unavailable
+                                                                    {tblOverride === "held" ? "Held" : tblOverride === "blocked" ? "Blocked" : "Unavailable"}
                                                                 </span>
                                                             </div>
                                                         </div>
@@ -2997,6 +3365,7 @@ export default function DineTableGrid({
                                                         <div
                                                             key={tbl.id}
                                                             onClick={() => {
+                                                                if (isSubmittingSeating || isReadOnly || isPaused) return;
                                                                 setModalSelectedTableIds(prev =>
                                                                     prev.includes(tbl.id)
                                                                         ? prev.filter(id => id !== tbl.id)
@@ -3004,9 +3373,17 @@ export default function DineTableGrid({
                                                                 );
                                                             }}
                                                             onDoubleClick={async () => {
-                                                                setAssignTableToken(null);
-                                                                setModalSelectedTableIds([]);
-                                                                await handleSeatWaitingToken(assignTableToken, tbl.id);
+                                                                if (isSubmittingSeating || isReadOnly || isPaused) return;
+                                                                setIsSubmittingSeating(true);
+                                                                try {
+                                                                    const ok = await handleSeatWaitingToken(assignTableToken, tbl.id);
+                                                                    if (ok) {
+                                                                        setAssignTableToken(null);
+                                                                        setModalSelectedTableIds([]);
+                                                                    }
+                                                                } finally {
+                                                                    setIsSubmittingSeating(false);
+                                                                }
                                                             }}
                                                             className={`grid grid-cols-12 gap-3 px-4 py-3.5 items-center transition-colors cursor-pointer group ${isSelected
                                                                 ? "bg-teal-50/90 dark:bg-teal-950/60 border-l-4 border-l-teal-600"
@@ -3040,7 +3417,7 @@ export default function DineTableGrid({
                                                             {/* Capacity */}
                                                             <div className="col-span-5 sm:col-span-3 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                                                                 <Users size={12} className="text-teal-500" />
-                                                                <span>{tbl.capacity}p <strong className="text-teal-700 dark:text-teal-300 font-bold">({occ.spareSeats} left)</strong></span>
+                                                                <span>{occ.groupCapacity}p <strong className="text-teal-700 dark:text-teal-300 font-bold">({occ.spareSeats} left)</strong></span>
                                                             </div>
 
                                                             {/* Action */}
@@ -3065,21 +3442,41 @@ export default function DineTableGrid({
                                                     <div
                                                         key={tbl.id}
                                                         onClick={() => {
-                                                            setModalSelectedTableIds(prev =>
-                                                                prev.includes(tbl.id)
-                                                                    ? prev.filter(id => id !== tbl.id)
-                                                                    : [...prev, tbl.id]
-                                                            );
+                                                            if (isSubmittingSeating || isReadOnly || isPaused) return;
+                                                            setModalSelectedTableIds(prev => {
+                                                                if (prev.includes(tbl.id)) {
+                                                                    return prev.filter(id => id !== tbl.id);
+                                                                }
+                                                                const vacantPrev = prev.filter(id => {
+                                                                    const pt = tables.find(x => x.id === id);
+                                                                    const ov = tableStatusOverrides[id];
+                                                                    if (!pt || ov === "blocked" || ov === "held") return false;
+                                                                    return getTableOccupancy(id, pt.capacity).isVacant;
+                                                                });
+                                                                return [...vacantPrev, tbl.id];
+                                                            });
                                                         }}
                                                         onDoubleClick={async () => {
-                                                            if (tbl.capacity < partyPax) {
+                                                            if (isSubmittingSeating || isReadOnly || isPaused) return;
+                                                            const preGroup = preJoinedGroups.find(
+                                                                g => g.tableIds.includes(tbl.id) && g.tableIds.every(id => vacantTables.some(vt => vt.id === id))
+                                                            ) ?? null;
+                                                            const effectiveCap = preGroup ? Math.max(tbl.capacity, preGroup.totalCapacity) : tbl.capacity;
+                                                            if (effectiveCap < partyPax) {
                                                                 const combo = findSuggestedJoinCombo(tbl, partyPax, vacantTables, currentLayout?.floors ?? []);
                                                                 setModalSelectedTableIds(combo ? combo.tableIds : [tbl.id]);
                                                                 return;
                                                             }
-                                                            setAssignTableToken(null);
-                                                            setModalSelectedTableIds([]);
-                                                            await handleSeatWaitingToken(assignTableToken, tbl.id);
+                                                            setIsSubmittingSeating(true);
+                                                            try {
+                                                                const ok = await handleSeatWaitingToken(assignTableToken, tbl.id, preGroup);
+                                                                if (ok) {
+                                                                    setAssignTableToken(null);
+                                                                    setModalSelectedTableIds([]);
+                                                                }
+                                                            } finally {
+                                                                setIsSubmittingSeating(false);
+                                                            }
                                                         }}
                                                         className={`grid grid-cols-12 gap-3 px-4 py-3.5 items-center transition-colors cursor-pointer group ${isSelected
                                                             ? "bg-[#F0EEFF]/80 dark:bg-[#513BFA]/15 border-l-4 border-l-[#513BFA]"
@@ -3159,10 +3556,10 @@ export default function DineTableGrid({
                                                         🤝 Shared Seating at {selectedTables[0].name || `Table ${selectedTables[0].id}`}:
                                                     </span>
                                                     <span className="text-xs text-slate-700 dark:text-slate-300">
-                                                        <strong>{singleOcc.seatedPax}</strong> seated + <strong>{partyPax}</strong> new = <strong>{singleOcc.seatedPax + partyPax}/{selectedTables[0].capacity}</strong> chairs
+                                                        <strong>{singleOcc.seatedPax}</strong> seated + <strong>{partyPax}</strong> new = <strong>{singleOcc.seatedPax + partyPax}/{singleOcc.groupCapacity}</strong> chairs
                                                     </span>
                                                     <span className="text-[11px] font-extrabold text-teal-700 dark:text-teal-300 bg-teal-100 dark:bg-teal-900/60 px-2 py-0.5 rounded-full border border-teal-200 dark:border-teal-700">
-                                                        {singleOcc.spareSeats === partyPax ? "★ Perfect Shared Fit" : `+${singleOcc.spareSeats - partyPax} Extra Left`}
+                                                        {singleOcc.spareSeats === partyPax ? "★ Perfect Shared Fit" : singleOcc.spareSeats > partyPax ? `+${singleOcc.spareSeats - partyPax} Extra Left` : `Needs ${partyPax - singleOcc.spareSeats} More`}
                                                     </span>
                                                     <span className="text-[10.5px] text-teal-600 dark:text-teal-400 font-medium">
                                                         (Existing diners remain seated)
@@ -3245,16 +3642,29 @@ export default function DineTableGrid({
                             {(() => {
                                 const isSingleSel = selectedTables.length === 1;
                                 const singleOcc = isSingleSel ? getTableOccupancy(selectedTables[0].id, selectedTables[0].capacity) : null;
-                                const canConfirmUnified = selectedTables.length > 0 && (
-                                    singleOcc && singleOcc.isPartiallyOccupied
-                                        ? singleOcc.spareSeats >= partyPax
-                                        : fits
-                                );
+                                const allSelectedAvailable = selectedTables.every(t => {
+                                    const ov = tableStatusOverrides[t.id];
+                                    if (ov === "blocked" || ov === "held") return false;
+                                    const occ = getTableOccupancy(t.id, t.capacity);
+                                    if (selectedTables.length > 1) return occ.isVacant;
+                                    return occ.isVacant || occ.spareSeats >= partyPax;
+                                });
+                                const effectiveSingleAvail = singleOcc ? (singleOcc.isVacant ? singleOcc.groupCapacity : singleOcc.spareSeats) : totalChairs;
+                                const canConfirmUnified =
+                                    selectedTables.length > 0 &&
+                                    !isReadOnly &&
+                                    !isPaused &&
+                                    allSelectedAvailable &&
+                                    (isSingleSel ? effectiveSingleAvail >= partyPax : fits);
                                 return (
                             <div className="pt-3.5 mt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2.5 flex-wrap">
                                 <div className="text-xs text-slate-500 dark:text-slate-400">
                                     {selectedTables.length === 0 ? (
                                         <span>Tap a table to seat, or tap multiple tables to merge</span>
+                                    ) : !allSelectedAvailable ? (
+                                        <span className="text-rose-600 dark:text-rose-400 font-bold">
+                                            Selected table status changed and is no longer available
+                                        </span>
                                     ) : isMerged ? (
                                         <span className={`font-bold flex items-center gap-1 ${fits ? "text-indigo-600 dark:text-indigo-400" : "text-amber-600 dark:text-amber-400"}`}>
                                             <Link2 size={13} />
@@ -3263,10 +3673,10 @@ export default function DineTableGrid({
                                                 : `Select ${partyPax - totalChairs} more seat(s) to join for ${partyPax}p`}
                                         </span>
                                     ) : (() => {
-                                        if (singleOcc && singleOcc.isPartiallyOccupied) {
+                                        if (singleOcc && !singleOcc.isVacant) {
                                             return (
                                                 <span className="text-teal-700 dark:text-teal-300 font-bold flex items-center gap-1">
-                                                    🤝 Seating party at shared {selectedTables[0].name || `Table ${selectedTables[0].id}`} ({partyPax}p)
+                                                    🤝 Seating party at shared {selectedTables[0].name || `Table ${selectedTables[0].id}`} ({partyPax}p · {singleOcc.spareSeats} left)
                                                 </span>
                                             );
                                         }
@@ -3309,13 +3719,15 @@ export default function DineTableGrid({
                                                 <span>
                                                     {selectedTables.length === 0
                                                         ? "Select a Table to Seat"
-                                                        : !canConfirmUnified
-                                                            ? `Need ${Math.max(1, partyPax - totalChairs)} More Seats`
-                                                            : isMerged
-                                                                ? `Confirm Join & Seat (${totalChairs} Seats)`
-                                                                : singleOcc && singleOcc.isPartiallyOccupied
-                                                                    ? `Seat at ${selectedTables[0].name || `Table ${selectedTables[0].id}`} (Shared • ${partyPax}p)`
-                                                                    : `Seat at ${selectedTables[0].name || `Table ${selectedTables[0].id}`} (${totalChairs}p)`}
+                                                        : !allSelectedAvailable
+                                                            ? "Selection Unavailable"
+                                                            : !canConfirmUnified
+                                                                ? `Need ${Math.max(1, partyPax - effectiveSingleAvail)} More Seats`
+                                                                : isMerged
+                                                                    ? `Confirm Join & Seat (${totalChairs} Seats)`
+                                                                    : singleOcc && !singleOcc.isVacant
+                                                                        ? `Seat at ${selectedTables[0].name || `Table ${selectedTables[0].id}`} (Shared • ${partyPax}p)`
+                                                                        : `Seat at ${selectedTables[0].name || `Table ${selectedTables[0].id}`} (${totalChairs}p)`}
                                                 </span>
                                             </>
                                         )}
@@ -3336,40 +3748,60 @@ export default function DineTableGrid({
                 onClose={() => setIsWaitlistOpen(false)}
                 waitingTokens={waitingTokens}
                 tables={enhancedTables}
+                tableTokensMap={occupancyTokensMap}
+                floors={currentLayout?.floors ?? []}
                 prefix={prefix}
                 onSeatParty={async (token, tableId) => {
-                    await handleSeatWaitingToken(token, tableId);
-                    setIsWaitlistOpen(false);
+                    const ok = await handleSeatWaitingToken(token, tableId);
+                    if (ok) {
+                        setIsWaitlistOpen(false);
+                    }
+                    return ok;
                 }}
                 onOpenJoinModal={(token) => {
                     setIsWaitlistOpen(false);
-                    const sortedVacant = [...vacantTables].sort((a, b) => b.capacity - a.capacity);
-                    const anchor = sortedVacant[0];
-                    const combo = anchor
-                        ? findSuggestedJoinCombo(anchor, getTokenPax(token), vacantTables, currentLayout?.floors ?? [])
-                        : null;
+                    const partyPax = getTokenPax(token);
+                    const matchingPre = preJoinedGroups
+                        .filter((g) => g.totalCapacity >= partyPax && g.tableIds.every((id) => vacantTables.some((vt) => vt.id === id)))
+                        .sort((a, b) => a.totalCapacity - b.totalCapacity)[0];
+                    let comboIds: number[] = matchingPre ? matchingPre.tableIds : [];
+                    if (comboIds.length === 0) {
+                        const sortedVacant = [...vacantTables].sort((a, b) => b.capacity - a.capacity);
+                        for (const anchor of sortedVacant) {
+                            const combo = findSuggestedJoinCombo(anchor, partyPax, vacantTables, currentLayout?.floors ?? []);
+                            if (combo && combo.totalCapacity >= partyPax) {
+                                comboIds = combo.tableIds;
+                                break;
+                            }
+                        }
+                    }
                     setAssignTableToken(token);
-                    setModalSelectedTableIds(combo ? combo.tableIds : []);
+                    setModalSelectedTableIds(comboIds);
                     setModalTableFilter("vacant");
                     setModalTableSearch("");
                 }}
                 onPageParty={async (token) => {
-                    toast.success(`Paged Party #${prefix}${token.token_number} (${token.customer_name || "Guest"}) via SMS`);
+                    toast.info(`Paging reminder noted for Party #${prefix}${token.token_number} (${token.customer_name || "Guest"}) — call guest inside the lobby`);
                 }}
                 onNoShowParty={async (token) => {
+                    if (isReadOnly || isPaused) return;
                     try {
                         await api.skipToken(token.id);
                         toast.info(`Marked Party #${prefix}${token.token_number} as No-Show`);
                         onUpdate();
-                    } catch {
-                        toast.error("Failed to mark no-show");
+                    } catch (err: unknown) {
+                        toast.error(err instanceof ApiError ? err.detail : "Failed to mark no-show");
                     }
                 }}
                 onOpenWalkInModal={() => {
+                    if (isReadOnly || isPaused) return;
                     setIsWaitlistOpen(false);
+                    setWalkInTargetTableId(null);
+                    setWalkInError(null);
                     setIsWalkInModalOpen(true);
                 }}
                 isReadOnly={isReadOnly}
+                isPaused={isPaused}
             />
 
             {/* Quick Walk-In Modal */}
@@ -3384,6 +3816,7 @@ export default function DineTableGrid({
                 floors={currentLayout?.floors ?? []}
                 initialTableId={walkInTargetTableId}
                 onSubmit={handleQuickWalkInSubmit}
+                onClearError={() => setWalkInError(null)}
                 isSubmitting={isSubmittingWalkIn}
                 submitError={walkInError}
             />
@@ -3392,26 +3825,29 @@ export default function DineTableGrid({
             {/* ASSIGN WAITING CUSTOMER TO TABLE MODAL                                    */}
             {/* ========================================================================= */}
             {assigningTargetTable && (() => {
-                const tableOcc = getTableOccupancy(assigningTargetTable.id, assigningTargetTable.capacity);
+                const liveTargetTable = enhancedTables.find((t) => t.id === assigningTargetTable.id) ?? assigningTargetTable;
+                const tableOcc = getTableOccupancy(liveTargetTable.id, liveTargetTable.capacity);
                 const isSharingTarget = !tableOcc.isVacant;
-                const targetStatusOverride = tableStatusOverrides[assigningTargetTable.id];
+                const targetStatusOverride = tableStatusOverrides[liveTargetTable.id];
                 const canSeatTargetTable =
                     targetStatusOverride !== "blocked" &&
                     targetStatusOverride !== "held" &&
                     (tableOcc.isVacant || tableOcc.spareSeats > 0);
                 const targetPreJoinedGroup = !isSharingTarget
                     ? (preJoinedGroups.find(
-                          (g) => g.tableIds.includes(assigningTargetTable.id) && g.tableIds.every((id) => vacantTables.some((vt) => vt.id === id))
+                          (g) => g.tableIds.includes(liveTargetTable.id) && g.tableIds.every((id) => vacantTables.some((vt) => vt.id === id))
                       ) || null)
                     : null;
                 const effectiveCapacity = isSharingTarget
                     ? tableOcc.spareSeats
                     : Math.max(
-                          assigningTargetTable.capacity,
+                          liveTargetTable.capacity,
                           targetPreJoinedGroup?.totalCapacity ?? 0
                       );
-                const floorFull = resolveFloorFullName(assigningTargetTable.section, currentLayout?.floors ?? []);
-                const floorShort = getFloorAbbreviation(assigningTargetTable.section, currentLayout?.floors ?? []);
+                const exceedCount = waitingTokens.filter(t => getTokenPax(t) > effectiveCapacity).length;
+                const effectiveAssignFilter = assignModalFilter === "exceeds" && exceedCount === 0 ? "all" : assignModalFilter;
+                const floorFull = resolveFloorFullName(liveTargetTable.section, currentLayout?.floors ?? []);
+                const floorShort = getFloorAbbreviation(liveTargetTable.section, currentLayout?.floors ?? []);
                 return (
                 <ModalPortal>
                     <div
@@ -3439,10 +3875,10 @@ export default function DineTableGrid({
                                         <div className="flex items-center gap-2 flex-wrap">
                                             <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
                                                 {isSharingTarget
-                                                    ? `Share ${assigningTargetTable.name || `Table ${assigningTargetTable.id}`}`
+                                                    ? `Share ${liveTargetTable.name || `Table ${liveTargetTable.id}`}`
                                                     : `Assign Party to ${targetPreJoinedGroup
                                                         ? targetPreJoinedGroup.tableIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
-                                                        : (assigningTargetTable.name || `Table ${assigningTargetTable.id}`)}`}
+                                                        : (liveTargetTable.name || `Table ${liveTargetTable.id}`)}`}
                                             </h3>
                                             <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md border ${
                                                 isSharingTarget
@@ -3509,7 +3945,7 @@ export default function DineTableGrid({
                                         type="button"
                                         onClick={() => setAssignModalFilter("all")}
                                         className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                                            assignModalFilter === "all"
+                                            effectiveAssignFilter === "all"
                                                 ? "bg-white dark:bg-slate-700 text-indigo-700 dark:text-indigo-300 shadow-2xs font-bold"
                                                 : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                                         }`}
@@ -3520,7 +3956,7 @@ export default function DineTableGrid({
                                         type="button"
                                         onClick={() => setAssignModalFilter("fits")}
                                         className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1 cursor-pointer ${
-                                            assignModalFilter === "fits"
+                                            effectiveAssignFilter === "fits"
                                                 ? "bg-white dark:bg-slate-700 text-emerald-700 dark:text-emerald-300 shadow-2xs font-bold"
                                                 : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                                         }`}
@@ -3528,17 +3964,17 @@ export default function DineTableGrid({
                                         <Sparkles size={11} className="text-emerald-500" />
                                         <span>Fits Table ({waitingTokens.filter(t => getTokenPax(t) <= effectiveCapacity).length})</span>
                                     </button>
-                                    {waitingTokens.filter(t => getTokenPax(t) > effectiveCapacity).length > 0 && (
+                                    {exceedCount > 0 && (
                                         <button
                                             type="button"
                                             onClick={() => setAssignModalFilter("exceeds")}
                                             className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                                                assignModalFilter === "exceeds"
+                                                effectiveAssignFilter === "exceeds"
                                                     ? "bg-white dark:bg-slate-700 text-amber-700 dark:text-amber-300 shadow-2xs font-bold"
                                                     : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                                             }`}
                                         >
-                                            Exceeds ({waitingTokens.filter(t => getTokenPax(t) > effectiveCapacity).length})
+                                            Exceeds ({exceedCount})
                                         </button>
                                     )}
                                 </div>
@@ -3550,17 +3986,17 @@ export default function DineTableGrid({
                                     const filtered = waitingTokens
                                         .filter((token) => {
                                             if (assignModalSearch.trim()) {
-                                                const query = assignModalSearch.toLowerCase();
+                                                const query = assignModalSearch.trim().toLowerCase().replace(/^#/, "");
                                                 const nameMatch = token.customer_name?.toLowerCase().includes(query);
                                                 const phoneMatch = formatDisplayPhone(token.customer_phone)?.toLowerCase().includes(query);
-                                                const tokenMatch = `${prefix}${token.token_number}`.toLowerCase().includes(query);
+                                                const tokenMatch = `${prefix}${token.token_number}`.toLowerCase().includes(query) || String(token.token_number).includes(query);
                                                 if (!nameMatch && !phoneMatch && !tokenMatch) return false;
                                             }
                                             const pax = getTokenPax(token);
-                                            if (assignModalFilter === "fits") {
+                                            if (effectiveAssignFilter === "fits") {
                                                 return pax <= effectiveCapacity;
                                             }
-                                            if (assignModalFilter === "exceeds") {
+                                            if (effectiveAssignFilter === "exceeds") {
                                                 return pax > effectiveCapacity;
                                             }
                                             return true;
@@ -3572,13 +4008,13 @@ export default function DineTableGrid({
                                             const fitB = paxB <= effectiveCapacity;
                                             if (fitA !== fitB) return fitA ? -1 : 1;
                                             if (fitA && fitB) {
-                                                // Closest fit / highest fitting pax first (e.g., for 8-seater: 8p -> 7p -> 6p -> ...)
                                                 if (paxB !== paxA) return paxB - paxA;
                                             } else {
-                                                // Both exceed: smallest overflow first
                                                 if (paxA !== paxB) return paxA - paxB;
                                             }
-                                            return new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime();
+                                            const tA = new Date(a.created_at || 0).getTime();
+                                            const tB = new Date(b.created_at || 0).getTime();
+                                            return (Number.isFinite(tA) ? tA : 0) - (Number.isFinite(tB) ? tB : 0);
                                         });
 
                                     if (filtered.length === 0) {
@@ -3597,17 +4033,18 @@ export default function DineTableGrid({
                                                 </p>
                                                 <button
                                                     type="button"
+                                                    disabled={isReadOnly || isPaused || !canSeatTargetTable}
                                                     onClick={() => {
-                                                        const tableId = assigningTargetTable.id;
+                                                        const tableId = liveTargetTable.id;
                                                         setAssigningTargetTable(null);
                                                         setWalkInTargetTableId(tableId);
                                                         setWalkInError(null);
                                                         setIsWalkInModalOpen(true);
                                                     }}
-                                                    className="mt-4 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow-xs"
+                                                    className="mt-4 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow-xs disabled:opacity-45 disabled:cursor-not-allowed"
                                                 >
                                                     <UserPlus size={14} />
-                                                    <span>Seat Walk-in at {assigningTargetTable.name || `Table ${assigningTargetTable.id}`}</span>
+                                                    <span>Seat Walk-in at {liveTargetTable.name || `Table ${liveTargetTable.id}`}</span>
                                                 </button>
                                             </div>
                                         );
@@ -3694,8 +4131,8 @@ export default function DineTableGrid({
                                                     {/* Seat / Share / Join & Seat Action */}
                                                     {(() => {
                                                         const baseAnchor = targetPreJoinedGroup
-                                                            ? { ...assigningTargetTable, capacity: effectiveCapacity }
-                                                            : assigningTargetTable;
+                                                            ? { ...liveTargetTable, capacity: effectiveCapacity }
+                                                            : liveTargetTable;
                                                         const candidateVacant = targetPreJoinedGroup
                                                             ? vacantTables.filter((vt) => !targetPreJoinedGroup.tableIds.includes(vt.id))
                                                             : vacantTables;
@@ -3734,7 +4171,7 @@ export default function DineTableGrid({
                                                                                 setAssignModalSearch("");
                                                                             }
                                                                         }}
-                                                                        disabled={isBeingSeated || isReadOnly || isPaused}
+                                                                        disabled={isBeingSeated || isReadOnly || isPaused || !canSeatTargetTable}
                                                                         className="min-h-[38px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer shrink-0 disabled:opacity-45"
                                                                     >
                                                                         {isBeingSeated ? (
@@ -3759,7 +4196,7 @@ export default function DineTableGrid({
                                                                             setModalTableFilter("vacant");
                                                                             setModalTableSearch("");
                                                                         }}
-                                                                        disabled={isBeingSeated || isReadOnly || isPaused}
+                                                                        disabled={isBeingSeated || isReadOnly || isPaused || !canSeatTargetTable}
                                                                         title="Customize which neighboring tables to join"
                                                                         className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-bold text-xs cursor-pointer shrink-0 disabled:opacity-45"
                                                                     >
@@ -3787,7 +4224,7 @@ export default function DineTableGrid({
                                                             <button
                                                                 type="button"
                                                                 onClick={async () => {
-                                                                    const targetTableId = assigningTargetTable.id;
+                                                                    const targetTableId = liveTargetTable.id;
                                                                     const seated = await handleSeatWaitingToken(token, targetTableId, targetPreJoinedGroup);
                                                                     if (seated) {
                                                                         setAssigningTargetTable(null);
@@ -3811,10 +4248,10 @@ export default function DineTableGrid({
                                                                         <Check size={14} strokeWidth={2.5} />
                                                                         <span>
                                                                             {targetPreJoinedGroup
-                                                                                ? `Seat at ${targetPreJoinedGroup.tableIds.map((id) => `T${id}`).join("+")}`
+                                                                                ? `Seat at ${targetPreJoinedGroup.tableIds.map((id) => tables.find((t) => t.id === id)?.name?.replace(/^table\s+/i, "T") || `T${id}`).join("+")}`
                                                                                 : isSharingTarget
-                                                                                    ? `Share ${assigningTargetTable.name || `Table ${assigningTargetTable.id}`}`
-                                                                                    : `Seat at ${assigningTargetTable.name || `Table ${assigningTargetTable.id}`}`}
+                                                                                    ? `Share ${liveTargetTable.name || `Table ${liveTargetTable.id}`}`
+                                                                                    : `Seat at ${liveTargetTable.name || `Table ${liveTargetTable.id}`}`}
                                                                         </span>
                                                                     </>
                                                                 )}
@@ -3839,14 +4276,15 @@ export default function DineTableGrid({
                                 <div className="flex items-center gap-2">
                                     <button
                                         type="button"
+                                        disabled={isReadOnly || isPaused || !canSeatTargetTable}
                                         onClick={() => {
-                                            const tableId = assigningTargetTable.id;
+                                            const tableId = liveTargetTable.id;
                                             setAssigningTargetTable(null);
                                             setWalkInTargetTableId(tableId);
                                             setWalkInError(null);
                                             setIsWalkInModalOpen(true);
                                         }}
-                                        className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center gap-1.5"
+                                        className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
                                     >
                                         <UserPlus size={13} />
                                         <span>Seat Walk-in Instead</span>
@@ -3875,6 +4313,7 @@ export default function DineTableGrid({
                 <DineFloatingViewToggle
                     onToggleWalkIn={() => {
                         setWalkInTargetTableId(null);
+                        setWalkInError(null);
                         setIsWalkInModalOpen((prev) => !prev);
                     }}
                     isWalkInOpen={isWalkInModalOpen}
@@ -3883,6 +4322,7 @@ export default function DineTableGrid({
                     onPageNextParty={handlePageNextParty}
                     prefix={prefix}
                     isReadOnly={isReadOnly}
+                    isPaused={isPaused}
                 />
             </div>
         </div>

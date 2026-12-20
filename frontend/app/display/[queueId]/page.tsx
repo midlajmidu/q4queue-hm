@@ -87,8 +87,8 @@ export default function DisplayQueuePage({ params }: PageProps) {
         return () => clearInterval(id);
     }, []);
 
-    // Track all serving tokens (all counters) for sound trigger
-    const previousServingTokensRef = useRef<string>("");
+    // Track previously seen serving token keys (null until initial snapshot arrives)
+    const previousServingKeysRef = useRef<Set<string> | null>(null);
 
     useEffect(() => {
         if (!isMounted) return;
@@ -103,32 +103,53 @@ export default function DisplayQueuePage({ params }: PageProps) {
     }, [isMounted]);
 
     const handleToggleSound = () => {
-        setSoundEnabled(!soundEnabled);
+        setSoundEnabled((prev) => {
+            const next = !prev;
+            try { localStorage.setItem("display_sound_enabled", String(next)); } catch {}
+            return next;
+        });
     };
 
-    // Fire sound whenever the set of currently-serving tokens changes
-    // This works for both single-counter and multi-counter queues
+    // Fire sound only when a NEW serving token or table assignment appears (not on departures)
     useEffect(() => {
         if (!state) return;
         const allTokens = state.all_serving_tokens || [];
-        // Build a stable key from all serving token numbers + assigned lines
-        const currentKey = allTokens
-            .map((t: any) => `${t.assigned_line ?? 0}:${t.token_number}`)
-            .sort()
-            .join(",");
-        // Also include the single current_serving for queues without multi-line
-        const singleKey = String(state.current_serving ?? 0);
-        const fullKey = currentKey || singleKey;
+        const currentKeys = new Set<string>();
+        for (const t of allTokens as any[]) {
+            if (!t || !t.token_number) continue;
+            const completed = new Set(Array.isArray(t.completed_lines) ? t.completed_lines.map(String) : []);
+            const lines: string[] = [];
+            if (t.assigned_line !== null && t.assigned_line !== undefined && !completed.has(String(t.assigned_line))) {
+                lines.push(String(t.assigned_line));
+            }
+            if (Array.isArray(t.shared_lines)) {
+                for (const sl of t.shared_lines) {
+                    const sk = String(sl);
+                    if (!completed.has(sk) && !lines.includes(sk)) lines.push(sk);
+                }
+            }
+            lines.sort();
+            currentKeys.add(`${lines.join("+")}:${t.token_number}`);
+        }
+        if (currentKeys.size === 0 && (state.current_serving ?? 0) > 0) {
+            currentKeys.add(`single:${state.current_serving}`);
+        }
 
-        if (fullKey && fullKey !== "0" && previousServingTokensRef.current !== "" && fullKey !== previousServingTokensRef.current) {
-            if (soundEnabled && audioRef.current) {
+        const prev = previousServingKeysRef.current;
+        if (prev !== null) {
+            let hasNewArrival = false;
+            for (const key of currentKeys) {
+                if (!prev.has(key)) {
+                    hasNewArrival = true;
+                    break;
+                }
+            }
+            if (hasNewArrival && soundEnabled && audioRef.current) {
                 audioRef.current.currentTime = 0;
                 audioRef.current.play().catch(() => { });
             }
         }
-        if (fullKey && fullKey !== "0") {
-            previousServingTokensRef.current = fullKey;
-        }
+        previousServingKeysRef.current = currentKeys;
     }, [state, soundEnabled]);
 
     if (!isMounted) return null;
@@ -146,7 +167,11 @@ export default function DisplayQueuePage({ params }: PageProps) {
     const rawLogoUrl = state?.org_logo_url;
     const logoUrl = rawLogoUrl ? (rawLogoUrl.startsWith('http') ? rawLogoUrl : `${(process.env.NEXT_PUBLIC_API_URL || '').replace(/\/api\/v1\/?$/, '')}${rawLogoUrl}`) : null;
     const isConnected = status === "connected";
+    const isPaused = Boolean(state?.is_paused);
+    const isActive = state?.is_active ?? false;
     const isDineMode = Boolean((state?.table_config && state.table_config.length > 0) || state?.branch_type === "dine");
+    const statusLabel = !isConnected ? "OFFLINE" : isPaused ? "PAUSED" : !isActive ? "CLOSED" : "LIVE";
+    const statusDotClass = !isConnected ? "bg-red-500" : isPaused ? "bg-amber-500" : !isActive ? "bg-slate-400" : "bg-[#10B981] animate-pulse";
 
     return (
         <>
@@ -174,12 +199,20 @@ export default function DisplayQueuePage({ params }: PageProps) {
                         )}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
+                        <button
+                            type="button"
+                            onClick={handleToggleSound}
+                            aria-label={soundEnabled ? "Mute announcement chime" : "Unmute announcement chime"}
+                            className={`w-8 h-8 rounded-full flex items-center justify-center border transition-colors cursor-pointer ${isDark ? "border-[#2A3054] bg-[#1A1F3A] text-slate-200 hover:bg-[#232A45]" : "border-[#E6E8F5] bg-[#F7F8FC] text-[#151B35] hover:bg-[#F0EEFF]"}`}
+                        >
+                            {soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+                        </button>
                         {/* Theme toggle */}
                         <ThemeToggle />
                         {/* Live badge */}
-                        <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wider border ${isConnected ? (isDark ? "bg-[#513BFA]/20 text-[#C4B5FD] border-[#513BFA]/35" : "bg-[#F0EEFF] text-[#513BFA] border-[#E2DFFD]") : "bg-red-500/10 text-red-500 border-red-500/25"}`}>
-                            <span className={`w-1.5 h-1.5 rounded-full ${isConnected ? "bg-[#10B981] animate-pulse" : "bg-red-500"}`} />
-                            {isConnected ? "LIVE" : "OFFLINE"}
+                        <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wider border ${isConnected && !isPaused && isActive ? (isDark ? "bg-[#513BFA]/20 text-[#C4B5FD] border-[#513BFA]/35" : "bg-[#F0EEFF] text-[#513BFA] border-[#E2DFFD]") : isPaused ? "bg-amber-500/10 text-amber-600 dark:text-amber-300 border-amber-500/30" : "bg-red-500/10 text-red-500 border-red-500/25"}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${statusDotClass}`} />
+                            {statusLabel}
                         </div>
                     </div>
                 </header>
@@ -231,10 +264,12 @@ export default function DisplayQueuePage({ params }: PageProps) {
                         <MobileNowServing
                             serving={serving}
                             prefix={prefix}
+                            assignedLine={assignedLine}
+                            customerName={customerName}
                             serviceLines={serviceLines}
                             allServingTokens={allServingTokens}
                             queueName={queueName}
-                            isActive={state?.is_active ?? false}
+                            isActive={isActive}
                             isDark={isDark}
                             queueType={state?.queue_type}
                             maxCapacity={state?.max_capacity}
@@ -275,7 +310,8 @@ export default function DisplayQueuePage({ params }: PageProps) {
                 <DesktopHeader
                     logoUrl={logoUrl}
                     status={status}
-                    isActive={state?.is_active ?? false}
+                    isActive={isActive}
+                    isPaused={isPaused}
                     timeString={timeString}
                     dateString={dateString}
                     isDark={isDark}
@@ -344,10 +380,11 @@ export default function DisplayQueuePage({ params }: PageProps) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Desktop Header (extracted to keep main component lean)
 // ─────────────────────────────────────────────────────────────────────────────
-function DesktopHeader({ status, timeString, dateString, isDark, queueName, isDineMode }: {
+function DesktopHeader({ status, isActive, isPaused, timeString, dateString, isDark, soundEnabled, onToggleSound, queueName, isDineMode }: {
     logoUrl?: string | null;
     status: string;
     isActive: boolean;
+    isPaused: boolean;
     timeString: string;
     dateString: string;
     isDark: boolean;
@@ -357,6 +394,8 @@ function DesktopHeader({ status, timeString, dateString, isDark, queueName, isDi
     isDineMode?: boolean;
 }) {
     const isConnected = status === "connected";
+    const statusLabel = !isConnected ? "OFFLINE" : isPaused ? "PAUSED" : !isActive ? "CLOSED" : "LIVE";
+    const dotClass = !isConnected ? "bg-red-500" : isPaused ? "bg-amber-500" : !isActive ? "bg-slate-400" : "bg-[#10B981] animate-pulse";
 
     if (isDineMode) {
         return (
@@ -378,27 +417,42 @@ function DesktopHeader({ status, timeString, dateString, isDark, queueName, isDi
                 </div>
 
                 <div className="flex items-center gap-4 lg:gap-5 shrink-0">
+                    {/* Sound toggle */}
+                    <button
+                        type="button"
+                        onClick={onToggleSound}
+                        aria-label={soundEnabled ? "Mute announcement chime" : "Unmute announcement chime"}
+                        title={soundEnabled ? "Mute chime" : "Enable chime"}
+                        className={`w-9 h-9 rounded-full flex items-center justify-center border transition-colors cursor-pointer ${
+                            isDark
+                                ? "border-[#2A3054] bg-[#1A1F3A] text-slate-200 hover:bg-[#232A45]"
+                                : "border-[#E6E8F5] bg-[#F7F8FC] text-[#151B35] hover:bg-[#F0EEFF]"
+                        }`}
+                    >
+                        {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                    </button>
+
                     {/* Theme toggle */}
                     <ThemeToggle />
 
-                    {/* LIVE badge */}
+                    {/* Status badge */}
                     <div
                         className={`flex items-center gap-2 px-4 py-1.5 rounded-full text-xs lg:text-[13px] font-bold tracking-wider border ${
-                            isConnected
+                            isConnected && !isPaused && isActive
                                 ? isDark
                                     ? "bg-[#513BFA]/20 text-[#C4B5FD] border-[#513BFA]/35"
                                     : "bg-[#F0EEFF] text-[#513BFA] border-[#E2DFFD]"
-                                : isDark
-                                    ? "bg-red-500/15 text-red-300 border-red-400/30"
-                                    : "bg-red-50 text-red-600 border-red-200"
+                                : isPaused
+                                    ? isDark
+                                        ? "bg-amber-500/15 text-amber-300 border-amber-400/30"
+                                        : "bg-amber-50 text-amber-700 border-amber-200"
+                                    : isDark
+                                        ? "bg-red-500/15 text-red-300 border-red-400/30"
+                                        : "bg-red-50 text-red-600 border-red-200"
                         }`}
                     >
-                        <span
-                            className={`w-2.5 h-2.5 rounded-full ${
-                                isConnected ? "bg-[#10B981] animate-pulse" : "bg-red-500"
-                            }`}
-                        />
-                        {isConnected ? "LIVE" : "OFFLINE"}
+                        <span className={`w-2.5 h-2.5 rounded-full ${dotClass}`} />
+                        {statusLabel}
                     </div>
 
                     {/* Time & Date */}
@@ -434,16 +488,26 @@ function DesktopHeader({ status, timeString, dateString, isDark, queueName, isDi
             </div>
 
             <div className="flex items-center gap-4">
+                <button
+                    type="button"
+                    onClick={onToggleSound}
+                    aria-label={soundEnabled ? "Mute announcement chime" : "Unmute announcement chime"}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center border transition-colors cursor-pointer ${isDark ? "border-white/[0.08] bg-white/[0.04] text-slate-200" : "border-slate-200 bg-slate-50 text-slate-700"}`}
+                >
+                    {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                </button>
                 {/* Theme toggle */}
                 <ThemeToggle />
 
-                {/* LIVE badge */}
-                <div className={`flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-semibold border ${isConnected
+                {/* Status badge */}
+                <div className={`flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-semibold border ${isConnected && !isPaused && isActive
                         ? isDark ? "bg-white/[0.06] text-slate-300 border-white/[0.08]" : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                        : "bg-red-500/15 text-red-200 border-red-400/30"
+                        : isPaused
+                            ? "bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-400/30"
+                            : "bg-red-500/15 text-red-200 border-red-400/30"
                     }`}>
-                    <span className={`w-2 h-2 rounded-full ${isConnected ? "bg-emerald-400 animate-pulse" : "bg-red-500"}`} />
-                    {isConnected ? "LIVE" : "OFFLINE"}
+                    <span className={`w-2 h-2 rounded-full ${dotClass}`} />
+                    {statusLabel}
                 </div>
 
                 {/* Time */}
@@ -459,9 +523,11 @@ function DesktopHeader({ status, timeString, dateString, isDark, queueName, isDi
 // ─────────────────────────────────────────────────────────────────────────────
 // Mobile: Now Serving grid
 // ─────────────────────────────────────────────────────────────────────────────
-function MobileNowServing({ serving, prefix, serviceLines, allServingTokens, queueName, isActive, isDark, queueType, maxCapacity, tableConfig, floorLayout, servingPax, branchType, recentTokens }: {
+function MobileNowServing({ serving, prefix, assignedLine, customerName, serviceLines, allServingTokens, queueName, isActive, isDark, queueType, maxCapacity, tableConfig, floorLayout, servingPax, branchType, recentTokens }: {
     serving: number;
     prefix: string;
+    assignedLine?: number | null;
+    customerName?: string;
     serviceLines: number;
     allServingTokens: ServingToken[];
     queueName: string;
@@ -488,7 +554,8 @@ function MobileNowServing({ serving, prefix, serviceLines, allServingTokens, que
                 floorLayout={floorLayout}
                 allServingTokens={allServingTokens}
                 serving={serving}
-                assignedLine={null}
+                assignedLine={assignedLine}
+                customerName={customerName}
                 servingPax={servingPax}
                 recentTokens={recentTokens}
                 isMobile={true}

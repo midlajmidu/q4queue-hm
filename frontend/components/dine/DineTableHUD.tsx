@@ -78,38 +78,59 @@ export default function DineTableHUD({
   vacantTables,
   onClose,
 }: Props) {
+  const [isSharingMatch, setIsSharingMatch] = React.useState(false);
   const table = tables.find((t) => t.id === tableId);
   if (!table) return null;
 
   const {
-    tokens, seatedPax, tokenColors, spareSeats, isVacant, isShared, isMerged, primaryToken,
+    tokens, seatedPax, tokenColors, spareSeats, groupCapacity, isVacant, isShared, isMerged, primaryToken,
     elapsedMins, isLingering, isExtended, isPartiallyOccupied, tokenTables,
   } = getOccupancy(tableId, table.capacity);
 
   const tableName = table.name || `Table ${table.id}`;
   const fullSection = resolveFloorFullName(sectionName || table.section);
   const shortSection = getFloorAbbreviation(fullSection);
-  const effectiveCapacity = preJoinedGroup && preJoinedGroup.tableIds.includes(tableId)
+  const isPreJoinedAllReady = Boolean(
+    preJoinedGroup &&
+    preJoinedGroup.tableIds.includes(tableId) &&
+    preJoinedGroup.tableIds.every((id) => {
+      if (id === tableId) return isVacant && !isBlocked;
+      const peer = tables.find((t) => t.id === id);
+      return Boolean(peer && vacantTables.some((v) => v.id === id) && getOccupancy(id, peer.capacity).isVacant);
+    })
+  );
+  const effectiveCapacity = isPreJoinedAllReady && preJoinedGroup
     ? preJoinedGroup.totalCapacity
-    : table.capacity;
+    : isVacant
+      ? table.capacity
+      : groupCapacity;
+  const sortByBestFitWait = (a: WaitingToken, b: WaitingToken) => {
+    const paxDiff = getTokenPax(b) - getTokenPax(a);
+    if (paxDiff !== 0) return paxDiff;
+    const tA = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const tB = b.created_at ? new Date(b.created_at).getTime() : 0;
+    return (Number.isFinite(tA) ? tA : 0) - (Number.isFinite(tB) ? tB : 0);
+  };
   const bestMatch = [...waitingTokens]
     .filter((token) => getTokenPax(token) <= effectiveCapacity)
-    .sort((a, b) => getTokenPax(b) - getTokenPax(a))[0];
+    .sort(sortByBestFitWait)[0];
   const shareMatch = isPartiallyOccupied && !isBlocked
     ? [...waitingTokens]
         .filter((token) => getTokenPax(token) <= spareSeats)
-        .sort((a, b) => getTokenPax(b) - getTokenPax(a))[0]
+        .sort(sortByBestFitWait)[0]
     : undefined;
+  const allTokensBilledOrPaid = !isVacant && tokens.every((t) => t.payment_status === "unpaid" || t.payment_status === "paid");
   const hasAnyBillGiven = !isVacant && (
-    tableStatusOverride === "check_dropped" ||
+    allTokensBilledOrPaid ||
     tokens.some((t) => t.payment_status === "unpaid" || t.payment_status === "paid")
   );
   const unbilledCount = tokens.filter((t) => !t.payment_status || t.payment_status === "pending").length;
   const paidCount = tokens.filter((t) => t.payment_status === "paid").length;
+  const isAllPaid = !isVacant && paidCount === tokens.length;
   const status = isVacant ? (isBlocked ? "Unavailable" : "Ready")
-    : isLingering ? "Lingering" : isShared ? "Shared" : hasAnyBillGiven ? "Bill Given" : "Occupied";
-  const statusColor = isBlocked || isLingering ? "text-amber-300"
-    : isVacant ? "text-emerald-300" : hasAnyBillGiven ? "text-purple-300" : "text-indigo-300";
+    : isLingering ? "Lingering" : isShared ? "Shared" : allTokensBilledOrPaid ? "Bill Given" : "Occupied";
+  const statusColor = (isVacant && isBlocked) || isLingering ? "text-amber-300"
+    : isVacant ? "text-emerald-300" : allTokensBilledOrPaid ? "text-purple-300" : isShared ? "text-teal-300" : "text-indigo-300";
 
   return (
     <section aria-label={`${tableName} details`}
@@ -144,7 +165,7 @@ export default function DineTableHUD({
           {tokens.map(token => {
             const isTokPaid = token.payment_status === "paid";
             const isTokUnpaid = token.payment_status === "unpaid";
-            const isTokBillGiven = isTokPaid || isTokUnpaid || (tableStatusOverride === "check_dropped" && !isShared);
+            const isTokBillGiven = isTokPaid || isTokUnpaid;
             const partyColor = tokenColors[getTokenKey(token)] || PARTY_GROUP_COLORS[0];
             return (
               <li key={token.id || token.token_number} className="flex min-w-0 items-center gap-2 py-2">
@@ -207,8 +228,10 @@ export default function DineTableHUD({
                         )}
                         <button
                           type="button"
+                          disabled={isPaused}
                           aria-label={`Free party ${prefix}${token.token_number}`}
-                          className={actionClass}
+                          className={isTokPaid ? primaryClass : actionClass}
+                          title={isTokPaid ? "Free this party" : "Bill must be paid before freeing"}
                           onClick={() => onFreeSingleParty(token, tableId, tableName)}
                         >
                           Free
@@ -227,13 +250,13 @@ export default function DineTableHUD({
         <footer className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-white/10 p-2.5">
           {isVacant && !isBlocked && (
             <>
-              <button type="button" disabled={isPaused} className={primaryClass} onClick={() => onAssignTable(table, preJoinedGroup ? effectiveCapacity : undefined)}>
-                {preJoinedGroup ? `Assign customer (${effectiveCapacity}p)` : "Assign customer"}
+              <button type="button" disabled={isPaused} className={primaryClass} onClick={() => onAssignTable(table, isPreJoinedAllReady && preJoinedGroup ? effectiveCapacity : undefined)}>
+                {isPreJoinedAllReady && preJoinedGroup ? `Assign customer (${effectiveCapacity}p)` : "Assign customer"}
               </button>
               <button type="button" disabled={isPaused} className={actionClass} onClick={() => onWalkIn(tableId)}>Walk-in</button>
               {bestMatch && (
                 <button type="button" disabled={isPaused} className={actionClass}
-                  onClick={() => { onSeatNext(tableId, effectiveCapacity, preJoinedGroup); onClose(); }}>
+                  onClick={() => { onSeatNext(tableId, effectiveCapacity, isPreJoinedAllReady ? preJoinedGroup : null); onClose(); }}>
                   Seat #{prefix}{bestMatch.token_number} ({getTokenPax(bestMatch)}p)
                 </button>
               )}
@@ -243,7 +266,7 @@ export default function DineTableHUD({
                   <Link2 size={13} /> Join neighbor
                 </button>
               )}
-              {preJoinedGroup && onSplitJoinedGroup && (
+              {preJoinedGroup && canEditLayout && onSplitJoinedGroup && (
                 <button type="button" disabled={isPaused} className={actionClass}
                   onClick={() => { onSplitJoinedGroup(preJoinedGroup); onClose(); }}>
                   <Unlink size={13} /> Split joined
@@ -278,7 +301,7 @@ export default function DineTableHUD({
                     >
                       <CreditCard size={13} /> Mark paid ({paidCount}/{tokens.length})
                     </button>
-                  ) : primaryToken && onUpdatePaymentStatus ? (
+                  ) : !isShared && primaryToken && onUpdatePaymentStatus ? (
                     <button
                       type="button"
                       disabled={isPaused}
@@ -300,7 +323,13 @@ export default function DineTableHUD({
                       <Receipt size={13} /> Give bill ({unbilledCount})
                     </button>
                   )}
-                  <button type="button" className={primaryClass} onClick={() => onFreeTable(tableId, tableName)}>
+                  <button
+                    type="button"
+                    disabled={isPaused}
+                    className={isAllPaid ? primaryClass : actionClass}
+                    title={isAllPaid ? "Clear table and mark available" : "Bill must be paid before freeing table"}
+                    onClick={() => onFreeTable(tableId, tableName)}
+                  >
                     <Check size={14} /> {isMerged ? "Free joined" : "Free table"}
                   </button>
                 </>
@@ -326,10 +355,15 @@ export default function DineTableHUD({
                   {shareMatch && (
                     <button
                       type="button"
-                      disabled={isPaused}
-                      onClick={() => {
+                      disabled={isPaused || isSharingMatch}
+                      onClick={async () => {
                         if (onSeatWaitingParty) {
-                          void onSeatWaitingParty(shareMatch, tableId, null);
+                          setIsSharingMatch(true);
+                          try {
+                            await onSeatWaitingParty(shareMatch, tableId, null);
+                          } finally {
+                            setIsSharingMatch(false);
+                          }
                         } else {
                           onOpenAssignModal(shareMatch);
                         }
