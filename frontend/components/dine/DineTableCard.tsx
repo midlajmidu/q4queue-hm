@@ -399,12 +399,19 @@ export default function DineTableCard({
                     )}
                   </div>
                   <div className="space-y-1 max-h-[82px] overflow-y-auto pr-0.5">
-                    {tokens.map((tok) => (
+                    {tokens.map((tok) => {
+                      const partyColor = tokenColorMap[getTokenKey(tok)] || PARTY_GROUP_COLORS[0];
+                      return (
                       <div
                         key={tok.id || tok.token_number}
                         className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 text-[11px]"
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: partyColor }}
+                            aria-hidden="true"
+                          />
                           <span className="font-mono font-black text-indigo-600 dark:text-indigo-400 shrink-0">
                             #{prefix}{tok.token_number}
                           </span>
@@ -419,13 +426,16 @@ export default function DineTableCard({
                           className={`text-[9.5px] font-bold shrink-0 ${
                             tok.payment_status === "paid"
                               ? "text-emerald-600 dark:text-emerald-400"
-                              : "text-rose-600 dark:text-rose-400"
+                              : tok.payment_status === "unpaid"
+                                ? "text-rose-600 dark:text-rose-400"
+                                : "text-amber-600 dark:text-amber-400"
                           }`}
                         >
-                          {tok.payment_status === "paid" ? "Bill paid" : "Pending"}
+                          {tok.payment_status === "paid" ? "Bill paid" : tok.payment_status === "unpaid" ? "Unpaid" : "No bill"}
                         </span>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               ) : (
@@ -464,7 +474,7 @@ export default function DineTableCard({
                       {isUnpaid ? (
                         <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-rose-600 dark:text-rose-400">
                           <Receipt size={11.5} />
-                          <span>Pending</span>
+                          <span>Unpaid</span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400">
@@ -571,54 +581,19 @@ export default function DineTableCard({
           </div>
         )}
 
-        {/* Actions for Seated Table (Clean symmetric layout) */}
+        {/* Actions for Seated Table (Give Bill first before Mark Paid & Free Table) */}
         {status === "seated" && (
           <div className="flex items-center gap-1.5 w-full">
-            {isShared && onOpenPaymentPicker ? (
-              <button
-                type="button"
-                onClick={() => onOpenPaymentPicker(table.id, tableName, tokens)}
-                disabled={isLoading || isReadOnly}
-                title="Select which party has paid the bill"
-                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
-              >
-                <CreditCard size={14} className="shrink-0" />
-                <span className="truncate">Mark Paid ({tokens.filter(t => t.payment_status === "paid").length}/{tokens.length})</span>
-              </button>
-            ) : primaryToken && primaryToken.payment_status === "unpaid" ? (
-              <button
-                type="button"
-                onClick={() => onUpdatePaymentStatus?.(primaryToken.id, "paid")}
-                disabled={isLoading || isReadOnly}
-                title="Mark table payment as settled"
-                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
-              >
-                <CreditCard size={14} className="shrink-0" />
-                <span className="truncate">Mark Paid</span>
-              </button>
-            ) : primaryToken && primaryToken.payment_status === "paid" ? (
-              <button
-                type="button"
-                onClick={() => onUpdatePaymentStatus?.(primaryToken.id, "unpaid")}
-                disabled={isLoading || isReadOnly}
-                title="Payment settled — click to revert to Unpaid if needed"
-                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 active:scale-[0.98] text-emerald-700 dark:text-emerald-300 font-bold text-xs border border-emerald-200 dark:border-emerald-800 flex items-center justify-center gap-1.5 transition-all cursor-pointer truncate"
-              >
-                <Check size={14} strokeWidth={2.5} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <span className="truncate">Paid</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onAdvanceStatus?.(table.id, "check_dropped")}
-                disabled={isLoading || isReadOnly}
-                title="Mark bill given / guest settling payment"
-                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
-              >
-                <Receipt size={14} className="shrink-0" />
-                <span className="truncate">Give Bill</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => onAdvanceStatus?.(table.id, "check_dropped")}
+              disabled={isLoading || isReadOnly}
+              title="Mark bill given / guest settling payment"
+              className="flex-1 h-[40px] min-h-[40px] py-1.5 px-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
+            >
+              <Receipt size={14} className="shrink-0" />
+              <span className="truncate">Give Bill</span>
+            </button>
 
             {isPartiallyOccupied && onAssignParty && (
               <button
@@ -632,16 +607,6 @@ export default function DineTableCard({
                 <span>+{spareSeats}p</span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => onFreeTable?.(table.id, tableName)}
-              disabled={isLoading || isReadOnly}
-              title={isShared ? "Select which party is freeing this table" : isMerged ? "Clear joined tables and mark available" : "Clear table and mark available"}
-              className="shrink-0 w-[40px] h-[40px] rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 active:scale-[0.98] text-slate-700 dark:text-slate-300 flex items-center justify-center transition-all cursor-pointer border border-slate-200/60 dark:border-slate-700/60"
-            >
-              <LogOut size={14} />
-            </button>
           </div>
         )}
 

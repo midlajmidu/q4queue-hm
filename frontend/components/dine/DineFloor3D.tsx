@@ -4,6 +4,7 @@ import type { RestaurantLayout } from "./hooks/useFloorLayout";
 
 import React, { useState, useCallback, useEffect, useId, useRef, useMemo } from "react";
 import { ServingToken, WaitingToken, TableConfig } from "@/types/api";
+import type { TableLifecycleStatus } from "@/types/dine";
 import { use3DTableState, getTokenPax } from "./hooks/use3DTableState";
 import { useFloorLayout } from "./hooks/useFloorLayout";
 import DineFloorTabs from "./DineFloorTabs";
@@ -63,6 +64,9 @@ interface Props {
   ) => void;
   onSplitJoinedGroup?: (group: JoinedTableGroup) => void;
   onOpenCapacityEdit: (tbl: TableConfig, e: React.MouseEvent) => void;
+  tableStatusOverrides?: Record<number, TableLifecycleStatus>;
+  onGiveBill?: (tableId: number) => void | Promise<void>;
+  onGiveBillSingleParty?: (token: ServingToken, tableId: number, tableName: string) => void | Promise<void>;
   onUpdatePaymentStatus?: (tokenId: string, nextStatus: "pending" | "unpaid" | "paid") => void | Promise<void>;
   onOpenPaymentPicker?: (tableId: number, tableName: string, tokens: ServingToken[]) => void;
 }
@@ -101,6 +105,9 @@ export default function DineFloor3D({
   onJoinTable,
   onSplitJoinedGroup,
   onOpenCapacityEdit,
+  tableStatusOverrides,
+  onGiveBill,
+  onGiveBillSingleParty,
   onUpdatePaymentStatus,
   onOpenPaymentPicker,
 }: Props) {
@@ -468,15 +475,20 @@ export default function DineFloor3D({
       {!isEditorMode && paperViewOpen && (
         <aside
           aria-label="3D Paper View waitlist"
-          className="absolute bottom-3 right-2 top-20 z-30 flex w-[calc(100%-1rem)] max-w-md flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950/95 text-slate-100 shadow-2xl backdrop-blur-md sm:right-3 sm:top-14"
+          className="absolute bottom-3 right-2 top-20 z-30 flex w-[calc(100%-1rem)] max-w-[390px] flex-col overflow-hidden rounded-2xl border border-[#E6E4F8] dark:border-slate-700/80 bg-white/95 dark:bg-slate-900/95 text-[#151B35] dark:text-slate-100 shadow-[0_20px_50px_-12px_rgba(21,27,53,0.22)] backdrop-blur-xl sm:right-3 sm:top-14"
         >
-          <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5 shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <ClipboardList size={15} className="text-indigo-400 shrink-0" />
+          {/* Header */}
+          <div className="flex items-center justify-between gap-2.5 border-b border-[#ECEEF7] dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3.5 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#F0EEFF] dark:bg-[#513BFA]/20 text-[#513BFA] dark:text-[#A78BFA]">
+                <ClipboardList size={17} />
+              </div>
               <div className="min-w-0">
-                <h3 className="text-xs font-bold text-white truncate">Paper View · Assign Guests</h3>
-                <p className="text-[10.5px] text-slate-400">
-                  {waitingTokens.length} waiting · {vacantCount} tables ready
+                <h3 className="text-sm font-extrabold tracking-tight text-[#151B35] dark:text-white truncate">
+                  Paper View
+                </h3>
+                <p className="text-[11px] font-medium text-[#71809F] dark:text-slate-400">
+                  {waitingTokens.length} waiting · {vacantCount} ready
                 </p>
               </div>
             </div>
@@ -486,9 +498,9 @@ export default function DineFloor3D({
                   type="button"
                   disabled={isPaused}
                   onClick={() => openOperation(() => onWalkIn(vacantTables[0]?.id ?? visibleTables[0]?.id ?? 1))}
-                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#513BFA] hover:bg-[#432EE0] px-3 py-1.5 text-xs font-bold text-white shadow-[0_4px_12px_rgba(81,59,250,0.24)] transition-colors disabled:opacity-50 cursor-pointer"
                 >
-                  <UserPlus size={12} />
+                  <UserPlus size={13} />
                   Walk-in
                 </button>
               )}
@@ -496,43 +508,44 @@ export default function DineFloor3D({
                 type="button"
                 aria-label="Close Paper View"
                 onClick={() => setPaperViewOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
+                className="flex size-8 items-center justify-center rounded-xl text-[#71809F] dark:text-slate-400 hover:bg-[#F0EEFF] dark:hover:bg-slate-800 hover:text-[#151B35] dark:hover:text-white transition-colors cursor-pointer"
               >
-                <X size={15} />
+                <X size={16} />
               </button>
             </div>
           </div>
 
-          <div className="border-b border-white/10 px-3 py-2 space-y-2 shrink-0">
+          {/* Search & Pax Filters */}
+          <div className="border-b border-[#ECEEF7] dark:border-slate-800 bg-[#F7F8FC] dark:bg-slate-950/60 px-4 py-3 space-y-2.5 shrink-0">
             <div className="relative">
-              <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8]" />
               <input
                 type="text"
                 value={paperSearch}
                 onChange={(e) => setPaperSearch(e.target.value)}
-                placeholder="Search token #, name, phone..."
-                className="w-full rounded-lg border border-white/10 bg-slate-900 py-1.5 pl-8 pr-7 text-xs text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                placeholder="Search token #, name, or phone..."
+                className="w-full rounded-xl border border-[#E2E5F3] dark:border-slate-700 bg-white dark:bg-slate-900 py-2 pl-9 pr-8 text-xs font-medium text-[#151B35] dark:text-white placeholder:text-[#94A3B8] focus:border-[#513BFA] focus:outline-none focus:ring-2 focus:ring-[#513BFA]/15 transition-all"
               />
               {paperSearch && (
                 <button
                   type="button"
                   onClick={() => setPaperSearch("")}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-[#94A3B8] hover:text-[#151B35] dark:hover:text-white cursor-pointer"
                 >
-                  <X size={12} />
+                  <X size={13} />
                 </button>
               )}
             </div>
-            <div className="flex items-center gap-1 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap">
               {(["all", "1-2", "3-4", "5-6", "7+"] as const).map((key) => (
                 <button
                   key={key}
                   type="button"
                   onClick={() => setPaperPaxFilter(key)}
-                  className={`rounded-md px-2 py-0.5 text-[10.5px] font-bold transition-colors cursor-pointer ${
+                  className={`rounded-full px-3 py-1 text-[11px] font-bold transition-all cursor-pointer ${
                     paperPaxFilter === key
-                      ? "bg-indigo-600 text-white"
-                      : "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
+                      ? "bg-[#513BFA] text-white shadow-[0_2px_8px_rgba(81,59,250,0.28)]"
+                      : "border border-[#E5E7F2] dark:border-slate-700 bg-white dark:bg-slate-800 text-[#71809F] dark:text-slate-300 hover:border-[#C7BFFA] hover:text-[#513BFA] dark:hover:text-white"
                   }`}
                 >
                   {key === "all" ? "All Pax" : `${key}p`}
@@ -541,11 +554,21 @@ export default function DineFloor3D({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-white/10 p-2 space-y-1">
+          {/* Waiting Guest Cards */}
+          <div className="flex-1 overflow-y-auto bg-[#F7F8FC] dark:bg-slate-950/40 p-3 pb-20 space-y-2.5">
             {filteredPaperWaiting.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-400">
-                <UtensilsCrossed size={22} className="mx-auto mb-2 opacity-50" />
-                {waitingTokens.length === 0 ? "No waiting guests in waitlist." : "No waiting guests match this filter."}
+              <div className="rounded-2xl border border-dashed border-[#D8D4F8] dark:border-slate-700 bg-white dark:bg-slate-900/60 py-12 px-6 text-center">
+                <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-2xl bg-[#F0EEFF] dark:bg-[#513BFA]/20 text-[#513BFA] dark:text-[#A78BFA]">
+                  <UtensilsCrossed size={20} />
+                </div>
+                <p className="text-xs font-bold text-[#151B35] dark:text-white">
+                  {waitingTokens.length === 0 ? "Waitlist is clear" : "No matching guests"}
+                </p>
+                <p className="mt-1 text-[11px] text-[#71809F] dark:text-slate-400">
+                  {waitingTokens.length === 0
+                    ? "New waiting parties will appear here automatically."
+                    : "Try clearing your search or pax filter."}
+                </p>
               </div>
             ) : (
               filteredPaperWaiting.map((token) => {
@@ -579,29 +602,33 @@ export default function DineFloor3D({
                 const isBusy = seatingPaperId === token.id;
 
                 return (
-                  <div key={token.id} className="rounded-xl p-2.5 hover:bg-white/[0.04] space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[11px] font-bold text-indigo-300">
+                  <div
+                    key={token.id}
+                    className="rounded-2xl border border-[#E6E8F5] dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-[0_2px_10px_rgba(21,27,53,0.04)] hover:border-[#C7BFFA] dark:hover:border-[#513BFA]/50 transition-all space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="shrink-0 rounded-lg bg-[#F0EEFF] dark:bg-[#513BFA]/20 px-2.5 py-0.5 font-mono text-xs font-extrabold text-[#513BFA] dark:text-[#C4B5FD]">
                             #{prefix}{token.token_number}
                           </span>
-                          <span className="truncate text-xs font-bold text-white">
+                          <span className="truncate text-sm font-bold text-[#151B35] dark:text-white">
                             {token.customer_name || "Guest"}
                           </span>
                         </div>
-                        <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
-                          <span className="inline-flex items-center gap-1 font-semibold text-slate-200">
-                            <Users size={11} /> {pax} Pax
+                        <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[11px] font-medium text-[#71809F] dark:text-slate-400">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF7] dark:border-slate-700 px-2 py-0.5 font-bold text-[#151B35] dark:text-slate-200">
+                            <Users size={11} className="text-[#513BFA] dark:text-[#A78BFA]" />
+                            {pax} Pax
                           </span>
-                          {cleanPhone && <span>· {cleanPhone}</span>}
+                          {cleanPhone && <span className="font-mono">{cleanPhone}</span>}
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => openOperation(() => onOpenAssignModal(token))}
                         disabled={isReadOnly || isPaused}
-                        className="shrink-0 rounded-lg border border-white/15 bg-white/5 hover:bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-slate-100 disabled:opacity-45 cursor-pointer"
+                        className="shrink-0 rounded-xl border border-[#DCD7FB] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-[#F0EEFF] dark:hover:bg-slate-700 hover:border-[#513BFA]/40 px-3 py-1.5 text-[11px] font-bold text-[#513BFA] dark:text-[#C4B5FD] transition-colors disabled:opacity-45 cursor-pointer"
                       >
                         Choose Table
                       </button>
@@ -622,7 +649,7 @@ export default function DineFloor3D({
                                 setSeatingPaperId(null);
                               }
                             }}
-                            className="flex-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-45 cursor-pointer truncate"
+                            className="flex-1 rounded-xl bg-[#10B981] hover:bg-[#059669] px-3 py-2 text-xs font-bold text-white shadow-[0_3px_10px_rgba(16,185,129,0.22)] transition-colors disabled:opacity-45 cursor-pointer truncate"
                           >
                             {isBusy ? "Seating..." : `Seat at ${fitSingle.name || `Table ${fitSingle.id}`} (${fitSingle.capacity}p)`}
                           </button>
@@ -639,7 +666,7 @@ export default function DineFloor3D({
                                 setSeatingPaperId(null);
                               }
                             }}
-                            className="flex-1 rounded-lg bg-teal-600 hover:bg-teal-500 px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-45 cursor-pointer truncate"
+                            className="flex-1 rounded-xl bg-teal-600 hover:bg-teal-700 px-3 py-2 text-xs font-bold text-white shadow-[0_3px_10px_rgba(13,148,136,0.22)] transition-colors disabled:opacity-45 cursor-pointer truncate"
                           >
                             {isBusy
                               ? "Sharing..."
@@ -658,13 +685,13 @@ export default function DineFloor3D({
                                 setSeatingPaperId(null);
                               }
                             }}
-                            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-45 cursor-pointer truncate"
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#513BFA] hover:bg-[#432EE0] px-3 py-2 text-xs font-bold text-white shadow-[0_3px_10px_rgba(81,59,250,0.22)] transition-colors disabled:opacity-45 cursor-pointer truncate"
                           >
-                            <Link2 size={12} />
+                            <Link2 size={13} />
                             <span>
                               {isBusy
                                 ? "Seating..."
-                                : `Seat at ${fitJoined.tableIds.map((id) => `T${id}`).join(" + ")} (Joined ${fitJoined.totalCapacity}p)`}
+                                : `Seat at ${fitJoined.tableIds.map((id) => `T${id}`).join(" + ")} (${fitJoined.totalCapacity}p)`}
                             </span>
                           </button>
                         ) : vacantTables.length >= 2 ? (
@@ -672,9 +699,9 @@ export default function DineFloor3D({
                             type="button"
                             disabled={isPaused}
                             onClick={() => openOperation(() => onOpenAssignModal(token))}
-                            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600/90 hover:bg-indigo-500 px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-45 cursor-pointer truncate"
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#513BFA] hover:bg-[#432EE0] px-3 py-2 text-xs font-bold text-white shadow-[0_3px_10px_rgba(81,59,250,0.22)] transition-colors disabled:opacity-45 cursor-pointer truncate"
                           >
-                            <Link2 size={12} />
+                            <Link2 size={13} />
                             <span>Join Tables to Seat ({pax}p)</span>
                           </button>
                         ) : null}
@@ -712,6 +739,9 @@ export default function DineFloor3D({
             onJoinTable={(token, id, name) => openOperation(() => onJoinTable(token, id, name))}
             onSplitJoinedGroup={onSplitJoinedGroup}
             onOpenCapacityEdit={(table, event) => openOperation(() => onOpenCapacityEdit(table, event))}
+            tableStatusOverride={tableStatusOverrides?.[selected.id]}
+            onGiveBill={onGiveBill}
+            onGiveBillSingleParty={onGiveBillSingleParty}
             onUpdatePaymentStatus={onUpdatePaymentStatus}
             onOpenPaymentPicker={onOpenPaymentPicker}
             vacantTables={vacantTables.filter((table) => !blockedTableIds.has(table.id))}

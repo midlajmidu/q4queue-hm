@@ -1,8 +1,9 @@
 "use client";
 
 import React from "react";
-import { Check, Clock, CreditCard, Edit2, Link2, Unlink, UserPlus, Users, X } from "lucide-react";
+import { Check, Clock, CreditCard, Edit2, Link2, Receipt, Unlink, UserPlus, Users, X } from "lucide-react";
 import { ServingToken, WaitingToken, TableConfig } from "@/types/api";
+import type { TableLifecycleStatus } from "@/types/dine";
 import { TableOccupancy, getTokenPax, getTokenKey, PARTY_GROUP_COLORS } from "./hooks/use3DTableState";
 import { formatDisplayPhone, getFloorAbbreviation, resolveFloorFullName } from "./floorLabels";
 import { JoinedTableGroup } from "./tableNeighbors";
@@ -32,6 +33,9 @@ interface Props {
   onJoinTable: (token: ServingToken | null, currentTableId: number, currentTableName: string) => void;
   onSplitJoinedGroup?: (group: JoinedTableGroup) => void;
   onOpenCapacityEdit: (tbl: TableConfig, e: React.MouseEvent) => void;
+  tableStatusOverride?: TableLifecycleStatus;
+  onGiveBill?: (tableId: number) => void | Promise<void>;
+  onGiveBillSingleParty?: (token: ServingToken, tableId: number, tableName: string) => void | Promise<void>;
   onUpdatePaymentStatus?: (tokenId: string, nextStatus: "pending" | "unpaid" | "paid") => void | Promise<void>;
   onOpenPaymentPicker?: (tableId: number, tableName: string, tokens: ServingToken[]) => void;
   vacantTables: TableConfig[];
@@ -66,6 +70,9 @@ export default function DineTableHUD({
   onJoinTable,
   onSplitJoinedGroup,
   onOpenCapacityEdit,
+  tableStatusOverride,
+  onGiveBill,
+  onGiveBillSingleParty,
   onUpdatePaymentStatus,
   onOpenPaymentPicker,
   vacantTables,
@@ -93,10 +100,16 @@ export default function DineTableHUD({
         .filter((token) => getTokenPax(token) <= spareSeats)
         .sort((a, b) => getTokenPax(b) - getTokenPax(a))[0]
     : undefined;
+  const hasAnyBillGiven = !isVacant && (
+    tableStatusOverride === "check_dropped" ||
+    tokens.some((t) => t.payment_status === "unpaid" || t.payment_status === "paid")
+  );
+  const unbilledCount = tokens.filter((t) => !t.payment_status || t.payment_status === "pending").length;
+  const paidCount = tokens.filter((t) => t.payment_status === "paid").length;
   const status = isVacant ? (isBlocked ? "Unavailable" : "Ready")
-    : isLingering ? "Lingering" : isShared ? "Shared" : "Occupied";
+    : isLingering ? "Lingering" : isShared ? "Shared" : hasAnyBillGiven ? "Bill Given" : "Occupied";
   const statusColor = isBlocked || isLingering ? "text-amber-300"
-    : isVacant ? "text-emerald-300" : "text-indigo-300";
+    : isVacant ? "text-emerald-300" : hasAnyBillGiven ? "text-purple-300" : "text-indigo-300";
 
   return (
     <section aria-label={`${tableName} details`}
@@ -130,6 +143,8 @@ export default function DineTableHUD({
         <ul className="min-h-0 divide-y divide-white/10 overflow-y-auto overscroll-contain px-3">
           {tokens.map(token => {
             const isTokPaid = token.payment_status === "paid";
+            const isTokUnpaid = token.payment_status === "unpaid";
+            const isTokBillGiven = isTokPaid || isTokUnpaid || (tableStatusOverride === "check_dropped" && !isShared);
             const partyColor = tokenColors[getTokenKey(token)] || PARTY_GROUP_COLORS[0];
             return (
               <li key={token.id || token.token_number} className="flex min-w-0 items-center gap-2 py-2">
@@ -156,35 +171,50 @@ export default function DineTableHUD({
                         <Clock size={11} /> {elapsedMins}m
                       </span>
                     )}
-                    <span className={isTokPaid ? "text-emerald-300 font-semibold" : "text-amber-300 font-semibold"}>
-                      {isTokPaid ? "Paid" : token.payment_status === "unpaid" ? "Unpaid" : "Bill Pending"}
+                    <span className={isTokPaid ? "text-emerald-300 font-semibold" : isTokUnpaid ? "text-rose-300 font-semibold" : "text-amber-300 font-semibold"}>
+                      {isTokPaid ? "Paid" : isTokUnpaid ? "Unpaid" : "No Bill"}
                     </span>
                   </p>
                 </div>
                 {isShared && !isReadOnly && (
                   <div className="flex shrink-0 items-center gap-1">
-                    {onUpdatePaymentStatus && (
-                      <button
-                        type="button"
-                        disabled={isPaused}
-                        onClick={() => void onUpdatePaymentStatus(token.id, isTokPaid ? "unpaid" : "paid")}
-                        className={`inline-flex min-h-8 items-center justify-center rounded-md px-2 text-[11px] font-semibold cursor-pointer disabled:opacity-45 ${
-                          isTokPaid
-                            ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30"
-                            : "bg-indigo-500/25 text-indigo-200 border border-indigo-400/40 hover:bg-indigo-500/35"
-                        }`}
-                      >
-                        {isTokPaid ? "Paid" : "Mark paid"}
-                      </button>
+                    {!isTokBillGiven ? (
+                      onGiveBillSingleParty && (
+                        <button
+                          type="button"
+                          disabled={isPaused}
+                          onClick={() => void onGiveBillSingleParty(token, tableId, tableName)}
+                          className="inline-flex min-h-8 items-center justify-center gap-1 rounded-md bg-purple-600/85 hover:bg-purple-500 px-2 text-[11px] font-semibold text-white cursor-pointer disabled:opacity-45"
+                        >
+                          <Receipt size={11} /> Give bill
+                        </button>
+                      )
+                    ) : (
+                      <>
+                        {onUpdatePaymentStatus && (
+                          <button
+                            type="button"
+                            disabled={isPaused}
+                            onClick={() => void onUpdatePaymentStatus(token.id, isTokPaid ? "unpaid" : "paid")}
+                            className={`inline-flex min-h-8 items-center justify-center rounded-md px-2 text-[11px] font-semibold cursor-pointer disabled:opacity-45 ${
+                              isTokPaid
+                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30"
+                                : "bg-indigo-500/25 text-indigo-200 border border-indigo-400/40 hover:bg-indigo-500/35"
+                            }`}
+                          >
+                            {isTokPaid ? "Paid" : "Mark paid"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`Free party ${prefix}${token.token_number}`}
+                          className={actionClass}
+                          onClick={() => onFreeSingleParty(token, tableId, tableName)}
+                        >
+                          Free
+                        </button>
+                      </>
                     )}
-                    <button
-                      type="button"
-                      aria-label={`Free party ${prefix}${token.token_number}`}
-                      className={actionClass}
-                      onClick={() => onFreeSingleParty(token, tableId, tableName)}
-                    >
-                      Free
-                    </button>
                   </div>
                 )}
               </li>
@@ -228,20 +258,53 @@ export default function DineTableHUD({
           )}
           {!isVacant && (
             <>
-              <button type="button" className={primaryClass} onClick={() => onFreeTable(tableId, tableName)}>
-                <Check size={14} /> {isMerged ? "Free joined" : "Free table"}
-              </button>
-              {isShared && onOpenPaymentPicker ? (
-                <button type="button" disabled={isPaused} className={actionClass} onClick={() => onOpenPaymentPicker(tableId, tableName, tokens)}>
-                  <CreditCard size={13} /> Mark paid ({tokens.filter(t => t.payment_status === "paid").length}/{tokens.length})
+              {!hasAnyBillGiven ? (
+                <button
+                  type="button"
+                  disabled={isPaused}
+                  onClick={() => void onGiveBill?.(tableId)}
+                  className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-purple-600 px-3 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-45 cursor-pointer"
+                >
+                  <Receipt size={13} /> Give bill
                 </button>
-              ) : primaryToken && onUpdatePaymentStatus ? (
-                <button type="button" disabled={isPaused} className={actionClass} onClick={() => {
-                  void onUpdatePaymentStatus(primaryToken.id, primaryToken.payment_status === "paid" ? "unpaid" : "paid");
-                }}>
-                  <CreditCard size={13} /> {primaryToken.payment_status === "paid" ? "Paid (Undo)" : "Mark paid"}
-                </button>
-              ) : null}
+              ) : (
+                <>
+                  {isShared && onOpenPaymentPicker ? (
+                    <button
+                      type="button"
+                      disabled={isPaused}
+                      className={paidCount < tokens.length ? "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-45 cursor-pointer" : actionClass}
+                      onClick={() => onOpenPaymentPicker(tableId, tableName, tokens)}
+                    >
+                      <CreditCard size={13} /> Mark paid ({paidCount}/{tokens.length})
+                    </button>
+                  ) : primaryToken && onUpdatePaymentStatus ? (
+                    <button
+                      type="button"
+                      disabled={isPaused}
+                      className={primaryToken.payment_status === "paid" ? actionClass : "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-45 cursor-pointer"}
+                      onClick={() => {
+                        void onUpdatePaymentStatus(primaryToken.id, primaryToken.payment_status === "paid" ? "unpaid" : "paid");
+                      }}
+                    >
+                      <CreditCard size={13} /> {primaryToken.payment_status === "paid" ? "Paid (Undo)" : "Mark paid"}
+                    </button>
+                  ) : null}
+                  {isShared && unbilledCount > 0 && onGiveBill && (
+                    <button
+                      type="button"
+                      disabled={isPaused}
+                      onClick={() => void onGiveBill(tableId)}
+                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-purple-600 px-2.5 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-45 cursor-pointer"
+                    >
+                      <Receipt size={13} /> Give bill ({unbilledCount})
+                    </button>
+                  )}
+                  <button type="button" className={primaryClass} onClick={() => onFreeTable(tableId, tableName)}>
+                    <Check size={14} /> {isMerged ? "Free joined" : "Free table"}
+                  </button>
+                </>
+              )}
               {isPartiallyOccupied && !isBlocked && (
                 <>
                   <button
