@@ -8,6 +8,7 @@ import { FloorLayout, FloorTable } from "./hooks/useFloorLayout";
 import { TableOccupancy } from "./hooks/use3DTableState";
 import { resolveFloorFullName } from "./floorLabels";
 import { collectFloorJoinedEdges, getPreJoinedGroups } from "./tableNeighbors";
+import { RealisticGuestAvatar } from "./RealisticGuestAvatar";
 
 // ─── Theme palettes ───────────────────────────────────────────────────────────
 
@@ -184,13 +185,26 @@ function FurnitureInstances({ count, matrices, offset, color, children }: {
   </instancedMesh>;
 }
 
-function TableFurniture({ slots, seated, seatColors, dimmed = false, color, isBooth = false }: {
+function TableFurniture({
+  slots,
+  seated,
+  seatColors,
+  dimmed = false,
+  color,
+  isBooth = false,
+  isSofa = false,
+  tableId = 0,
+  tableEdgeZ = 0.46,
+}: {
   slots: ReturnType<typeof getChairSlots>;
   seated: number;
   seatColors?: string[];
   dimmed?: boolean;
   color: string;
   isBooth?: boolean;
+  isSofa?: boolean;
+  tableId?: number;
+  tableEdgeZ?: number;
 }) {
   const invalidate = useThree(state => state.invalidate);
   const matrices = useMemo(() => {
@@ -203,7 +217,7 @@ function TableFurniture({ slots, seated, seatColors, dimmed = false, color, isBo
     });
   }, [slots]);
 
-  const chairParts = isBooth
+  const chairParts = isBooth || isSofa
     ? []
     : [
         { at: [0, 0.45, 0], size: [0.52, 0.14, 0.52], color, kind: "seat" as const },
@@ -231,22 +245,22 @@ function TableFurniture({ slots, seated, seatColors, dimmed = false, color, isBo
           </FurnitureInstances>
         );
       })}
-      {/* Per-seat party avatars so each customer group keeps its own distinct color across normal & joined tables */}
+      {/* Diverse semi-realistic seated human diners keeping each party's group color on their outfit */}
       {Array.from({ length: guestCount }, (_, i) => {
         const slot = slots[i];
-        const torsoColor = dimmed ? "#524d5c" : (seatColors?.[i] || "#f97316");
-        const headColor = dimmed ? "#8f8575" : "#fde68a";
+        const groupColor = seatColors?.[i] || "#f97316";
         return (
-          <group key={`guest-${i}`} position={slot.position} rotation={[0, slot.rotation, 0]}>
-            <mesh position={[0, 0.72, 0.04]} scale={[0.23, 0.27, 0.17]}>
-              <sphereGeometry args={[1, 14, 10]} />
-              <meshStandardMaterial color={torsoColor} roughness={0.68} />
-            </mesh>
-            <mesh position={[0, 1.07, 0.04]}>
-              <sphereGeometry args={[0.135, 10, 8]} />
-              <meshStandardMaterial color={headColor} roughness={0.72} />
-            </mesh>
-          </group>
+          <RealisticGuestAvatar
+            key={`guest-${tableId}-${i}`}
+            seatPosition={slot.position}
+            seatRotation={slot.rotation}
+            groupColor={groupColor}
+            seedKey={`tbl-${tableId}-seat-${i}`}
+            dimmed={dimmed}
+            isBooth={isBooth}
+            isSofa={isSofa}
+            tableEdgeZ={tableEdgeZ}
+          />
         );
       })}
     </>
@@ -343,7 +357,14 @@ function SofaLounge({
       ))}
 
       {/* Seated avatar on sofa */}
-      <TableFurniture slots={[{ position: [0.2, 0.05, -0.05], rotation: 0 }]} seated={1} color={fabricColor} />
+      <TableFurniture
+        slots={[{ position: [0.2, 0.0, -0.05], rotation: 0 }]}
+        seated={1}
+        seatColors={["#64748b"]}
+        color={fabricColor}
+        isSofa
+        tableId={900 + colorIndex}
+      />
     </group>
   );
 }
@@ -644,7 +665,16 @@ const DineTable3D = React.memo(function DineTable3D({
         </>
       )}
 
-      <TableFurniture slots={chairSlots} seated={tableSeatedPax} seatColors={seatColors} dimmed={dimmed} color={chairColor} isBooth={table.shape === "booth"} />
+      <TableFurniture
+        slots={chairSlots}
+        seated={tableSeatedPax}
+        seatColors={seatColors}
+        dimmed={dimmed}
+        color={chairColor}
+        isBooth={table.shape === "booth"}
+        tableId={table.id}
+        tableEdgeZ={isRound ? tableW / 2 + 0.52 : table.shape === "booth" ? tableD / 2 + 0.33 : tableD / 2 + 0.46}
+      />
       <SceneLabel text={`T${table.id}`} position={[0, tableY + 0.045, 0]} size={1.2}
         color={isVacant && !dimmed && !blocked ? "#1e293b" : "#ffffff"} flat />
       {isOccupied && !isEditorMode && !dimmed && (
