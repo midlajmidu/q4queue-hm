@@ -7,7 +7,12 @@ import * as THREE from "three";
 import { FloorLayout, FloorTable } from "./hooks/useFloorLayout";
 import { TableOccupancy } from "./hooks/use3DTableState";
 import { resolveFloorFullName } from "./floorLabels";
-import { collectFloorJoinedEdges, getPreJoinedGroups } from "./tableNeighbors";
+import { getPreJoinedGroups } from "./tableNeighbors";
+import {
+  resolveFloorJoinedClusters,
+  getJoinedChairSlots,
+  type JoinedTableRenderOverride,
+} from "./joinedTableLayout";
 import { RealisticGuestAvatar } from "./RealisticGuestAvatar";
 
 // ─── Theme palettes ───────────────────────────────────────────────────────────
@@ -524,6 +529,7 @@ const DineTable3D = React.memo(function DineTable3D({
   isSelected,
   isDraggingThis,
   isEditorMode,
+  joinOverride,
   onTableClick,
   onTableHover,
   onStartDrag,
@@ -539,6 +545,7 @@ const DineTable3D = React.memo(function DineTable3D({
   isSelected: boolean;
   isDraggingThis: boolean;
   isEditorMode: boolean;
+  joinOverride?: JoinedTableRenderOverride;
   onTableClick: (id: number, screenX: number, screenY: number) => void;
   onTableHover: (id: number | null, screenX?: number, screenY?: number) => void;
   onStartDrag: (id: number) => void;
@@ -547,6 +554,9 @@ const DineTable3D = React.memo(function DineTable3D({
 }) {
   const { tableSeatedPax, tableExtraChairs, isBenchFull, seatColors, isVacant, isExtended, isLingering } = occupancy;
   const isOccupied = !isVacant;
+  const effOccupied = joinOverride ? joinOverride.isOccupied : isOccupied;
+  const effLingering = joinOverride ? joinOverride.isLingering : isLingering;
+  const effSelected = joinOverride ? joinOverride.isSelected : isSelected;
   const pin = useRef<THREE.Group>(null);
   const rim = useRef<THREE.MeshBasicMaterial>(null);
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
@@ -614,9 +624,9 @@ const DineTable3D = React.memo(function DineTable3D({
 
   const glowColor = dimmed
     ? "#45404a"
-    : isLingering
+    : effLingering
     ? "#ef4444"
-    : isOccupied || isSelected
+    : effOccupied || effSelected
     ? "#3b82f6"
     : "#e2e8f0";
 
@@ -629,28 +639,43 @@ const DineTable3D = React.memo(function DineTable3D({
   );
   const tableH = 0.08;
   const tableY = 0.76;
+  const renderX = joinOverride ? joinOverride.x : table.x;
+  const renderZ = joinOverride ? joinOverride.z : table.z;
+  const renderRotation = joinOverride ? joinOverride.rotation : table.rotation;
+  const labelCounterRot = -(renderRotation * Math.PI) / 180;
+  const showCountLabel = joinOverride
+    ? joinOverride.isOccupied && joinOverride.showClusterCountLabel && !isEditorMode && !dimmed
+    : isOccupied && !isEditorMode && !dimmed;
   const mainLabelSize = Math.min(1.05, Math.max(0.42, (tableW * 0.76) / 2.7));
   const countLabelSize = Math.min(0.66, Math.max(0.34, (tableW * 0.62) / 2.7));
-  const labelShiftZ = isOccupied && !isEditorMode && !dimmed ? Math.min(0.24, tableD * 0.19) : 0;
+  const labelShift = showCountLabel ? Math.min(0.24, Math.min(tableW, tableD) * 0.19) : 0;
+  const shiftWorldX = Math.sin(labelCounterRot) * labelShift;
+  const shiftWorldZ = Math.cos(labelCounterRot) * labelShift;
   const tableColor = dimmed
     ? "#39323d"
-    : isLingering
+    : effLingering
     ? "#dc2626"
-    : isOccupied || isSelected
+    : effOccupied || effSelected
     ? "#2563eb"
     : "#f8fafc";
   const chairColor = dimmed
     ? "#39323d"
-    : isLingering
+    : effLingering
     ? "#fca5a5"
-    : isOccupied || isSelected
+    : effOccupied || effSelected
     ? "#93c5fd"
     : "#e2e8f0";
 
-  // Chair slots distributed around the dynamic table (including extra chairs / elastic booth seats)
+  // Chair slots: outer-perimeter-only when joined, standard perimeter when standalone/editing
+  const leftSeamKey = joinOverride?.seam.left ? `${joinOverride.seam.left.shape}:${joinOverride.seam.left.width}:${joinOverride.seam.left.depth}` : "";
+  const rightSeamKey = joinOverride?.seam.right ? `${joinOverride.seam.right.shape}:${joinOverride.seam.right.width}:${joinOverride.seam.right.depth}` : "";
   const chairSlots = useMemo(
-    () => getChairSlots(table.capacity, table.shape, tableW, tableD, tableSeatedPax),
-    [table.capacity, table.shape, tableW, tableD, tableSeatedPax]
+    () =>
+      joinOverride
+        ? getJoinedChairSlots(table.capacity, table.shape, tableW, tableD, tableSeatedPax, joinOverride.seam)
+        : getChairSlots(table.capacity, table.shape, tableW, tableD, tableSeatedPax),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [table.capacity, table.shape, tableW, tableD, tableSeatedPax, Boolean(joinOverride), leftSeamKey, rightSeamKey]
   );
 
   // Elevation lifted when actively dragging
@@ -658,8 +683,8 @@ const DineTable3D = React.memo(function DineTable3D({
 
   return (
     <group
-      position={[table.x, elevatedY, table.z]}
-      rotation={[0, (table.rotation * Math.PI) / 180, 0]}
+      position={[renderX, elevatedY, renderZ]}
+      rotation={[0, (renderRotation * Math.PI) / 180, 0]}
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
       onClick={(event) => {
@@ -753,23 +778,31 @@ const DineTable3D = React.memo(function DineTable3D({
       />
       <SceneLabel
         text={`T${table.id}`}
-        position={[0, tableY + 0.045, -labelShiftZ]}
+        position={[-shiftWorldX, tableY + 0.045, -shiftWorldZ]}
         size={mainLabelSize}
-        color={!isOccupied && !isSelected && !dimmed ? "#1e293b" : "#ffffff"}
+        color={!effOccupied && !effSelected && !dimmed ? "#1e293b" : "#ffffff"}
+        rotationY={labelCounterRot}
         flat
       />
-      {isOccupied && !isEditorMode && !dimmed && (
+      {showCountLabel && (
         <SceneLabel
           text={
-            tableExtraChairs > 0
+            joinOverride
+              ? joinOverride.clusterExtraChairs > 0
+                ? `${joinOverride.clusterSeatedPax}/${joinOverride.clusterCapacity}+${joinOverride.clusterExtraChairs}P`
+                : isBenchFull
+                ? `${joinOverride.clusterSeatedPax}/${joinOverride.clusterCapacity}P FULL`
+                : `${joinOverride.clusterSeatedPax}/${joinOverride.clusterCapacity}P`
+              : tableExtraChairs > 0
               ? `${tableSeatedPax}/${table.capacity}+${tableExtraChairs}P`
               : isBenchFull
               ? `${tableSeatedPax}/${table.capacity}P FULL`
               : `${tableSeatedPax}/${table.capacity}P`
           }
-          position={[0, tableY + 0.048, labelShiftZ]}
+          position={[shiftWorldX, tableY + 0.048, shiftWorldZ]}
           size={countLabelSize}
           color="#ffffff"
+          rotationY={labelCounterRot}
           flat
         />
       )}
@@ -1537,65 +1570,6 @@ const CityRoadsEnvironment3D = React.memo(function CityRoadsEnvironment3D({
 
 // ─── Back Wall Branding Sign ─────────────────────────────────────────────────
 
-function JoinedTableBridge({
-  tableA,
-  tableB,
-  isOccupied,
-  isLingering = false,
-  totalSeats,
-  showLabel = true,
-}: {
-  tableA: FloorTable;
-  tableB: FloorTable;
-  isOccupied: boolean;
-  isLingering?: boolean;
-  totalSeats: number;
-  showLabel?: boolean;
-}) {
-  const dx = tableB.x - tableA.x;
-  const dz = tableB.z - tableA.z;
-  const length = Math.hypot(dx, dz);
-  if (length < 0.2) return null;
-
-  const angle = Math.atan2(dz, dx);
-  const cx = (tableA.x + tableB.x) / 2;
-  const cz = (tableA.z + tableB.z) / 2;
-  const dimsA = getTableDimensions(tableA.capacity, tableA.shape ?? "square", tableA.width, tableA.depth);
-  const dimsB = getTableDimensions(tableB.capacity, tableB.shape ?? "square", tableB.width, tableB.depth);
-  const bridgeDepth = Math.max(0.95, Math.min(dimsA.tableD, dimsB.tableD, dimsA.tableW, dimsB.tableW) * 0.85);
-  const topColor = isLingering ? "#dc2626" : isOccupied ? "#2563eb" : "#f8fafc";
-  const ringColor = isLingering ? "#ef4444" : isOccupied ? "#3b82f6" : "#cbd5e1";
-
-  return (
-    <group position={[cx, 0, cz]} rotation={[0, -angle, 0]}>
-      {/* Continuous connecting tabletop surface leaf (makes joined neighboring tables appear as one) */}
-      <mesh position={[0, 0.758, 0]} castShadow receiveShadow>
-        <boxGeometry args={[Math.max(0.8, length - 0.15), 0.078, bridgeDepth]} />
-        <meshStandardMaterial color={topColor} roughness={0.62} metalness={0.05} />
-      </mesh>
-      {/* Under-frame joining beam */}
-      <mesh position={[0, 0.7, 0]}>
-        <boxGeometry args={[Math.max(0.6, length - 0.3), 0.055, bridgeDepth * 0.65]} />
-        <meshStandardMaterial color="#3e2b1c" roughness={0.8} />
-      </mesh>
-      {/* Floor footprint link */}
-      <mesh position={[0, 0.014, 0]}>
-        <boxGeometry args={[length, 0.01, bridgeDepth + 0.45]} />
-        <meshBasicMaterial color={ringColor} transparent opacity={0.28} />
-      </mesh>
-      {showLabel && (
-        <SceneLabel
-          text={`${totalSeats}P JOINED`}
-          position={[0, 0.805, 0]}
-          size={Math.min(0.75, Math.max(0.42, (length * 0.72) / 2.7))}
-          color={isOccupied ? "#ffffff" : "#1e293b"}
-          flat
-        />
-      )}
-    </group>
-  );
-}
-
 function HallWall({ length, position, rotation, sign }: {
   length: number; position: [number, number, number]; rotation: number; sign?: string;
 }) {
@@ -1666,12 +1640,13 @@ function HallCarpet({ width, depth }: { width: number; depth: number }) {
   </mesh>;
 }
 
-function SceneLabel({ text, position, size, color = "#f8ddb3", flat = false }: {
+function SceneLabel({ text, position, size, color = "#f8ddb3", flat = false, rotationY = 0 }: {
   text: string;
   position: [number, number, number];
   size: number;
   color?: string;
   flat?: boolean;
+  rotationY?: number;
 }) {
   const { gl } = useThree();
   const texture = useMemo(() => {
@@ -1695,10 +1670,14 @@ function SceneLabel({ text, position, size, color = "#f8ddb3", flat = false }: {
     return map;
   }, [text, color, gl]);
   useEffect(() => () => texture.dispose(), [texture]);
-  return <mesh position={position} rotation={flat ? [-Math.PI / 2, 0, 0] : undefined}>
-    <planeGeometry args={[size * 2.7, size * 0.5]} />
-    <meshBasicMaterial map={texture} transparent depthWrite={false} toneMapped={false} />
-  </mesh>;
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh rotation={flat ? [-Math.PI / 2, 0, 0] : undefined}>
+        <planeGeometry args={[size * 2.7, size * 0.5]} />
+        <meshBasicMaterial map={texture} transparent depthWrite={false} toneMapped={false} />
+      </mesh>
+    </group>
+  );
 }
 
 // ─── Main scene component (exported) ─────────────────────────────────────────
@@ -2335,22 +2314,20 @@ export default function DineFloorScene({
               );
             })}
 
-            {/* Joined neighboring tables rendered physically united in 3D */}
-            {collectFloorJoinedEdges(floorItem.tables, getOccupancy, preJoinedGroups).map((edge) => (
-              <JoinedTableBridge
-                key={`join-${edge.a.id}-${edge.b.id}`}
-                tableA={edge.a}
-                tableB={edge.b}
-                isOccupied={edge.isOccupied}
-                isLingering={edge.isLingering}
-                totalSeats={edge.totalSeats}
-                showLabel={edge.showLabel}
-              />
-            ))}
+            {/* Tables (Physically snapped together when joined in operational view; true saved positions in Edit Layout) */}
+            {(() => {
+              const joinOverrides = isEditorMode
+                ? null
+                : resolveFloorJoinedClusters(
+                    floorItem.tables,
+                    W,
+                    D,
+                    getOccupancy,
+                    preJoinedGroups,
+                    selectedTableId
+                  ).overridesByTableId;
 
-            {/* Tables */}
-            {/* Tables (Strictly contained inside the building perimeter) */}
-            {floorItem.tables.map((tbl) => {
+              return floorItem.tables.map((tbl) => {
                 const occ = getOccupancy(tbl.id, tbl.capacity);
                 const isDraggingThisTable = isDragging && draggingTableId === tbl.id;
 
@@ -2366,6 +2343,7 @@ export default function DineFloorScene({
                     isSelected={selectedTableId === tbl.id}
                     isDraggingThis={isDraggingThisTable}
                     isEditorMode={isEditorMode && isActive}
+                    joinOverride={joinOverrides?.get(tbl.id)}
                     onTableClick={onTableClick}
                     onTableHover={onTableHover}
                     onStartDrag={handleStartDrag}
@@ -2373,7 +2351,8 @@ export default function DineFloorScene({
                     onDeleteTable={onDeleteTable}
                   />
                 );
-              })}
+              });
+            })()}
           </group>
         );
       })}

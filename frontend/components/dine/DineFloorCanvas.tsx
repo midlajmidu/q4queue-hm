@@ -9,6 +9,8 @@ import DineFloorScene from "./DineFloorScene";
 import { FloorLayout, FloorTable } from "./hooks/useFloorLayout";
 import { TableOccupancy } from "./hooks/use3DTableState";
 import { getTableDimensions } from "./tableDimensions";
+import { getPreJoinedGroups } from "./tableNeighbors";
+import { resolveFloorJoinedClusters } from "./joinedTableLayout";
 
 interface Props {
   floors?: FloorLayout[];
@@ -155,7 +157,22 @@ export default function DineFloorCanvas({
   const activeOffsetX = floorOffsets[activeIndex] ?? 0;
 
   const focusedFloorIndex = allFloors.findIndex((entry) => entry.tables.some((table) => table.id === focusTableId));
-  const focusedTable = allFloors[focusedFloorIndex]?.tables.find((table) => table.id === focusTableId);
+  const focusedFloor = allFloors[focusedFloorIndex];
+  const focusedTable = focusedFloor?.tables.find((table) => table.id === focusTableId);
+  const focusedJoinOverride = useMemo(() => {
+    if (!focusedFloor || !focusedTable || isEditorMode) return undefined;
+    const preJoined = getPreJoinedGroups(allFloors);
+    return resolveFloorJoinedClusters(
+      focusedFloor.tables,
+      focusedFloor.room_width,
+      focusedFloor.room_depth,
+      getOccupancy,
+      preJoined,
+      selectedTableId
+    ).overridesByTableId.get(focusedTable.id);
+  }, [focusedFloor, focusedTable, isEditorMode, allFloors, getOccupancy, selectedTableId]);
+  const focusedX = focusedJoinOverride ? focusedJoinOverride.x : focusedTable?.x;
+  const focusedZ = focusedJoinOverride ? focusedJoinOverride.z : focusedTable?.z;
   const hallWidth = isAvenue ? (floorOffsets.at(-1) ?? 0) + allFloors[allFloors.length - 1].room_width : activeFloor.room_width;
   const hallDepth = isAvenue ? Math.max(...allFloors.map((entry) => entry.room_depth)) : activeFloor.room_depth;
   const entireHall = !sectionFloorId && !isEditorMode;
@@ -173,9 +190,9 @@ export default function DineFloorCanvas({
     front: Math.min(...sectionTables.map((table) => table.z)),
     rear: Math.max(...sectionTables.map((table) => table.z)),
   } : null;
-  const targetX = focusedTable ? (floorOffsets[focusedFloorIndex] ?? 0) + focusedTable.x :
+  const targetX = focusedTable && focusedX !== undefined ? (floorOffsets[focusedFloorIndex] ?? 0) + focusedX :
     entireHall ? hallWidth / 2 : activeOffsetX + (bounds ? (bounds.left + bounds.right) / 2 : activeFloor.room_width / 2);
-  const targetZ = focusedTable?.z ?? (entireHall ? hallDepth / 2 :
+  const targetZ = focusedTable && focusedZ !== undefined ? focusedZ : (entireHall ? hallDepth / 2 :
     bounds ? (bounds.front + bounds.rear) / 2 : activeFloor.room_depth / 2);
   const sectionSize = bounds ? Math.max(bounds.right - bounds.left, bounds.rear - bounds.front) + 7 :
     Math.max(activeFloor.room_width, activeFloor.room_depth);
