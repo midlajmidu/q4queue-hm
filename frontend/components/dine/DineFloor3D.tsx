@@ -651,7 +651,7 @@ export default function DineFloor3D({
                         type="button"
                         onClick={() => openOperation(() => onOpenAssignModal(token))}
                         disabled={isReadOnly || isPaused}
-                        className="w-full rounded-xl border border-[#DCD7FB] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-[#F0EEFF] dark:hover:bg-slate-700 hover:border-[#513BFA]/40 px-3 py-2 text-xs font-bold text-[#513BFA] dark:text-[#C4B5FD] transition-colors disabled:opacity-45 cursor-pointer"
+                        className="w-full rounded-xl bg-[#10B981] hover:bg-[#059669] active:scale-[0.99] px-3 py-2 text-xs font-bold text-white shadow-[0_3px_10px_rgba(16,185,129,0.22)] transition-all disabled:opacity-45 cursor-pointer"
                       >
                         Choose Table
                       </button>
