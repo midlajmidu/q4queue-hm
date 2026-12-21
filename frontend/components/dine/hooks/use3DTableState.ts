@@ -60,6 +60,9 @@ export interface TableOccupancy {
   seatColors: string[];
   tokenColors: Record<string, string>;
   spareSeats: number;
+  extraChairs: number;
+  tableExtraChairs: number;
+  isBenchFull: boolean;
   groupCapacity: number;
   groupTableIds: number[];
   isVacant: boolean;
@@ -104,7 +107,8 @@ export function resolveJoinedGroupStats(
   capacity: number,
   tables: TableConfig[],
   tableTokensMap: Map<number, ServingToken[]>,
-  preJoinedGroups: JoinedTableGroup[] = []
+  preJoinedGroups: JoinedTableGroup[] = [],
+  benchFullTableIds?: ReadonlySet<number>
 ) {
   const tableIdSet = new Set(tables.map((t) => t.id));
   const isKnownTable = (id: number) => id === tableId || tableIdSet.has(id);
@@ -223,11 +227,19 @@ export function resolveJoinedGroupStats(
 
   const seatedPax = tokens.reduce((sum, t) => sum + getTokenPax(t), 0);
   const cap = getCap(tableId);
-  const tableSeatedPax = Math.min(cap, allocated.get(tableId) ?? 0);
-  const seatColors = (allocatedColors.get(tableId) ?? []).slice(0, tableSeatedPax);
-  const spareSeats = Math.max(0, groupCapacity - seatedPax);
+  const rawTableSeatedPax = allocated.get(tableId) ?? 0;
+  // Keep actual seated count un-clamped so 3D renders dynamic extra chairs & elastic booth seating
+  const tableSeatedPax = rawTableSeatedPax;
+  const tableExtraChairs = Math.max(0, rawTableSeatedPax - cap);
+  const seatColors = allocatedColors.get(tableId) ?? [];
   const isVacant = tokens.length === 0;
-  const isFull = !isVacant && seatedPax >= groupCapacity;
+  const extraChairs = !isVacant ? Math.max(0, seatedPax - groupCapacity) : 0;
+  const isBenchFull =
+    !isVacant &&
+    Boolean(benchFullTableIds && groupTableIds.some((id) => benchFullTableIds.has(id)));
+  const rawSpareSeats = Math.max(0, groupCapacity - seatedPax);
+  const spareSeats = isBenchFull ? 0 : rawSpareSeats;
+  const isFull = !isVacant && (isBenchFull || seatedPax >= groupCapacity);
   const isPartiallyOccupied = seatedPax > 0 && spareSeats > 0;
   const isShared = tokens.length > 1;
 
@@ -238,6 +250,9 @@ export function resolveJoinedGroupStats(
     seatColors,
     tokenColors,
     spareSeats,
+    extraChairs,
+    tableExtraChairs,
+    isBenchFull,
     groupCapacity,
     groupTableIds,
     isVacant,
@@ -250,7 +265,8 @@ export function resolveJoinedGroupStats(
 export function use3DTableState(
   tables: TableConfig[],
   allServingTokens: ServingToken[],
-  preJoinedGroups: JoinedTableGroup[] = []
+  preJoinedGroups: JoinedTableGroup[] = [],
+  benchFullTableIds?: ReadonlySet<number>
 ) {
   // Build tableTokensMap (deduplicated by getTokenKey across assigned & shared lines)
   const tableTokensMap = useMemo(() => {
@@ -289,7 +305,8 @@ export function use3DTableState(
       capacity,
       tables,
       tableTokensMap,
-      preJoinedGroups
+      preJoinedGroups,
+      benchFullTableIds
     );
     const primaryToken = stats.tokens[0] ?? null;
     const elapsedMins = stats.tokens.reduce(
@@ -345,9 +362,9 @@ export function use3DTableState(
     () =>
       tables.filter(
         (t) =>
-          resolveJoinedGroupStats(t.id, t.capacity, tables, tableTokensMap, preJoinedGroups).isVacant
+          resolveJoinedGroupStats(t.id, t.capacity, tables, tableTokensMap, preJoinedGroups, benchFullTableIds).isVacant
       ),
-    [tables, tableTokensMap, preJoinedGroups]
+    [tables, tableTokensMap, preJoinedGroups, benchFullTableIds]
   );
 
   return {

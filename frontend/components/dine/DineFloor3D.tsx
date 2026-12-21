@@ -41,6 +41,8 @@ interface Props {
   onWalkIn: (tableId: number) => void;
   recommendedTableIds: ReadonlySet<number>;
   blockedTableIds: ReadonlySet<number>;
+  benchFullTableIds?: ReadonlySet<number>;
+  onToggleBenchFull?: (tableId: number) => void;
   skippedTokens: WaitingToken[];
   onRecall: (tokenNumber: number) => void;
   tables: TableConfig[];
@@ -88,7 +90,7 @@ function hasWebGL(): boolean {
 // ─── Main component ──────────────────────────────────────────────────────────
 
 export default function DineFloor3D({
-  queueId, sharedLayout, selectedSection, onSelectSection, canEditLayout, onFallback, onAssignTable, onWalkIn, recommendedTableIds, blockedTableIds, skippedTokens, onRecall,
+  queueId, sharedLayout, selectedSection, onSelectSection, canEditLayout, onFallback, onAssignTable, onWalkIn, recommendedTableIds, blockedTableIds, benchFullTableIds, onToggleBenchFull, skippedTokens, onRecall,
   tables,
   allServingTokens,
   prefix,
@@ -230,7 +232,8 @@ export default function DineFloor3D({
   const { getOccupancy } = use3DTableState(
     tables,
     allServingTokens,
-    preJoinedGroups
+    preJoinedGroups,
+    benchFullTableIds
   );
 
   // Ready & unblocked vacant tables (respects pre-joined group occupancy)
@@ -784,6 +787,8 @@ export default function DineFloor3D({
             canEditLayout={canEdit}
             preJoinedGroup={selectedJoinedGroup}
             sectionName={floors.find((floor) => floor.tables.some((table) => table.id === selected.id))?.name}
+            tableShape={floors.flatMap((floor) => floor.tables).find((table) => table.id === selected.id)?.shape ?? selected.shape}
+            onToggleBenchFull={onToggleBenchFull}
             onClose={handleHudClose}
           />
         </div>
@@ -831,9 +836,9 @@ export default function DineFloor3D({
         const hoverFloorName = floors.find((floor) => floor.tables.some((table) => table.id === hovered.id))?.name;
         const status = getOccupancy(hovered.id, hovered.capacity);
         const partyText = status.tokens.length > 1
-          ? `${status.tokens.length} parties · ${status.seatedPax}/${status.groupCapacity}p · ${status.elapsedMins}m`
+          ? `${status.tokens.length} parties · ${status.seatedPax}/${status.groupCapacity}${status.extraChairs > 0 ? `+${status.extraChairs}` : ""}p${status.isBenchFull ? " Full" : ""} · ${status.elapsedMins}m`
           : status.primaryToken
-            ? `Token ${prefix}${status.primaryToken.token_number} · ${status.elapsedMins}m dining`
+            ? `Token ${prefix}${status.primaryToken.token_number}${status.extraChairs > 0 ? ` · ${status.seatedPax}/${status.groupCapacity}+${status.extraChairs}p` : status.isBenchFull ? " · Full (Locked)" : ""} · ${status.elapsedMins}m dining`
             : blockedTableIds.has(hovered.id) ? "Unavailable" : "Clean & Ready";
         return (
           <div className="pointer-events-none fixed z-30 max-w-[min(90vw,24rem)] rounded-full bg-slate-950/95 px-3 py-1.5 text-xs text-white shadow" style={{

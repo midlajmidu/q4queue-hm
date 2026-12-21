@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Check, Clock, CreditCard, Edit2, Link2, Receipt, Unlink, UserPlus, Users, X } from "lucide-react";
+import { Check, Clock, CreditCard, Edit2, Link2, Lock, Receipt, Unlink, Unlock, UserPlus, Users, X } from "lucide-react";
 import { ServingToken, WaitingToken, TableConfig } from "@/types/api";
 import type { TableLifecycleStatus } from "@/types/dine";
 import { TableOccupancy, getTokenPax, getTokenKey, PARTY_GROUP_COLORS } from "./hooks/use3DTableState";
@@ -23,6 +23,8 @@ interface Props {
   isBlocked: boolean;
   canEditLayout: boolean;
   sectionName?: string;
+  tableShape?: "square" | "round" | "booth" | "banquet";
+  onToggleBenchFull?: (tableId: number) => void;
   preJoinedGroup?: JoinedTableGroup | null;
   onFreeTable: (tableId: number, tableName: string) => void;
   onFreeSingleParty: (token: ServingToken, tableId: number, tableName: string) => void;
@@ -60,6 +62,8 @@ export default function DineTableHUD({
   isBlocked,
   canEditLayout,
   sectionName,
+  tableShape,
+  onToggleBenchFull,
   preJoinedGroup,
   onFreeTable,
   onFreeSingleParty,
@@ -83,7 +87,7 @@ export default function DineTableHUD({
   if (!table) return null;
 
   const {
-    tokens, seatedPax, tokenColors, spareSeats, groupCapacity, isVacant, isShared, isMerged, primaryToken,
+    tokens, seatedPax, tokenColors, spareSeats, extraChairs, isBenchFull, groupCapacity, isVacant, isShared, isMerged, primaryToken,
     elapsedMins, isLingering, isExtended, isPartiallyOccupied, tokenTables,
   } = getOccupancy(tableId, table.capacity);
 
@@ -128,9 +132,10 @@ export default function DineTableHUD({
   const paidCount = tokens.filter((t) => t.payment_status === "paid").length;
   const isAllPaid = !isVacant && paidCount === tokens.length;
   const status = isVacant ? (isBlocked ? "Unavailable" : "Ready")
-    : isLingering ? "Lingering" : isShared ? "Shared" : allTokensBilledOrPaid ? "Bill Given" : "Occupied";
-  const statusColor = (isVacant && isBlocked) || isLingering ? "text-amber-300"
+    : isLingering ? "Lingering" : isBenchFull ? "Full (Locked)" : isShared ? "Shared" : allTokensBilledOrPaid ? "Bill Given" : "Occupied";
+  const statusColor = (isVacant && isBlocked) || isLingering || isBenchFull ? "text-amber-300"
     : isVacant ? "text-emerald-300" : allTokensBilledOrPaid ? "text-purple-300" : isShared ? "text-teal-300" : "text-indigo-300";
+  const isBoothTable = (tableShape ?? table.shape) === "booth";
 
   return (
     <section aria-label={`${tableName} details`}
@@ -142,10 +147,24 @@ export default function DineTableHUD({
             <span role="status" className={`shrink-0 text-xs font-medium ${statusColor}`}>{status}</span>
           </div>
           <p className="mt-0.5 truncate text-xs text-zinc-400">
-            {fullSection} ({shortSection}) · {isVacant ? `${effectiveCapacity} seats` : `${seatedPax}/${effectiveCapacity} seats${spareSeats > 0 ? ` (${spareSeats} free)` : ""}`}
+            {fullSection} ({shortSection}) ·{" "}
+            {isVacant
+              ? `${effectiveCapacity} seats`
+              : extraChairs > 0
+                ? `${seatedPax}/${effectiveCapacity}+${extraChairs} seats (0 free)`
+                : isBenchFull
+                  ? `${seatedPax}/${effectiveCapacity} seats (Full · Locked)`
+                  : `${seatedPax}/${effectiveCapacity} seats${spareSeats > 0 ? ` (${spareSeats} free)` : ""}`}
             {isMerged && ` · Joined ${tokenTables.map(id => `T${id}`).join(" + ")}`}
             {!isMerged && preJoinedGroup && ` · Joined ${preJoinedGroup.tableIds.map(id => `T${id}`).join(" + ")}`}
           </p>
+          {!isVacant && extraChairs > 0 && (
+            <span className="mt-1 inline-flex items-center gap-1 rounded bg-amber-500/20 border border-amber-400/35 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-200">
+              {isBoothTable
+                ? `+${extraChairs} flex guest${extraChairs === 1 ? "" : "s"} on bench`
+                : `+${extraChairs} extra chair${extraChairs === 1 ? "" : "s"} added`}
+            </span>
+          )}
         </div>
         {canEditLayout && !isReadOnly && (
           <button type="button" aria-label="Edit table details" title="Edit table details"
@@ -374,6 +393,22 @@ export default function DineTableHUD({
                     </button>
                   )}
                 </>
+              )}
+              {isBoothTable && onToggleBenchFull && (isPartiallyOccupied || isBenchFull) && (
+                <button
+                  type="button"
+                  disabled={isPaused}
+                  onClick={() => onToggleBenchFull(tableId)}
+                  className={
+                    isBenchFull
+                      ? "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-amber-400/45 bg-amber-500/20 hover:bg-amber-500/30 px-2.5 text-xs font-semibold text-amber-200 disabled:opacity-45 cursor-pointer"
+                      : actionClass
+                  }
+                  title={isBenchFull ? "Reopen remaining bench seat(s) for sharing" : "Mark this booth full so no extra guest is suggested to share"}
+                >
+                  {isBenchFull ? <Unlock size={13} /> : <Lock size={13} />}
+                  <span>{isBenchFull ? "Unlock bench" : "Mark bench full"}</span>
+                </button>
               )}
               <button type="button" disabled={isPaused} className={actionClass}
                 onClick={() => { onSkipTable(tableId); onClose(); }}>

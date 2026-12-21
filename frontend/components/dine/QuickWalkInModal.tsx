@@ -86,6 +86,18 @@ function WalkInDialog({
         })
     : [];
 
+  const smallerVacantTables = useMemo(() => {
+    if (!validPartySize) return [];
+    return vacantTables
+      .filter((table) => table.capacity < pax)
+      .sort((a, b) => b.capacity - a.capacity);
+  }, [validPartySize, vacantTables, pax]);
+
+  const initialSmallerVacant = useMemo(() => {
+    if (!validPartySize || !initialTableId) return null;
+    return vacantTables.find((t) => t.id === initialTableId && t.capacity < pax) ?? null;
+  }, [validPartySize, vacantTables, initialTableId, pax]);
+
   const joinCombo = useMemo(() => {
     if (!validPartySize || vacantTables.length < 2) return null;
     const initialTbl = initialTableId ? vacantTables.find((t) => t.id === initialTableId) : undefined;
@@ -245,6 +257,30 @@ function WalkInDialog({
                 {fittingTables.length} {fittingTables.length === 1 ? "table fits" : "tables fit"}
               </p>
             )}
+            {initialSmallerVacant && (
+              <div className="clear-both mb-3 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2.5 dark:border-amber-800/70 dark:bg-amber-950/40">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-amber-900 dark:text-amber-200">
+                    {initialSmallerVacant.name || `Table ${initialSmallerVacant.id}`} has {initialSmallerVacant.capacity} seats (+{pax - initialSmallerVacant.capacity} extra needed)
+                  </p>
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">
+                    {initialSmallerVacant.shape === "booth"
+                      ? `Seat ${pax} guests tightly on this booth, or join a neighbor below.`
+                      : `Seat with +${pax - initialSmallerVacant.capacity} extra chair${pax - initialSmallerVacant.capacity === 1 ? "" : "s"} (resets when freed), or join a neighbor below.`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => submit(initialSmallerVacant.id)}
+                  className="shrink-0 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {initialSmallerVacant.shape === "booth"
+                    ? `Seat ${pax} Here`
+                    : `+${pax - initialSmallerVacant.capacity} Chair${pax - initialSmallerVacant.capacity === 1 ? "" : "s"}`}
+                </button>
+              </div>
+            )}
             {joinCombo && (
               <div className="clear-both mb-3 flex items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50/90 px-3 py-2.5 dark:border-indigo-800 dark:bg-indigo-950/50">
                 <div className="min-w-0">
@@ -303,9 +339,42 @@ function WalkInDialog({
               </>
             ) : validPartySize ? (
               <p className="clear-both rounded-md border border-slate-200 px-3 py-2 text-sm text-slate-600 dark:border-slate-700 dark:text-slate-400">
-                No available tables fit this party. You can add them to the waitlist.
+                No single table has {pax} seats. You can add extra chairs to a vacant table below, join tables, or add them to the waitlist.
               </p>
             ) : null}
+            {!initialSmallerVacant && smallerVacantTables.length > 0 && validPartySize && fittingTables.length === 0 && (
+              <div className="clear-both mt-3 space-y-1.5">
+                <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                  Or seat on a vacant table with extra chairs:
+                </p>
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  {smallerVacantTables.slice(0, 6).map((tbl) => {
+                    const extra = pax - tbl.capacity;
+                    return (
+                      <button
+                        key={tbl.id}
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => submit(tbl.id)}
+                        className="flex items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-2.5 py-2 text-left text-xs hover:bg-amber-100/80 dark:border-amber-800/60 dark:bg-amber-950/30 dark:hover:bg-amber-950/60 cursor-pointer disabled:opacity-50"
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate font-semibold text-slate-900 dark:text-white">
+                            {tbl.name || `Table ${tbl.id}`}
+                          </span>
+                          <span className="block text-[10.5px] text-slate-500 dark:text-slate-400">
+                            {tbl.capacity} seats → {pax}p
+                          </span>
+                        </span>
+                        <span className="shrink-0 rounded bg-amber-200/80 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-900/70 dark:text-amber-200">
+                          {tbl.shape === "booth" ? `+${extra} flex` : `+${extra} chair${extra === 1 ? "" : "s"}`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </fieldset>
         </div>
 

@@ -189,7 +189,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                     section: floorsSetup.length > 1 && activeSetupFloorId === "all"
                         ? (floorsSetup[i % floorsSetup.length]?.id || fallbackFloor)
                         : fallbackFloor,
-                    shape: defaultCap <= 2 ? "round" : defaultCap >= 8 ? "banquet" : defaultCap >= 6 ? "booth" : "square",
+                    shape: defaultCap <= 2 ? "round" : defaultCap >= 6 ? "booth" : "square",
                 });
             }
             setTables(prev => [...prev, ...added]);
@@ -287,7 +287,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                     name: `Table ${prev.length + 1}`,
                     capacity: defaultCap,
                     section: targetFloorId,
-                    shape: defaultCap <= 2 ? "round" : defaultCap >= 8 ? "banquet" : defaultCap >= 6 ? "booth" : "square",
+                    shape: defaultCap <= 2 ? "round" : defaultCap >= 6 ? "booth" : "square",
                 },
             ];
             setTableCountInput(String(next.length));
@@ -560,7 +560,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                                                         prev.map((t) => ({
                                                             ...t,
                                                             capacity: cap,
-                                                            shape: (cap <= 2 ? "round" : cap >= 8 ? "banquet" : cap >= 6 ? "booth" : "square") as TableConfig["shape"],
+                                                            shape: (cap <= 2 ? "round" : cap >= 6 ? "booth" : "square") as TableConfig["shape"],
                                                         }))
                                                     );
                                                 }}
@@ -856,7 +856,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
 
                                                         <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-white/5">
                                                             <select
-                                                                value={tbl.shape || "square"}
+                                                                value={tbl.shape === "banquet" ? "square" : (tbl.shape || "square")}
                                                                 onChange={(e) => updateTable(originalIdx, { shape: e.target.value as TableConfig["shape"] })}
                                                                 title="Table / Booth Style"
                                                                 className="text-[10.5px] font-semibold bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-1.5 py-1 rounded-md border border-slate-200 dark:border-white/10 focus:outline-none focus:border-indigo-500 cursor-pointer"
@@ -864,7 +864,6 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                                                                 <option value="square">Standard</option>
                                                                 <option value="round">Round</option>
                                                                 <option value="booth">Booth</option>
-                                                                <option value="banquet">Banquet</option>
                                                             </select>
 
                                                             <div className="flex items-center gap-1">

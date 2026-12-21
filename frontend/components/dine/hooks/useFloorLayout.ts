@@ -153,14 +153,14 @@ export function computeAutoLayout(tables: TableConfig[]) {
       z,
       rotation: t.rotation ?? 0,
       shape:
-        t.shape ??
-        (t.capacity >= 8
-          ? "banquet"
-          : t.capacity >= 6
-            ? "booth"
-            : t.capacity <= 2
-              ? "round"
-              : "square"),
+        t.shape === "banquet"
+          ? "square"
+          : (t.shape ??
+            (t.capacity >= 6
+              ? "booth"
+              : t.capacity <= 2
+                ? "round"
+                : "square")),
       width: t.width,
       depth: t.depth,
     };
@@ -279,7 +279,7 @@ export function parseLayout(
           x: pt.x ?? 4.0,
           z: pt.z ?? 4.0,
           rotation: pt.rotation ?? 0,
-          shape: pt.shape ?? (pt.capacity <= 2 ? "round" : pt.capacity >= 8 ? "banquet" : "square"),
+          shape: pt.shape === "banquet" ? "square" : (pt.shape ?? (pt.capacity <= 2 ? "round" : pt.capacity >= 6 ? "booth" : "square")),
         });
       }
     }
@@ -299,7 +299,7 @@ export function parseLayout(
           x: pt.x ?? 4.0,
           z: pt.z ?? 4.0,
           rotation: pt.rotation ?? 0,
-          shape: pt.shape ?? (pt.capacity <= 2 ? "round" : pt.capacity >= 8 ? "banquet" : "square"),
+          shape: pt.shape === "banquet" ? "square" : (pt.shape ?? (pt.capacity <= 2 ? "round" : pt.capacity >= 6 ? "booth" : "square")),
         });
       }
     }
@@ -790,7 +790,7 @@ export function useFloorLayout(queueId: string, plainTables: TableConfig[], shar
       const capacity = custom?.capacity ?? 4;
       const shape =
         custom?.shape ??
-        (capacity <= 2 ? "round" : capacity >= 8 ? "banquet" : "square");
+        (capacity <= 2 ? "round" : capacity >= 6 ? "booth" : "square");
       const name = custom?.name?.trim() || `T-${nextId}`;
 
       const newTable: FloorTable = {

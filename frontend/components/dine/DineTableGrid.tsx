@@ -346,6 +346,55 @@ export default function DineTableGrid({
     const [paymentPickerModal, setPaymentPickerModal] = useState<{ tableId: number; tableName: string; tokens: ServingToken[] } | null>(null);
     // Unpaid bill warning popup (prevents freeing a table/party before bill is marked Paid)
     const [unpaidWarningModal, setUnpaidWarningModal] = useState<{ tableId: number; tableName: string; unpaidTokens: ServingToken[]; groupTableIds: number[] } | null>(null);
+    // Extra-chair / tight-booth confirmation popup (Idea 1 — no hard block on vacant tables)
+    const [extraChairConfirm, setExtraChairConfirm] = useState<{
+        token: WaitingToken | null;
+        walkInPayload?: QuickWalkInPayload | null;
+        tableIds: number[];
+        tableName: string;
+        baseCapacity: number;
+        partyPax: number;
+        isBooth: boolean;
+        preJoinedGroup?: JoinedTableGroup | null;
+    } | null>(null);
+    const [isConfirmingExtraChairs, setIsConfirmingExtraChairs] = useState(false);
+
+    // Booth/sofa manual "Mark Bench Full" lock (persisted locally per queueId; auto-clears when freed)
+    const [benchFullTableIds, setBenchFullTableIds] = useState<Set<number>>(() => {
+        if (typeof window !== "undefined" && queueId) {
+            try {
+                const raw = localStorage.getItem(`dine_bench_full_${queueId}`);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed)) {
+                        return new Set(parsed.filter((v) => typeof v === "number" && Number.isFinite(v)));
+                    }
+                }
+            } catch {}
+        }
+        return new Set();
+    });
+    useEffect(() => {
+        if (typeof window !== "undefined" && queueId) {
+            try {
+                const raw = localStorage.getItem(`dine_bench_full_${queueId}`);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed)) {
+                        setBenchFullTableIds(new Set(parsed.filter((v) => typeof v === "number" && Number.isFinite(v))));
+                        return;
+                    }
+                }
+            } catch {}
+            setBenchFullTableIds(new Set());
+        }
+    }, [queueId]);
+    const persistBenchFullIds = (next: Set<number>) => {
+        setBenchFullTableIds(next);
+        try {
+            localStorage.setItem(`dine_bench_full_${queueId}`, JSON.stringify(Array.from(next)));
+        } catch {}
+    };
     const [updatingPaymentTokenIds, setUpdatingPaymentTokenIds] = useState<Set<string>>(() => new Set());
     const setPaymentTokenBusy = (tokenKey: string, busy: boolean) => {
         setUpdatingPaymentTokenIds((prev) => {
@@ -373,10 +422,11 @@ export default function DineTableGrid({
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key !== "Escape") return;
-            if (isSubmittingSeating || isSubmittingJoin || isSavingCapacity || loadingTable !== null || updatingPaymentTokenIds.size > 0) {
+            if (isSubmittingSeating || isSubmittingJoin || isSavingCapacity || isConfirmingExtraChairs || loadingTable !== null || updatingPaymentTokenIds.size > 0) {
                 return;
             }
-            if (unpaidWarningModal) { setUnpaidWarningModal(null); }
+            if (extraChairConfirm) { setExtraChairConfirm(null); }
+            else if (unpaidWarningModal) { setUnpaidWarningModal(null); }
             else if (paymentPickerModal) { setPaymentPickerModal(null); }
             else if (freeSharedConfirm) { setFreeSharedConfirm(null); }
             else if (freeMergedConfirm) { setFreeMergedConfirm(null); }
@@ -387,7 +437,7 @@ export default function DineTableGrid({
         };
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [assignTableToken, joinTargetTable, editingCapacityTable, freeMergedConfirm, freeSharedConfirm, paymentPickerModal, unpaidWarningModal, assigningTargetTable, isSubmittingSeating, isSubmittingJoin, isSavingCapacity, loadingTable, updatingPaymentTokenIds]);
+    }, [assignTableToken, joinTargetTable, editingCapacityTable, freeMergedConfirm, freeSharedConfirm, paymentPickerModal, unpaidWarningModal, extraChairConfirm, assigningTargetTable, isSubmittingSeating, isSubmittingJoin, isSavingCapacity, isConfirmingExtraChairs, loadingTable, updatingPaymentTokenIds]);
 
     // Helper: Return all active table IDs for a serving token (assigned_line + shared_lines)
     const getTokenAllActiveTables = (token: ServingToken): number[] => {
@@ -446,6 +496,15 @@ export default function DineTableGrid({
         [currentLayout, tables]
     );
 
+    // Helper: lookup table shape from floor layout (falls back to table_config shape)
+    const getTableShape = (tableId: number): "square" | "round" | "booth" | "banquet" | undefined => {
+        for (const fl of currentLayout?.floors ?? []) {
+            const ft = fl.tables.find((x) => x.id === tableId);
+            if (ft) return ft.shape;
+        }
+        return tables.find((t) => t.id === tableId)?.shape;
+    };
+
     // Helper: get full occupancy stats for any single table or joined table group
     const getTableOccupancy = (tableId: number, capacity: number) => {
         return resolveJoinedGroupStats(
@@ -453,8 +512,49 @@ export default function DineTableGrid({
             capacity,
             tables,
             tableTokensMap,
-            preJoinedGroups
+            preJoinedGroups,
+            benchFullTableIds
         );
+    };
+
+    // Auto-clear bench-full locks whenever a booth/table becomes vacant (on free or WS refresh)
+    useEffect(() => {
+        if (benchFullTableIds.size === 0) return;
+        let changed = false;
+        const next = new Set<number>();
+        for (const id of benchFullTableIds) {
+            const tbl = tables.find((t) => t.id === id);
+            if (!tbl) {
+                changed = true;
+                continue;
+            }
+            const occ = resolveJoinedGroupStats(id, tbl.capacity, tables, tableTokensMap, preJoinedGroups);
+            if (occ.isVacant) {
+                changed = true;
+            } else {
+                next.add(id);
+            }
+        }
+        if (changed) {
+            persistBenchFullIds(next);
+        }
+    }, [tables, tableTokensMap, preJoinedGroups]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const handleToggleBenchFull = (tableId: number) => {
+        if (isReadOnly) return;
+        const tbl = tables.find((t) => t.id === tableId);
+        const occ = resolveJoinedGroupStats(tableId, tbl?.capacity ?? 0, tables, tableTokensMap, preJoinedGroups);
+        const groupIds = occ.groupTableIds;
+        const isCurrentlyLocked = groupIds.some((id) => benchFullTableIds.has(id));
+        const next = new Set(benchFullTableIds);
+        if (isCurrentlyLocked) {
+            for (const id of groupIds) next.delete(id);
+            toast.success(`${tbl?.name || `Table ${tableId}`} reopened for bench sharing`);
+        } else {
+            for (const id of groupIds) next.add(id);
+            toast.success(`${tbl?.name || `Table ${tableId}`} marked Bench Full — no more sharing suggestions`);
+        }
+        persistBenchFullIds(next);
     };
 
     // Vacant tables (0 occupants across table or its joined group)
@@ -463,15 +563,15 @@ export default function DineTableGrid({
             const occ = getTableOccupancy(t.id, t.capacity);
             return resolveTableStatus({ ...t, status: tableStatusOverrides[t.id] }, occ.tokens) === "available";
         });
-    }, [tables, tableTokensMap, tableStatusOverrides, preJoinedGroups]);
+    }, [tables, tableTokensMap, tableStatusOverrides, preJoinedGroups, benchFullTableIds]);
 
-    // Tables that have at least 1 spare seat (vacant + partially occupied)
+    // Tables that have at least 1 spare seat (vacant + partially occupied, respecting bench-full locks)
     const availableTables = useMemo(() => {
         return tables.filter(t => {
             const occ = getTableOccupancy(t.id, t.capacity);
             return occ.isVacant || occ.spareSeats > 0;
         });
-    }, [tables, tableTokensMap, preJoinedGroups]);
+    }, [tables, tableTokensMap, preJoinedGroups, benchFullTableIds]);
 
     const [selectedSection, setSelectedSection] = useState<string>("all");
 
@@ -522,7 +622,7 @@ export default function DineTableGrid({
                 spareSeats: occ.spareSeats,
             };
         });
-    }, [tables, tableStatusOverrides, tableTokensMap, preJoinedGroups]);
+    }, [tables, tableStatusOverrides, tableTokensMap, preJoinedGroups, benchFullTableIds]);
 
     const matcher = useSmartSeatingMatcher(enhancedTables, waitingTokens, occupancyTokensMap);
 
@@ -890,6 +990,7 @@ export default function DineTableGrid({
         const selectedIds = Array.from(new Set(modalSelectedTableIds));
         const partyPax = getTokenPax(token);
 
+        let allVacant = true;
         for (const id of selectedIds) {
             const tbl = tables.find(t => t.id === id);
             const ov = tableStatusOverrides[id];
@@ -899,22 +1000,58 @@ export default function DineTableGrid({
                 return;
             }
             const occ = getTableOccupancy(id, tbl?.capacity ?? 0);
+            if (!occ.isVacant) allVacant = false;
             if (selectedIds.length > 1 && !occ.isVacant) {
                 toast.error(`${label} is no longer vacant for multi-table joining.`);
                 return;
             }
-            if (selectedIds.length === 1) {
-                const avail = occ.isVacant ? occ.groupCapacity : occ.spareSeats;
-                if (partyPax > avail) {
-                    toast.error(`${label} only has ${avail} seat${avail === 1 ? "" : "s"} available (needs ${partyPax}).`);
-                    return;
-                }
+            if (selectedIds.length === 1 && !occ.isVacant && partyPax > occ.spareSeats) {
+                toast.error(`${label} only has ${occ.spareSeats} spare seat${occ.spareSeats === 1 ? "" : "s"} available (needs ${partyPax}).`);
+                return;
+            }
+        }
+        if (selectedIds.length === 1 && allVacant) {
+            const singleTbl = tables.find(t => t.id === selectedIds[0]);
+            const singleOcc = getTableOccupancy(selectedIds[0], singleTbl?.capacity ?? 0);
+            if (partyPax > singleOcc.groupCapacity) {
+                const isGroup = singleOcc.groupTableIds.length > 1;
+                const grpName = isGroup
+                    ? singleOcc.groupTableIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
+                    : (singleTbl?.name || `Table ${selectedIds[0]}`);
+                const isBooth = !isGroup && getTableShape(selectedIds[0]) === "booth";
+                setExtraChairConfirm({
+                    token,
+                    tableIds: singleOcc.groupTableIds,
+                    tableName: grpName,
+                    baseCapacity: singleOcc.groupCapacity,
+                    partyPax,
+                    isBooth,
+                    preJoinedGroup: isGroup
+                        ? preJoinedGroups.find((g) => g.tableIds.includes(selectedIds[0])) ?? null
+                        : null,
+                });
+                return;
             }
         }
         if (selectedIds.length > 1) {
             const totalCap = selectedIds.reduce((sum, id) => sum + (tables.find(t => t.id === id)?.capacity ?? 0), 0);
             if (partyPax > totalCap) {
-                toast.error(`Selected tables only provide ${totalCap} seat${totalCap === 1 ? "" : "s"} (needs ${partyPax}).`);
+                const grpName = selectedIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ");
+                setExtraChairConfirm({
+                    token,
+                    tableIds: selectedIds,
+                    tableName: grpName,
+                    baseCapacity: totalCap,
+                    partyPax,
+                    isBooth: false,
+                    preJoinedGroup: {
+                        groupId: `merge_${selectedIds.join("_")}`,
+                        tableIds: selectedIds,
+                        tables: [],
+                        totalCapacity: totalCap,
+                        floorId: "",
+                    },
+                });
                 return;
             }
         }
@@ -1081,7 +1218,12 @@ export default function DineTableGrid({
     };
 
     // Seat specific waiting token (supports single vacant table, shared partially-occupied table/joined group, OR empty pre-joined multi-table group)
-    const handleSeatWaitingToken = async (token: WaitingToken, tableId?: number, preJoinedGroup?: JoinedTableGroup | null) => {
+    const handleSeatWaitingToken = async (
+        token: WaitingToken,
+        tableId?: number,
+        preJoinedGroup?: JoinedTableGroup | null,
+        allowExtraChairs = false
+    ) => {
         if (isReadOnly || isPaused) return false;
         if (seatingTokenId === token.id) return false;
         const partyPax = getTokenPax(token);
@@ -1150,8 +1292,23 @@ export default function DineTableGrid({
 
         if (isMultiJoinTarget) {
             const totalMultiCap = targetIds.reduce((sum, id) => sum + (tables.find((t) => t.id === id)?.capacity ?? 0), 0);
-            if (partyPax > totalMultiCap) {
-                toast.error(`Selected joined tables only seat ${totalMultiCap} (needs ${partyPax}).`);
+            if (partyPax > totalMultiCap && !allowExtraChairs) {
+                const grpName = targetIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ");
+                setExtraChairConfirm({
+                    token,
+                    tableIds: targetIds,
+                    tableName: grpName,
+                    baseCapacity: totalMultiCap,
+                    partyPax,
+                    isBooth: false,
+                    preJoinedGroup: preJoinedGroup ?? {
+                        groupId: `merge_${targetIds.join("_")}`,
+                        tableIds: targetIds,
+                        tables: [],
+                        totalCapacity: totalMultiCap,
+                        floorId: "",
+                    },
+                });
                 return false;
             }
         }
@@ -1159,16 +1316,23 @@ export default function DineTableGrid({
         const primaryId = targetIds[0];
         const primaryTbl = tables.find((t) => t.id === primaryId);
         const primaryOcc = getTableOccupancy(primaryId, primaryTbl?.capacity ?? 0);
-        if (!isMultiJoinTarget && primaryOcc.isVacant && partyPax > primaryOcc.groupCapacity) {
-            const label = primaryTbl?.name || `Table ${primaryId}`;
-            const combo = primaryTbl
-                ? findSuggestedJoinCombo(primaryTbl, partyPax, vacantTables, currentLayout?.floors ?? [])
-                : null;
-            toast.info(`${label} seats ${primaryOcc.groupCapacity} — join neighboring tables for ${partyPax} guests.`);
-            setAssignTableToken(token);
-            setModalSelectedTableIds(combo ? combo.tableIds : [primaryId]);
-            setModalTableFilter("vacant");
-            setModalTableSearch("");
+        if (!isMultiJoinTarget && primaryOcc.isVacant && partyPax > primaryOcc.groupCapacity && !allowExtraChairs) {
+            const isGroup = primaryOcc.groupTableIds.length > 1;
+            const grpName = isGroup
+                ? primaryOcc.groupTableIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
+                : (primaryTbl?.name || `Table ${primaryId}`);
+            const isBooth = !isGroup && getTableShape(primaryId) === "booth";
+            setExtraChairConfirm({
+                token,
+                tableIds: primaryOcc.groupTableIds,
+                tableName: grpName,
+                baseCapacity: primaryOcc.groupCapacity,
+                partyPax,
+                isBooth,
+                preJoinedGroup: isGroup
+                    ? (preJoinedGroup ?? preJoinedGroups.find((g) => g.tableIds.includes(primaryId)) ?? null)
+                    : null,
+            });
             return false;
         }
         const wasSharedBefore = !isMultiJoinTarget && primaryOcc.tokens.length > 0;
@@ -1412,7 +1576,7 @@ export default function DineTableGrid({
         }
     };
 
-    const handleQuickWalkInSubmit = async (payload: QuickWalkInPayload) => {
+    const handleQuickWalkInSubmit = async (payload: QuickWalkInPayload, allowExtraChairs = false) => {
         if (isReadOnly || isPaused || isSubmittingWalkIn) return;
         setWalkInError(null);
         const requestedIds = Array.from(
@@ -1441,11 +1605,29 @@ export default function DineTableGrid({
             const targetTbl = tables.find(t => t.id === targetId);
             const occ = getTableOccupancy(targetId, targetTbl?.capacity ?? 0);
             const tblName = targetTbl?.name || `Table ${targetId}`;
-            const availSeats = occ.isVacant ? occ.groupCapacity : occ.spareSeats;
-            if ((!occ.isVacant && occ.spareSeats < payload.pax) || payload.pax > availSeats) {
-                const msg = `${tblName} only has ${availSeats} seat${availSeats === 1 ? "" : "s"} available (needs ${payload.pax}). Join neighboring tables first.`;
+            if (!occ.isVacant && payload.pax > occ.spareSeats) {
+                const msg = `${tblName} only has ${occ.spareSeats} spare seat${occ.spareSeats === 1 ? "" : "s"} left (needs ${payload.pax}). Join neighboring tables first.`;
                 setWalkInError(msg);
                 toast.error(msg);
+                return;
+            }
+            if (occ.isVacant && payload.pax > occ.groupCapacity && !allowExtraChairs) {
+                const isGroup = occ.groupTableIds.length > 1;
+                const grpName = isGroup
+                    ? occ.groupTableIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
+                    : tblName;
+                setExtraChairConfirm({
+                    token: null,
+                    walkInPayload: payload,
+                    tableIds: occ.groupTableIds,
+                    tableName: grpName,
+                    baseCapacity: occ.groupCapacity,
+                    partyPax: payload.pax,
+                    isBooth: !isGroup && getTableShape(targetId) === "booth",
+                    preJoinedGroup: isGroup
+                        ? preJoinedGroups.find((g) => g.tableIds.includes(targetId)) ?? null
+                        : null,
+                });
                 return;
             }
         } else if (requestedIds.length > 1) {
@@ -1457,10 +1639,18 @@ export default function DineTableGrid({
                 return;
             }
             const combinedCap = requestedIds.reduce((sum, id) => sum + (tables.find(t => t.id === id)?.capacity ?? 0), 0);
-            if (payload.pax > combinedCap) {
-                const msg = `Selected joined tables only seat ${combinedCap} (needs ${payload.pax}).`;
-                setWalkInError(msg);
-                toast.error(msg);
+            if (payload.pax > combinedCap && !allowExtraChairs) {
+                const grpName = requestedIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ");
+                setExtraChairConfirm({
+                    token: null,
+                    walkInPayload: payload,
+                    tableIds: requestedIds,
+                    tableName: grpName,
+                    baseCapacity: combinedCap,
+                    partyPax: payload.pax,
+                    isBooth: false,
+                    preJoinedGroup: null,
+                });
                 return;
             }
         }
@@ -1571,6 +1761,10 @@ export default function DineTableGrid({
                 canEditLayout={canEditLayout}
                 groupTableIds={occ.groupTableIds}
                 floors={currentLayout?.floors ?? []}
+                tableShape={getTableShape(tbl.id)}
+                extraChairs={occ.extraChairs}
+                isBenchFull={occ.isBenchFull}
+                onToggleBenchFull={handleToggleBenchFull}
                 sectionDisplayName={floorObj?.name}
                 onGiveBill={(id) => void handleAdvanceTableStatus(id, "check_dropped")}
                 onSeatMatch={async (tableId, waitingTokenId) => {
@@ -1707,6 +1901,8 @@ export default function DineTableGrid({
                     skippedTokens={skippedTokens}
                     onRecall={onRecall}
                     blockedTableIds={new Set(enhancedTables.filter((table) => table.status === "held" || table.status === "blocked").map((table) => table.id))}
+                    benchFullTableIds={benchFullTableIds}
+                    onToggleBenchFull={handleToggleBenchFull}
                     recommendedTableIds={new Set(vacantTables.filter((table) => matcher.getMatchForTable(table.id)).map((table) => table.id))}
                     selectedSection={section}
                     onSelectSection={setSelectedSection}
@@ -3649,13 +3845,18 @@ export default function DineTableGrid({
                                     if (selectedTables.length > 1) return occ.isVacant;
                                     return occ.isVacant || occ.spareSeats >= partyPax;
                                 });
+                                const isAllVacantSel = selectedTables.length > 0 && selectedTables.every(t => getTableOccupancy(t.id, t.capacity).isVacant);
                                 const effectiveSingleAvail = singleOcc ? (singleOcc.isVacant ? singleOcc.groupCapacity : singleOcc.spareSeats) : totalChairs;
+                                const effectiveGroupCap = isSingleSel && singleOcc ? singleOcc.groupCapacity : totalChairs;
+                                const extraNeeded = isAllVacantSel ? Math.max(0, partyPax - effectiveGroupCap) : 0;
+                                const needsExtraChairs = isAllVacantSel && extraNeeded > 0;
+                                const singleIsBooth = isSingleSel && singleOcc && singleOcc.groupTableIds.length === 1 && getTableShape(selectedTables[0].id) === "booth";
                                 const canConfirmUnified =
                                     selectedTables.length > 0 &&
                                     !isReadOnly &&
                                     !isPaused &&
                                     allSelectedAvailable &&
-                                    (isSingleSel ? effectiveSingleAvail >= partyPax : fits);
+                                    (isAllVacantSel ? true : isSingleSel ? effectiveSingleAvail >= partyPax : fits);
                                 return (
                             <div className="pt-3.5 mt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2.5 flex-wrap">
                                 <div className="text-xs text-slate-500 dark:text-slate-400">
@@ -3665,25 +3866,22 @@ export default function DineTableGrid({
                                         <span className="text-rose-600 dark:text-rose-400 font-bold">
                                             Selected table status changed and is no longer available
                                         </span>
+                                    ) : needsExtraChairs ? (
+                                        <span className="text-amber-700 dark:text-amber-300 font-bold">
+                                            {singleIsBooth
+                                                ? `Tight booth seating: ${partyPax}p on ${effectiveGroupCap}p booth (+${extraNeeded} flex)`
+                                                : `+${extraNeeded} extra chair${extraNeeded === 1 ? "" : "s"} needed (${effectiveGroupCap} → ${partyPax} seats) — or join another table`}
+                                        </span>
                                     ) : isMerged ? (
-                                        <span className={`font-bold flex items-center gap-1 ${fits ? "text-indigo-600 dark:text-indigo-400" : "text-amber-600 dark:text-amber-400"}`}>
+                                        <span className="font-bold flex items-center gap-1 text-indigo-600 dark:text-indigo-400">
                                             <Link2 size={13} />
-                                            {fits
-                                                ? `Joining ${selectedTables.length} tables (${totalChairs}p) for Party #${prefix}${assignTableToken.token_number}`
-                                                : `Select ${partyPax - totalChairs} more seat(s) to join for ${partyPax}p`}
+                                            {`Joining ${selectedTables.length} tables (${totalChairs}p) for Party #${prefix}${assignTableToken.token_number}`}
                                         </span>
                                     ) : (() => {
                                         if (singleOcc && !singleOcc.isVacant) {
                                             return (
                                                 <span className="text-teal-700 dark:text-teal-300 font-bold flex items-center gap-1">
                                                     🤝 Seating party at shared {selectedTables[0].name || `Table ${selectedTables[0].id}`} ({partyPax}p · {singleOcc.spareSeats} left)
-                                                </span>
-                                            );
-                                        }
-                                        if (!fits) {
-                                            return (
-                                                <span className="text-amber-700 dark:text-amber-300 font-bold">
-                                                    {selectedTables[0].name || `Table ${selectedTables[0].id}`} ({totalChairs}p) is too small for {partyPax}p — join another table
                                                 </span>
                                             );
                                         }
@@ -3706,7 +3904,9 @@ export default function DineTableGrid({
                                         type="button"
                                         onClick={handleConfirmUnifiedSeating}
                                         disabled={!canConfirmUnified || isSubmittingSeating}
-                                        className="px-5 py-2.5 text-xs font-bold text-white bg-[#513BFA] hover:bg-[#432EE0] disabled:opacity-55 disabled:cursor-not-allowed rounded-xl shadow-[0_4px_14px_rgba(81,59,250,0.24)] transition-all flex items-center gap-2 cursor-pointer"
+                                        className={`px-5 py-2.5 text-xs font-bold text-white disabled:opacity-55 disabled:cursor-not-allowed rounded-xl shadow-[0_4px_14px_rgba(81,59,250,0.24)] transition-all flex items-center gap-2 cursor-pointer ${
+                                            needsExtraChairs ? "bg-amber-600 hover:bg-amber-700" : "bg-[#513BFA] hover:bg-[#432EE0]"
+                                        }`}
                                     >
                                         {isSubmittingSeating ? (
                                             <>
@@ -3723,11 +3923,15 @@ export default function DineTableGrid({
                                                             ? "Selection Unavailable"
                                                             : !canConfirmUnified
                                                                 ? `Need ${Math.max(1, partyPax - effectiveSingleAvail)} More Seats`
-                                                                : isMerged
-                                                                    ? `Confirm Join & Seat (${totalChairs} Seats)`
-                                                                    : singleOcc && !singleOcc.isVacant
-                                                                        ? `Seat at ${selectedTables[0].name || `Table ${selectedTables[0].id}`} (Shared • ${partyPax}p)`
-                                                                        : `Seat at ${selectedTables[0].name || `Table ${selectedTables[0].id}`} (${totalChairs}p)`}
+                                                                : needsExtraChairs
+                                                                    ? singleIsBooth
+                                                                        ? `Seat ${partyPax} on Booth (+${extraNeeded} Flex)`
+                                                                        : `Add +${extraNeeded} Chair${extraNeeded === 1 ? "" : "s"} & Seat`
+                                                                    : isMerged
+                                                                        ? `Confirm Join & Seat (${totalChairs} Seats)`
+                                                                        : singleOcc && !singleOcc.isVacant
+                                                                            ? `Seat at ${selectedTables[0].name || `Table ${selectedTables[0].id}`} (Shared • ${partyPax}p)`
+                                                                            : `Seat at ${selectedTables[0].name || `Table ${selectedTables[0].id}`} (${totalChairs}p)`}
                                                 </span>
                                             </>
                                         )}
@@ -4150,58 +4354,93 @@ export default function DineTableGrid({
                                                             : null;
                                                         const joinComboCapacity = rawCombo?.totalCapacity ?? 0;
 
-                                                        if (!isFit && !isSharingTarget && joinComboIds && joinComboIds.length >= 2) {
-                                                            const comboLabel = joinComboIds
-                                                                .map((id) => tables.find((t) => t.id === id)?.name?.replace(/^table\s+/i, "T") || `T${id}`)
-                                                                .join(" + ");
+                                                        if (!isFit && !isSharingTarget && canSeatTargetTable) {
+                                                            const extraNeeded = tokenPax - effectiveCapacity;
+                                                            const targetIsBooth = !targetPreJoinedGroup && getTableShape(liveTargetTable.id) === "booth";
+                                                            const targetIdsForConfirm = targetPreJoinedGroup ? targetPreJoinedGroup.tableIds : [liveTargetTable.id];
+                                                            const targetLabelForConfirm = targetPreJoinedGroup
+                                                                ? targetPreJoinedGroup.tableIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
+                                                                : (liveTargetTable.name || `Table ${liveTargetTable.id}`);
+                                                            const hasJoinCombo = Boolean(joinComboIds && joinComboIds.length >= 2);
+                                                            const comboLabel = hasJoinCombo
+                                                                ? joinComboIds!
+                                                                    .map((id) => tables.find((t) => t.id === id)?.name?.replace(/^table\s+/i, "T") || `T${id}`)
+                                                                    .join(" + ")
+                                                                : "";
                                                             return (
-                                                                <div className="flex items-center gap-1.5 shrink-0">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={async () => {
-                                                                            const joined = await handleSeatWaitingToken(token, joinComboIds[0], {
-                                                                                groupId: `merge_${joinComboIds.join("_")}`,
-                                                                                tableIds: joinComboIds,
-                                                                                tables: [],
-                                                                                totalCapacity: joinComboCapacity,
-                                                                                floorId: "",
-                                                                            });
-                                                                            if (joined) {
-                                                                                setAssigningTargetTable(null);
-                                                                                setAssignModalSearch("");
-                                                                            }
-                                                                        }}
-                                                                        disabled={isBeingSeated || isReadOnly || isPaused || !canSeatTargetTable}
-                                                                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer shrink-0 disabled:opacity-45"
-                                                                    >
-                                                                        {isBeingSeated ? (
-                                                                            <>
-                                                                                <Loader2 size={13} className="animate-spin" />
-                                                                                <span>Joining...</span>
-                                                                            </>
-                                                                        ) : (
-                                                                            <>
-                                                                                <Link2 size={13} />
-                                                                                <span>Join {comboLabel} & Seat ({joinComboCapacity}p)</span>
-                                                                            </>
-                                                                        )}
-                                                                    </button>
+                                                                <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => {
-                                                                            setAssigningTargetTable(null);
-                                                                            setAssignModalSearch("");
-                                                                            setAssignTableToken(token);
-                                                                            setModalSelectedTableIds(joinComboIds);
-                                                                            setModalTableFilter("vacant");
-                                                                            setModalTableSearch("");
+                                                                            setExtraChairConfirm({
+                                                                                token,
+                                                                                tableIds: targetIdsForConfirm,
+                                                                                tableName: targetLabelForConfirm,
+                                                                                baseCapacity: effectiveCapacity,
+                                                                                partyPax: tokenPax,
+                                                                                isBooth: targetIsBooth,
+                                                                                preJoinedGroup: targetPreJoinedGroup,
+                                                                            });
                                                                         }}
-                                                                        disabled={isBeingSeated || isReadOnly || isPaused || !canSeatTargetTable}
-                                                                        title="Customize which neighboring tables to join"
-                                                                        className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-bold text-xs cursor-pointer shrink-0 disabled:opacity-45"
+                                                                        disabled={isBeingSeated || isReadOnly || isPaused}
+                                                                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer shrink-0 disabled:opacity-45"
                                                                     >
-                                                                        Pick
+                                                                        <span>
+                                                                            {targetIsBooth
+                                                                                ? `+${extraNeeded} Flex`
+                                                                                : `+${extraNeeded} Chair${extraNeeded === 1 ? "" : "s"}`}
+                                                                        </span>
                                                                     </button>
+                                                                    {hasJoinCombo && joinComboIds && (
+                                                                        <>
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={async () => {
+                                                                                    const joined = await handleSeatWaitingToken(token, joinComboIds[0], {
+                                                                                        groupId: `merge_${joinComboIds.join("_")}`,
+                                                                                        tableIds: joinComboIds,
+                                                                                        tables: [],
+                                                                                        totalCapacity: joinComboCapacity,
+                                                                                        floorId: "",
+                                                                                    });
+                                                                                    if (joined) {
+                                                                                        setAssigningTargetTable(null);
+                                                                                        setAssignModalSearch("");
+                                                                                    }
+                                                                                }}
+                                                                                disabled={isBeingSeated || isReadOnly || isPaused}
+                                                                                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer shrink-0 disabled:opacity-45"
+                                                                            >
+                                                                                {isBeingSeated ? (
+                                                                                    <>
+                                                                                        <Loader2 size={13} className="animate-spin" />
+                                                                                        <span>Joining...</span>
+                                                                                    </>
+                                                                                ) : (
+                                                                                    <>
+                                                                                        <Link2 size={13} />
+                                                                                        <span>Join {comboLabel} ({joinComboCapacity}p)</span>
+                                                                                    </>
+                                                                                )}
+                                                                            </button>
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => {
+                                                                                    setAssigningTargetTable(null);
+                                                                                    setAssignModalSearch("");
+                                                                                    setAssignTableToken(token);
+                                                                                    setModalSelectedTableIds(joinComboIds);
+                                                                                    setModalTableFilter("vacant");
+                                                                                    setModalTableSearch("");
+                                                                                }}
+                                                                                disabled={isBeingSeated || isReadOnly || isPaused}
+                                                                                title="Customize which neighboring tables to join"
+                                                                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-bold text-xs cursor-pointer shrink-0 disabled:opacity-45"
+                                                                            >
+                                                                                Pick
+                                                                            </button>
+                                                                        </>
+                                                                    )}
                                                                 </div>
                                                             );
                                                         }
@@ -4306,6 +4545,206 @@ export default function DineTableGrid({
                 </ModalPortal>
                 );
             })()}
+            {/* ========================================================================= */}
+            {/* EXTRA CHAIRS / TIGHT BOOTH CONFIRMATION POPUP (Idea 1 — Fullscreen-safe)  */}
+            {/* ========================================================================= */}
+            {extraChairConfirm && (() => {
+                const { token, walkInPayload, tableIds, tableName, baseCapacity, partyPax, isBooth, preJoinedGroup } = extraChairConfirm;
+                const extra = Math.max(1, partyPax - baseCapacity);
+                const anchorTbl = tables.find((t) => t.id === tableIds[0]);
+                const candidateVacant = vacantTables.filter((vt) => !tableIds.includes(vt.id));
+                const joinCombo = anchorTbl
+                    ? findSuggestedJoinCombo(
+                          { ...anchorTbl, capacity: baseCapacity },
+                          partyPax,
+                          candidateVacant,
+                          currentLayout?.floors ?? []
+                      )
+                    : null;
+                const joinComboIds = joinCombo
+                    ? Array.from(new Set([...tableIds, ...joinCombo.tableIds.slice(1)]))
+                    : null;
+                const joinComboLabel = joinComboIds
+                    ? joinComboIds.map((id) => tables.find((t) => t.id === id)?.name?.replace(/^table\s+/i, "T") || `T${id}`).join(" + ")
+                    : "";
+                const recommendJoin = Boolean(joinComboIds && joinComboIds.length >= 2 && (extra >= 4 || extra > baseCapacity));
+                const partyLabel = token
+                    ? `Party #${prefix}${token.token_number}${token.customer_name ? ` (${token.customer_name})` : ""}`
+                    : `Walk-in party${walkInPayload?.customerName ? ` (${walkInPayload.customerName})` : ""}`;
+
+                const handleConfirmAddChairs = async () => {
+                    if (isConfirmingExtraChairs) return;
+                    setIsConfirmingExtraChairs(true);
+                    try {
+                        if (walkInPayload) {
+                            setExtraChairConfirm(null);
+                            await handleQuickWalkInSubmit(walkInPayload, true);
+                        } else if (token) {
+                            const ok = await handleSeatWaitingToken(
+                                token,
+                                tableIds[0],
+                                preJoinedGroup ?? (tableIds.length > 1
+                                    ? { groupId: `merge_${tableIds.join("_")}`, tableIds, tables: [], totalCapacity: baseCapacity, floorId: "" }
+                                    : null),
+                                true
+                            );
+                            if (ok) {
+                                setExtraChairConfirm(null);
+                                setAssigningTargetTable(null);
+                                setAssignModalSearch("");
+                                setAssignTableToken(null);
+                                setModalSelectedTableIds([]);
+                            }
+                        }
+                    } finally {
+                        setIsConfirmingExtraChairs(false);
+                    }
+                };
+
+                const handleChooseJoinInstead = async () => {
+                    if (isConfirmingExtraChairs) return;
+                    setExtraChairConfirm(null);
+                    if (walkInPayload && joinComboIds && joinComboIds.length >= 2) {
+                        await handleQuickWalkInSubmit({ ...walkInPayload, immediateTableId: joinComboIds[0], immediateTableIds: joinComboIds }, false);
+                    } else if (token) {
+                        setAssigningTargetTable(null);
+                        setAssignModalSearch("");
+                        setIsWalkInModalOpen(false);
+                        setAssignTableToken(token);
+                        setModalSelectedTableIds(joinComboIds && joinComboIds.length >= 2 ? joinComboIds : tableIds);
+                        setModalTableFilter("vacant");
+                        setModalTableSearch("");
+                    } else if (tableIds[0] != null) {
+                        setIsWalkInModalOpen(false);
+                        setJoinTargetTable({ token: null, currentTableId: tableIds[0], currentTableName: tableName });
+                        const sortedNeighbors = getSortedNeighborCandidates(tableIds[0], vacantTables, currentLayout?.floors ?? []);
+                        setSelectedJoinTableId(sortedNeighbors[0]?.id ?? null);
+                    }
+                };
+
+                return (
+                    <ModalPortal>
+                        <div
+                            className="fixed inset-0 z-[100001] flex items-center justify-center p-4 bg-[#151B35]/65 dark:bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+                            onClick={() => { if (!isConfirmingExtraChairs) setExtraChairConfirm(null); }}
+                        >
+                            <div
+                                role="dialog"
+                                aria-modal="true"
+                                aria-labelledby="extra-chair-title"
+                                className="bg-white dark:bg-slate-900 rounded-3xl border border-[#E6E4F8] dark:border-slate-700 max-w-md w-full p-6 shadow-[0_25px_50px_-12px_rgba(21,27,53,0.35)] animate-in zoom-in-95 duration-150"
+                                onClick={(e) => e.stopPropagation()}
+                            >
+                                <div className="flex items-start justify-between gap-3 mb-4">
+                                    <div className="flex items-start gap-3">
+                                        <div className="w-10 h-10 rounded-2xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                                            <Users size={20} />
+                                        </div>
+                                        <div>
+                                            <h3 id="extra-chair-title" className="text-base font-extrabold text-[#151B35] dark:text-white">
+                                                {isBooth
+                                                    ? `Tight Booth Seating — ${tableName}`
+                                                    : `Extra Chairs Required — ${tableName}`}
+                                            </h3>
+                                            <p className="text-xs text-[#71809F] dark:text-slate-400 mt-0.5 leading-relaxed">
+                                                {isBooth
+                                                    ? `${tableName} normally seats ${baseCapacity} — ${partyLabel} has ${partyPax} guests (tight / kids OK).`
+                                                    : `${tableName} has ${baseCapacity} seats, but ${partyLabel} has ${partyPax} guests.`}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        aria-label="Close popup"
+                                        disabled={isConfirmingExtraChairs}
+                                        onClick={() => setExtraChairConfirm(null)}
+                                        className="text-[#71809F] hover:text-[#151B35] dark:text-slate-400 dark:hover:text-white p-1.5 rounded-xl hover:bg-[#F0EEFF] dark:hover:bg-slate-800 cursor-pointer disabled:opacity-45"
+                                    >
+                                        <X size={16} />
+                                    </button>
+                                </div>
+
+                                <div className="mb-5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 px-4 py-3 space-y-1">
+                                    <p className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                                        {isBooth
+                                            ? `+${extra} flex guest${extra === 1 ? "" : "s"} on bench (${baseCapacity} → ${partyPax} seats)`
+                                            : `+${extra} extra chair${extra === 1 ? "" : "s"} will be added (${baseCapacity} → ${partyPax} seats)`}
+                                    </p>
+                                    <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                        Automatically resets back to {baseCapacity} seats when this table is freed.
+                                    </p>
+                                </div>
+
+                                <div className="flex flex-col gap-2">
+                                    {recommendJoin ? (
+                                        <>
+                                            <button
+                                                type="button"
+                                                disabled={isConfirmingExtraChairs}
+                                                onClick={() => void handleChooseJoinInstead()}
+                                                className="w-full py-2.5 px-4 rounded-xl bg-[#513BFA] hover:bg-[#432EE0] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                                            >
+                                                <Link2 size={14} />
+                                                <span>Join {joinComboLabel} (Recommended · {joinCombo?.totalCapacity}p)</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={isConfirmingExtraChairs}
+                                                onClick={() => void handleConfirmAddChairs()}
+                                                className="w-full py-2.5 px-4 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/50 text-amber-900 dark:text-amber-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                            >
+                                                {isConfirmingExtraChairs ? (
+                                                    <><Loader2 size={13} className="animate-spin" /><span>Seating...</span></>
+                                                ) : (
+                                                    <span>{isBooth ? `Seat ${partyPax} on Booth Anyway` : `Add ${extra} Chair${extra === 1 ? "" : "s"} & Seat`}</span>
+                                                )}
+                                            </button>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <button
+                                                type="button"
+                                                disabled={isConfirmingExtraChairs}
+                                                onClick={() => void handleConfirmAddChairs()}
+                                                className="w-full py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                                            >
+                                                {isConfirmingExtraChairs ? (
+                                                    <><Loader2 size={13} className="animate-spin" /><span>Seating...</span></>
+                                                ) : (
+                                                    <>
+                                                        <Check size={14} strokeWidth={2.5} />
+                                                        <span>{isBooth ? `Seat ${partyPax} on Booth` : `Add ${extra} Chair${extra === 1 ? "" : "s"} & Seat`}</span>
+                                                    </>
+                                                )}
+                                            </button>
+                                            {joinComboIds && joinComboIds.length >= 2 && (
+                                                <button
+                                                    type="button"
+                                                    disabled={isConfirmingExtraChairs}
+                                                    onClick={() => void handleChooseJoinInstead()}
+                                                    className="w-full py-2.5 px-4 rounded-xl border border-[#DDD8FB] dark:border-[#513BFA]/40 bg-[#F0EEFF] hover:bg-[#E5E0FF] dark:bg-[#513BFA]/20 dark:hover:bg-[#513BFA]/30 text-[#513BFA] dark:text-[#C4B5FD] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                                >
+                                                    <Link2 size={14} />
+                                                    <span>Join Neighboring Table ({joinComboLabel} · {joinCombo?.totalCapacity}p)</span>
+                                                </button>
+                                            )}
+                                        </>
+                                    )}
+                                    <button
+                                        type="button"
+                                        disabled={isConfirmingExtraChairs}
+                                        onClick={() => setExtraChairConfirm(null)}
+                                        className="w-full py-1.5 text-xs font-semibold text-[#71809F] hover:text-[#151B35] dark:text-slate-400 dark:hover:text-white cursor-pointer disabled:opacity-50"
+                                    >
+                                        Cancel
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </ModalPortal>
+                );
+            })()}
+
             {/* ========================================================================= */}
             {/* DRAGGABLE CORNER-SNAPPING FLOATING ACTIONS (Walk-In & 2D/3D View Switcher) */}
             {/* ========================================================================= */}

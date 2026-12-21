@@ -79,7 +79,7 @@ function generateDefaultTables(count: number, defaultCapacity = 4, floorId = "gr
             name: `Table ${id}`,
             capacity: cap,
             section: floorId,
-            shape: cap <= 2 ? "round" : cap >= 8 ? "banquet" : cap >= 6 ? "booth" : "square",
+            shape: cap <= 2 ? "round" : cap >= 6 ? "booth" : "square",
         };
     });
 }
@@ -292,7 +292,7 @@ export default function QueuesPage({ params }: PageProps) {
                     name: `Table ${tableId}`,
                     capacity: defaultCap,
                     section: assignedFloorId,
-                    shape: defaultCap <= 2 ? "round" : defaultCap >= 8 ? "banquet" : defaultCap >= 6 ? "booth" : "square",
+                    shape: defaultCap <= 2 ? "round" : defaultCap >= 6 ? "booth" : "square",
                 });
             }
             setNewTables(prev => [...prev, ...added]);
@@ -429,7 +429,7 @@ export default function QueuesPage({ params }: PageProps) {
                     name: `Table ${nextId}`,
                     capacity,
                     section: targetFloor,
-                    shape: (capacity <= 2 ? "round" : capacity >= 8 ? "banquet" : capacity >= 6 ? "booth" : "square") as TableConfig["shape"],
+                    shape: (capacity <= 2 ? "round" : capacity >= 6 ? "booth" : "square") as TableConfig["shape"],
                 },
             ];
             setTableCountInput(String(next.length));
@@ -519,7 +519,7 @@ export default function QueuesPage({ params }: PageProps) {
                         name: t.name.trim() || `Table ${idx + 1}`,
                         capacity: cap,
                         section: t.section || floorsSetup[0]?.id || "ground",
-                        shape: t.shape || (cap <= 2 ? "round" : cap >= 8 ? "banquet" : cap >= 6 ? "booth" : "square"),
+                        shape: t.shape === "banquet" ? "square" : (t.shape || (cap <= 2 ? "round" : cap >= 6 ? "booth" : "square")),
                     };
                 });
 
@@ -1036,7 +1036,7 @@ export default function QueuesPage({ params }: PageProps) {
                                                                         prev.map((t) => ({
                                                                             ...t,
                                                                             capacity: cap,
-                                                                            shape: (cap <= 2 ? "round" : cap >= 8 ? "banquet" : cap >= 6 ? "booth" : "square") as TableConfig["shape"],
+                                                                            shape: (cap <= 2 ? "round" : cap >= 6 ? "booth" : "square") as TableConfig["shape"],
                                                                         }))
                                                                     );
                                                                 }}
@@ -1287,7 +1287,7 @@ export default function QueuesPage({ params }: PageProps) {
 
                                                                     <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-white/5">
                                                                         <select
-                                                                            value={tbl.shape || "square"}
+                                                                            value={tbl.shape === "banquet" ? "square" : (tbl.shape || "square")}
                                                                             onChange={(e) => updateTable(idx, { shape: e.target.value as TableConfig["shape"] })}
                                                                             title="Table / Booth Style"
                                                                             className="text-[10.5px] font-semibold bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-1.5 py-1 rounded-md border border-slate-200 dark:border-white/10 focus:outline-none focus:border-indigo-500 cursor-pointer"
@@ -1295,7 +1295,6 @@ export default function QueuesPage({ params }: PageProps) {
                                                                             <option value="square">Standard</option>
                                                                             <option value="round">Round</option>
                                                                             <option value="booth">Booth</option>
-                                                                            <option value="banquet">Banquet</option>
                                                                         </select>
 
                                                                         <div className="flex items-center gap-1">

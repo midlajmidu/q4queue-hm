@@ -43,6 +43,10 @@ export interface DineTableCardProps {
   canEditLayout?: boolean;
   groupTableIds?: number[];
   floors?: FloorRef[];
+  tableShape?: "square" | "round" | "booth" | "banquet";
+  extraChairs?: number;
+  isBenchFull?: boolean;
+  onToggleBenchFull?: (tableId: number) => void;
   onSeatMatch?: (tableId: number, waitingTokenId: string) => void;
   onSeatWalkIn?: (tableId: number) => void;
   onSeatParty?: (tableId: number) => void;
@@ -69,6 +73,10 @@ export default function DineTableCard({
   canEditLayout = true,
   groupTableIds,
   floors = [],
+  tableShape,
+  extraChairs = 0,
+  isBenchFull = false,
+  onToggleBenchFull,
   onSeatMatch,
   onSeatWalkIn,
   onSeatParty,
@@ -90,10 +98,11 @@ export default function DineTableCard({
   const isOccupied = tokens.length > 0;
   const primaryToken = tokens[0] || null;
   const seatedPax = table.seatedPax !== undefined ? table.seatedPax : tokens.reduce((sum, t) => sum + getTokenPax(t), 0);
-  const spareSeats = table.spareSeats !== undefined ? table.spareSeats : Math.max(0, table.capacity - seatedPax);
+  const spareSeats = isBenchFull ? 0 : (table.spareSeats !== undefined ? table.spareSeats : Math.max(0, table.capacity - seatedPax));
   const effectiveTableCapacity = Math.max(table.capacity, seatedPax + spareSeats);
   const isShared = tokens.length > 1;
-  const isPartiallyOccupied = seatedPax > 0 && spareSeats > 0;
+  const isPartiallyOccupied = !isBenchFull && seatedPax > 0 && spareSeats > 0;
+  const isBoothTable = (tableShape ?? table.shape) === "booth";
 
   // Joined/Merged Table info (derived from groupTableIds or mergedWithTableIds)
   const mergedPeers = groupTableIds && groupTableIds.length > 1
@@ -232,20 +241,51 @@ export default function DineTableCard({
                 {seatedPax}/{effectiveTableCapacity}p
               </span>
             )}
+            {isOccupied && extraChairs > 0 && (
+              <span
+                title={isBoothTable ? `${extraChairs} flex guest(s) on booth bench` : `${extraChairs} extra chair(s) added`}
+                className="inline-flex items-center gap-0.5 text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-amber-100/90 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 shrink-0"
+              >
+                {table.capacity}+{extraChairs}p
+              </span>
+            )}
+            {isOccupied && isBenchFull && (
+              <span className="inline-flex items-center gap-0.5 text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-amber-100/90 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 shrink-0">
+                <Lock size={8.5} /> Full
+              </span>
+            )}
           </div>
 
-          {status === "seated" && !isShared && primaryToken && onJoinTable && (
-            <button
-              type="button"
-              onClick={() => onJoinTable(primaryToken, table.id, tableName)}
-              disabled={seatDisabled}
-              title="Join another vacant table to this party"
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold text-slate-500 hover:text-[#513BFA] hover:bg-[#F0EEFF] dark:text-slate-400 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
-            >
-              <Link2 size={10} />
-              <span>Join</span>
-            </button>
-          )}
+          <div className="flex items-center gap-1 shrink-0">
+            {isOccupied && isBoothTable && onToggleBenchFull && (isPartiallyOccupied || isBenchFull) && !isReadOnly && (
+              <button
+                type="button"
+                onClick={() => onToggleBenchFull(table.id)}
+                disabled={isLoading || isReadOnly || isPaused}
+                title={isBenchFull ? "Reopen remaining bench seats for sharing" : "Mark booth full so no extra party is matched"}
+                className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                  isBenchFull
+                    ? "bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-950/80 dark:text-amber-300"
+                    : "text-slate-500 hover:text-amber-700 hover:bg-amber-50 dark:text-slate-400 dark:hover:bg-amber-950/60"
+                }`}
+              >
+                {isBenchFull ? <Unlock size={9} /> : <Lock size={9} />}
+                <span>{isBenchFull ? "Unlock" : "Full"}</span>
+              </button>
+            )}
+            {status === "seated" && !isShared && primaryToken && onJoinTable && (
+              <button
+                type="button"
+                onClick={() => onJoinTable(primaryToken, table.id, tableName)}
+                disabled={seatDisabled}
+                title="Join another vacant table to this party"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold text-slate-500 hover:text-[#513BFA] hover:bg-[#F0EEFF] dark:text-slate-400 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+              >
+                <Link2 size={10} />
+                <span>Join</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

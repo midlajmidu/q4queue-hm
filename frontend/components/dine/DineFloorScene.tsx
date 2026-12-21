@@ -102,24 +102,31 @@ import { getTableDimensions } from "./tableDimensions";
 interface ChairSlot {
   position: [number, number, number];
   rotation: number;
+  isExtra?: boolean;
 }
 
 export function getChairSlots(
   capacity: number,
   shape: FloorTable["shape"],
   tableW: number,
-  tableD: number
+  tableD: number,
+  seatedCount = 0
 ): ChairSlot[] {
-  if (capacity <= 0) return [];
+  const baseCap = Math.max(0, Math.floor(capacity));
+  const totalNeeded = Math.max(baseCap, Math.floor(seatedCount));
+  if (totalNeeded <= 0) return [];
+  // Cap rendered chair/avatar meshes safely for extreme overflow counts so walls/aisles stay clean
+  const renderTotal = Math.min(totalNeeded, Math.max(baseCap + 6, 16));
 
   if (shape === "round") {
     const r = tableW / 2 + 0.52;
-    return Array.from({ length: capacity }).map((_, i) => {
-      const angle = (i / Math.max(capacity, 1)) * Math.PI * 2;
+    return Array.from({ length: renderTotal }).map((_, i) => {
+      const angle = (i / Math.max(renderTotal, 1)) * Math.PI * 2;
       return {
         position: [Math.sin(angle) * r, 0, Math.cos(angle) * r],
         // Local +Z faces outward from backrest (-Z), so angle + Math.PI points every chair inward toward (0,0,0)
         rotation: angle + Math.PI,
+        isExtra: i >= baseCap,
       };
     });
   }
@@ -129,44 +136,94 @@ export function getChairSlots(
   const sideOffset = shape === "booth" ? tableD / 2 + 0.33 : tableD / 2 + 0.46;
   const endOffset = tableW / 2 + 0.46;
 
-  if (capacity === 1 && shape !== "booth") {
-    slots.push({ position: [0, 0, sideOffset], rotation: Math.PI });
+  // Elastic bench spacing for booths: evenly distribute ALL seated guests along the two benches inside tableW
+  if (shape === "booth") {
+    const perSideA = Math.ceil(renderTotal / 2);
+    const perSideB = Math.floor(renderTotal / 2);
+    const spacingA = tableW / (perSideA + 1);
+    const spacingB = tableW / (perSideB + 1);
+    for (let i = 0; i < perSideA; i++) {
+      slots.push({ position: [-tableW / 2 + spacingA * (i + 1), 0, sideOffset], rotation: Math.PI, isExtra: false });
+    }
+    for (let i = 0; i < perSideB; i++) {
+      slots.push({ position: [-tableW / 2 + spacingB * (i + 1), 0, -sideOffset], rotation: 0, isExtra: false });
+    }
     return slots;
   }
 
-  if (capacity <= 2 && shape !== "booth") {
-    slots.push({ position: [0, 0, sideOffset], rotation: Math.PI });
-    slots.push({ position: [0, 0, -sideOffset], rotation: 0 });
-    return slots;
-  }
+  // Standard / Square / Banquet tables
+  if (renderTotal <= baseCap) {
+    if (baseCap === 1) {
+      slots.push({ position: [0, 0, sideOffset], rotation: Math.PI, isExtra: false });
+      return slots;
+    }
+    if (baseCap === 2) {
+      slots.push({ position: [0, 0, sideOffset], rotation: Math.PI, isExtra: false });
+      slots.push({ position: [0, 0, -sideOffset], rotation: 0, isExtra: false });
+      return slots;
+    }
 
-  // Allocate side chairs evenly along the two long sides
-  const perSideA = shape === "booth" ? Math.ceil(capacity / 2) : Math.floor(capacity / 2);
-  const perSideB = shape === "booth" ? Math.floor(capacity / 2) : Math.floor(capacity / 2);
-  const spacingA = tableW / (perSideA + 1);
-  const spacingB = tableW / (perSideB + 1);
+    const perSideA = Math.floor(baseCap / 2);
+    const perSideB = Math.floor(baseCap / 2);
+    const spacingA = tableW / (perSideA + 1);
+    const spacingB = tableW / (perSideB + 1);
 
-  // Side 1 (+Z) faces -Z (inward)
-  for (let i = 0; i < perSideA; i++) {
-    const x = -tableW / 2 + spacingA * (i + 1);
-    slots.push({ position: [x, 0, sideOffset], rotation: Math.PI });
-  }
+    for (let i = 0; i < perSideA; i++) {
+      slots.push({ position: [-tableW / 2 + spacingA * (i + 1), 0, sideOffset], rotation: Math.PI, isExtra: false });
+    }
+    for (let i = 0; i < perSideB; i++) {
+      slots.push({ position: [-tableW / 2 + spacingB * (i + 1), 0, -sideOffset], rotation: 0, isExtra: false });
+    }
 
-  // Side 2 (-Z) faces +Z (inward)
-  for (let i = 0; i < perSideB; i++) {
-    const x = -tableW / 2 + spacingB * (i + 1);
-    slots.push({ position: [x, 0, -sideOffset], rotation: 0 });
-  }
-
-  // Remaining chairs on table ends (head and foot) for non-booth tables
-  if (shape !== "booth") {
-    const remaining = capacity - slots.length;
+    const remaining = baseCap - slots.length;
     if (remaining >= 1) {
-      slots.push({ position: [endOffset, 0, 0], rotation: -Math.PI / 2 });
+      slots.push({ position: [endOffset, 0, 0], rotation: -Math.PI / 2, isExtra: false });
     }
     if (remaining >= 2) {
-      slots.push({ position: [-endOffset, 0, 0], rotation: Math.PI / 2 });
+      slots.push({ position: [-endOffset, 0, 0], rotation: Math.PI / 2, isExtra: false });
     }
+    return slots;
+  }
+
+  // Overflow / Extra chairs pulled up dynamically:
+  // 1) Preserve base side/end chair counts, 2) fill any open ends first (+X, -X), 3) re-space sides for remaining extra chairs
+  const baseSideA = baseCap <= 2 ? 1 : Math.floor(baseCap / 2);
+  const baseSideB = baseCap === 1 ? 0 : baseCap === 2 ? 1 : Math.floor(baseCap / 2);
+  const baseEnds = Math.max(0, Math.min(2, baseCap - baseSideA - baseSideB));
+
+  let remainingExtra = renderTotal - baseCap;
+  const extraEnds = Math.min(remainingExtra, Math.max(0, 2 - baseEnds));
+  remainingExtra -= extraEnds;
+
+  const extraSideA = Math.ceil(remainingExtra / 2);
+  const extraSideB = Math.floor(remainingExtra / 2);
+
+  const totalSideA = baseSideA + extraSideA;
+  const totalSideB = baseSideB + extraSideB;
+  const spacingA = tableW / (totalSideA + 1);
+  const spacingB = tableW / (totalSideB + 1);
+
+  for (let i = 0; i < totalSideA; i++) {
+    slots.push({
+      position: [-tableW / 2 + spacingA * (i + 1), 0, sideOffset],
+      rotation: Math.PI,
+      isExtra: i >= baseSideA,
+    });
+  }
+  for (let i = 0; i < totalSideB; i++) {
+    slots.push({
+      position: [-tableW / 2 + spacingB * (i + 1), 0, -sideOffset],
+      rotation: 0,
+      isExtra: i >= baseSideB,
+    });
+  }
+
+  const totalEnds = baseEnds + extraEnds;
+  if (totalEnds >= 1) {
+    slots.push({ position: [endOffset, 0, 0], rotation: -Math.PI / 2, isExtra: baseEnds < 1 });
+  }
+  if (totalEnds >= 2) {
+    slots.push({ position: [-endOffset, 0, 0], rotation: Math.PI / 2, isExtra: baseEnds < 2 });
   }
 
   return slots;
@@ -216,22 +273,27 @@ function TableFurniture({
   seedPrefix?: string;
 }) {
   const invalidate = useThree(state => state.invalidate);
-  const matrices = useMemo(() => {
+  const { regularMatrices, extraMatrices } = useMemo(() => {
     const transform = new THREE.Object3D();
-    return slots.map(({ position, rotation }) => {
+    const regular: THREE.Matrix4[] = [];
+    const extra: THREE.Matrix4[] = [];
+    for (const { position, rotation, isExtra } of slots) {
       transform.position.set(...position);
       transform.rotation.y = rotation;
       transform.updateMatrix();
-      return transform.matrix.clone();
-    });
+      if (isExtra) extra.push(transform.matrix.clone());
+      else regular.push(transform.matrix.clone());
+    }
+    return { regularMatrices: regular, extraMatrices: extra };
   }, [slots]);
 
+  const extraColor = dimmed ? "#52463a" : "#f59e0b";
   const chairParts = isBooth || isSofa
     ? []
     : [
-        { at: [0, 0.45, 0], size: [0.52, 0.14, 0.52], color, kind: "seat" as const },
-        { at: [0, 0.78, -0.24], size: [0.5, 0.6, 0.13], color, kind: "back" as const },
-        { at: [0, 0.22, 0], size: [0.1, 0.44, 0.1], color: "#292531", kind: "leg" as const },
+        { at: [0, 0.45, 0], size: [0.52, 0.14, 0.52], color, extraTone: extraColor, kind: "seat" as const },
+        { at: [0, 0.78, -0.24], size: [0.5, 0.6, 0.13], color, extraTone: extraColor, kind: "back" as const },
+        { at: [0, 0.22, 0], size: [0.1, 0.44, 0.1], color: "#292531", extraTone: "#292531", kind: "leg" as const },
       ];
 
   const guestCount = Math.min(seated, slots.length);
@@ -243,15 +305,22 @@ function TableFurniture({
 
   return (
     <>
-      {chairParts.map(({ at, size, color: tone, kind }, index) => {
-        const count = slots.length;
-        if (!count) return null;
+      {chairParts.map(({ at, size, color: tone, extraTone, kind }, index) => {
         const offset = new THREE.Matrix4().makeTranslation(at[0], at[1], at[2]);
         if (kind === "back") offset.multiply(new THREE.Matrix4().makeRotationX(-0.13));
         return (
-          <FurnitureInstances key={`${kind}-${index}`} count={count} matrices={matrices} offset={offset} color={tone}>
-            <boxGeometry args={[size[0], size[1], size[2]]} />
-          </FurnitureInstances>
+          <React.Fragment key={`${kind}-${index}`}>
+            {regularMatrices.length > 0 && (
+              <FurnitureInstances count={regularMatrices.length} matrices={regularMatrices} offset={offset} color={tone}>
+                <boxGeometry args={[size[0], size[1], size[2]]} />
+              </FurnitureInstances>
+            )}
+            {extraMatrices.length > 0 && (
+              <FurnitureInstances count={extraMatrices.length} matrices={extraMatrices} offset={offset} color={extraTone}>
+                <boxGeometry args={[size[0], size[1], size[2]]} />
+              </FurnitureInstances>
+            )}
+          </React.Fragment>
         );
       })}
       {/* Diverse semi-realistic seated human diners keeping each party's group color on their outfit */}
@@ -476,7 +545,7 @@ const DineTable3D = React.memo(function DineTable3D({
   onUpdateTable?: (tableId: number, updates: Partial<FloorTable>) => void;
   onDeleteTable?: (tableId: number) => void;
 }) {
-  const { tableSeatedPax, seatColors, isVacant, isExtended, isLingering } = occupancy;
+  const { tableSeatedPax, tableExtraChairs, isBenchFull, seatColors, isVacant, isExtended, isLingering } = occupancy;
   const isOccupied = !isVacant;
   const pin = useRef<THREE.Group>(null);
   const rim = useRef<THREE.MeshBasicMaterial>(null);
@@ -549,7 +618,7 @@ const DineTable3D = React.memo(function DineTable3D({
     ? "#fb7185"
     : isLingering
     ? "#ef4444"
-    : isExtended
+    : isExtended || isBenchFull
     ? "#fb923c"
     : isOccupied
     ? "#6366f1"
@@ -606,8 +675,11 @@ const DineTable3D = React.memo(function DineTable3D({
     ? "#e6dac9"
     : "#64748b";
 
-  // Chair slots distributed around the dynamic table
-  const chairSlots = useMemo(() => getChairSlots(table.capacity, table.shape, tableW, tableD), [table.capacity, table.shape, tableW, tableD]);
+  // Chair slots distributed around the dynamic table (including extra chairs / elastic booth seats)
+  const chairSlots = useMemo(
+    () => getChairSlots(table.capacity, table.shape, tableW, tableD, tableSeatedPax),
+    [table.capacity, table.shape, tableW, tableD, tableSeatedPax]
+  );
 
   // Elevation lifted when actively dragging
   const elevatedY = isDraggingThis ? 0.28 : 0;
@@ -626,22 +698,24 @@ const DineTable3D = React.memo(function DineTable3D({
       onPointerOver={handlePointerOver}
       onPointerOut={handlePointerOut}
     >
-      {/* Floor glow ring / drag beacon */}
-      <mesh position={[0, isDraggingThis ? -elevatedY + 0.01 : 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry
-          args={[
-            Math.max(tableW, tableD) / 2 + 0.25,
-            Math.max(tableW, tableD) / 2 + (isDraggingThis ? 0.75 : isOccupied || isSelected ? 0.58 : 0.45),
-            28,
-          ]}
-        />
-        <meshBasicMaterial
-          ref={rim}
-          color={glowColor}
-          transparent
-          opacity={dimmed ? 0.08 : isSelected ? 0.55 : isOccupied ? 0.45 : isLingering ? 0.55 : recommended ? 0.35 : isVacant && !blocked ? 0.22 : 0.2}
-        />
-      </mesh>
+      {/* Drag beacon shown only while actively repositioning a table in Edit Layout */}
+      {isDraggingThis && (
+        <mesh position={[0, -elevatedY + 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry
+            args={[
+              Math.max(tableW, tableD) / 2 + 0.25,
+              Math.max(tableW, tableD) / 2 + 0.75,
+              28,
+            ]}
+          />
+          <meshBasicMaterial
+            ref={rim}
+            color={glowColor}
+            transparent
+            opacity={0.45}
+          />
+        </mesh>
+      )}
 
       {/* Table surface */}
       <mesh position={[0, tableY, 0]} castShadow receiveShadow>
@@ -714,10 +788,16 @@ const DineTable3D = React.memo(function DineTable3D({
       />
       {isOccupied && !isEditorMode && !dimmed && (
         <SceneLabel
-          text={`${tableSeatedPax}/${table.capacity}P`}
+          text={
+            tableExtraChairs > 0
+              ? `${tableSeatedPax}/${table.capacity}+${tableExtraChairs}P`
+              : isBenchFull
+              ? `${tableSeatedPax}/${table.capacity}P FULL`
+              : `${tableSeatedPax}/${table.capacity}P`
+          }
           position={[0, tableY + 0.048, labelShiftZ]}
           size={countLabelSize}
-          color="#fde68a"
+          color={tableExtraChairs > 0 ? "#fcd34d" : isBenchFull ? "#fdba74" : "#fde68a"}
           flat
         />
       )}

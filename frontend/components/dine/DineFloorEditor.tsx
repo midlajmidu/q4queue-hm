@@ -73,10 +73,9 @@ const TABLE_SHAPES: Array<{
   label: string;
   icon: React.ReactNode;
 }> = [
-  { shape: "square", label: "Square", icon: <Square size={12} /> },
-  { shape: "round", label: "Round", icon: <Circle size={12} /> },
+  { shape: "square", label: "Standard", icon: <Square size={12} /> },
   { shape: "booth", label: "Booth", icon: <Minus size={12} /> },
-  { shape: "banquet", label: "Banquet", icon: <Move size={12} /> },
+  { shape: "round", label: "Round", icon: <Circle size={12} /> },
 ];
 
 const THEME_OPTIONS = [
@@ -490,14 +489,14 @@ export default function DineFloorEditor({
                       <label className="text-xs text-zinc-400 font-semibold block mb-1">
                         Table Shape
                       </label>
-                      <div className="grid grid-cols-2 gap-1">
+                      <div className="grid grid-cols-3 gap-1">
                         {TABLE_SHAPES.map(({ shape, label, icon }) => (
                           <button
                             key={shape}
                             type="button"
                             onClick={() => setNewTableShape(shape)}
                             className={`flex items-center justify-center gap-1 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                              newTableShape === shape
+                              newTableShape === shape || (shape === "square" && newTableShape === "banquet")
                                 ? "bg-indigo-600 text-white font-semibold shadow-xs"
                                 : "bg-white/10 hover:bg-white/15 text-zinc-300"
                             }`}
@@ -845,7 +844,7 @@ export default function DineFloorEditor({
                             onClick={() => handleApplyPresetDimensions(selectedTable.id, 4.0, 1.55)}
                             className="py-1 px-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 text-zinc-300 font-semibold cursor-pointer text-center"
                           >
-                            Banquet (4.0×1.55m)
+                            Large (4.0×1.55m)
                           </button>
                         </div>
                       </div>
@@ -856,14 +855,14 @@ export default function DineFloorEditor({
                 {/* Shape Selector */}
                 <div>
                   <div className="text-xs text-zinc-400 font-semibold mb-1">Table Shape</div>
-                  <div className="grid grid-cols-2 gap-1">
+                  <div className="grid grid-cols-3 gap-1">
                     {TABLE_SHAPES.map(({ shape, label, icon }) => (
                       <button
                         key={shape}
                         type="button"
                         onClick={() => handleShapeChange(selectedTable.id, shape)}
                         className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                          selectedTable.shape === shape
+                          selectedTable.shape === shape || (shape === "square" && selectedTable.shape === "banquet")
                             ? "bg-indigo-600 text-white font-semibold shadow-xs"
                             : "bg-white/10 hover:bg-white/15 text-zinc-300"
                         }`}
