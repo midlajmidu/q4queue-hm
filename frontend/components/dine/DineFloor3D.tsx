@@ -360,7 +360,19 @@ export default function DineFloor3D({
         floors={floors} activeFloorId={activeFloor.id} onSwitch={setActiveFloorId}
         viewMode={viewMode} onToggleViewMode={() => setViewMode(viewMode === "avenue" ? "single_block" : "avenue")}
         isReadOnly={!canEdit} isEditorMode={isEditorMode}
-        onToggleEditor={() => { setSaveError(false); setEditorMode(false); }} isDirty={isDirty}
+        onToggleEditor={async () => {
+          setSaveError(false);
+          if (isDirty) {
+            try {
+              await saveLayout(layout);
+              onUpdate();
+            } catch {
+              setSaveError(true);
+              return;
+            }
+          }
+          setEditorMode(false);
+        }} isDirty={isDirty}
         isSaving={isSaving} onSave={handleSave} onAddFloor={addFloor}
         isFullscreen={isFullscreen} onToggleFullscreen={toggleFullscreen}
       /> : <div className="absolute inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 bg-slate-950/85 p-2 text-xs text-slate-100">

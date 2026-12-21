@@ -114,24 +114,24 @@ export function readLegacyFloorLayout(queueId: string): RestaurantLayout | null 
 
 function clearance(table: TableConfig) {
   const dims = getTableDimensions(table.capacity, table.shape ?? "square", table.width, table.depth);
-  return Math.hypot(dims.tableW, dims.tableD) / 2 + 0.85;
+  return Math.hypot(dims.tableW, dims.tableD) / 2 + 1.35;
 }
 
 function placeTable(floor: FloorLayout, table: FloorTable): FloorLayout {
   const radius = clearance(table);
-  const margin = radius + 1.4;
-  const width = Math.max(floor.room_width, margin * 2 + 1);
-  let depth = Math.max(floor.room_depth, margin * 2 + 3.8);
+  const margin = radius + 1.8;
+  const width = Math.max(floor.room_width, margin * 2 + 1.5);
+  let depth = Math.max(floor.room_depth, margin * 2 + 4.2);
   for (;;) {
-    for (let z = margin; z <= depth - radius - 3.8; z += 0.8) {
-      for (let x = margin; x <= width - margin; x += 0.8) {
+    for (let z = margin; z <= depth - radius - 4.2; z += 0.9) {
+      for (let x = margin; x <= width - margin; x += 0.9) {
         if (floor.tables.every(other => Math.hypot(other.x-x, other.z-z) >= radius + clearance(other)) &&
-            floor.decorations.every(item => Math.hypot(item.x-x,item.z-z) >= radius + 1.2)) {
+            floor.decorations.every(item => Math.hypot(item.x-x,item.z-z) >= radius + 1.4)) {
           return { ...floor, room_width: width, room_depth: depth, tables: [...floor.tables, { ...table, x, z }] };
         }
       }
     }
-    depth += Math.max(4.6, radius * 2);
+    depth += Math.max(5.8, radius * 2);
   }
 }
 
@@ -139,9 +139,9 @@ export function computeAutoLayout(tables: TableConfig[]) {
   const count = tables.length;
   const cols = Math.ceil(Math.sqrt(Math.max(count, 1)));
   const rows = Math.max(1, Math.ceil(count / cols));
-  const spacing = Math.max(4.6, ...tables.map(table => 2 * clearance(table)));
-  const roomWidth = Math.max(10, 9 + (cols - 1) * spacing);
-  const roomDepth = Math.max(10.8, 11 + (rows - 1) * spacing);
+  const spacing = Math.max(5.8, ...tables.map(table => 2 * clearance(table)));
+  const roomWidth = Math.max(12, 10.5 + (cols - 1) * spacing);
+  const roomDepth = Math.max(13, 12.5 + (rows - 1) * spacing);
   const laidOutTables: FloorTable[] = tables.map((t, i) => {
     const row = Math.floor(i / cols);
     const inRow = Math.min(cols, count - row * cols);
@@ -352,7 +352,62 @@ function scrubJoinRefs(floors: FloorLayout[], isolatedIds: Set<number>): FloorLa
   }));
 }
 
-export function reconcileTables(saved: RestaurantLayout, currentTables: TableConfig[]): RestaurantLayout {
+function normalizeTableConfigSnapshot(tables: TableConfig[]): string {
+  return JSON.stringify(
+    [...tables]
+      .sort((a, b) => a.id - b.id)
+      .map((t) => ({
+        id: t.id,
+        name: t.name,
+        capacity: t.capacity,
+        section: (t.section ?? "").trim(),
+        shape: t.shape === "banquet" ? "square" : (t.shape ?? null),
+        width: t.width ?? null,
+        depth: t.depth ?? null,
+        joinedWith: t.joinedWith ? [...t.joinedWith].sort((a, b) => a - b) : [],
+        joinedGroupId: t.joinedGroupId ?? null,
+      }))
+  );
+}
+
+function normalizeLayoutSnapshot(layout: RestaurantLayout | null | undefined): string {
+  if (!layout || !Array.isArray(layout.floors)) return "null";
+  return JSON.stringify({
+    viewMode: layout.viewMode || "single_block",
+    floors: layout.floors.map((f) => ({
+      id: f.id,
+      name: f.name,
+      theme: f.theme ?? "dark_modern",
+      room_width: Math.round((f.room_width ?? 0) * 1000) / 1000,
+      room_depth: Math.round((f.room_depth ?? 0) * 1000) / 1000,
+      hasEntranceCounter: f.hasEntranceCounter ?? true,
+      walls: f.walls ?? [],
+      decorations: f.decorations ?? [],
+      tables: [...(f.tables ?? [])]
+        .sort((a, b) => a.id - b.id)
+        .map((t) => ({
+          id: t.id,
+          name: t.name,
+          capacity: t.capacity,
+          section: (t.section ?? "").trim(),
+          x: Math.round((t.x ?? 0) * 1000) / 1000,
+          z: Math.round((t.z ?? 0) * 1000) / 1000,
+          rotation: Math.round((t.rotation ?? 0) * 1000) / 1000,
+          shape: t.shape === "banquet" ? "square" : (t.shape ?? "square"),
+          width: t.width ?? null,
+          depth: t.depth ?? null,
+          joinedWith: t.joinedWith ? [...t.joinedWith].sort((a, b) => a - b) : [],
+          joinedGroupId: t.joinedGroupId ?? null,
+        })),
+    })),
+  });
+}
+
+export function reconcileTables(
+  saved: RestaurantLayout,
+  currentTables: TableConfig[],
+  options?: { allowLegacyCompact?: boolean }
+): RestaurantLayout {
     const configs = new Map(currentTables.map((table) => [table.id, table]));
     const isGroundAlias = (v: string) => v === "" || v === "ground" || v === "main dining" || v === "ground floor";
     const norm = (v?: string | null) => (v && v.trim() ? v.trim().toLowerCase() : "main dining");
@@ -364,7 +419,8 @@ export function reconcileTables(saved: RestaurantLayout, currentTables: TableCon
       }
     }
 
-    const floors: FloorLayout[] = saved.floors.map(compactLegacyFloor).map((floor) => {
+    const baseFloors = options?.allowLegacyCompact ? saved.floors.map(compactLegacyFloor) : saved.floors;
+    const floors: FloorLayout[] = baseFloors.map((floor) => {
       const fId = floor.id.toLowerCase();
       const fName = floor.name.toLowerCase();
       return {
@@ -448,42 +504,68 @@ export function useFloorLayout(queueId: string, plainTables: TableConfig[], shar
   const [isSaving, setIsSaving] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
 
-  // Snapshot objects can be recreated on every token event. Compare their layout data.
+  // Snapshot objects can be recreated on every token event. Compare only layout-relevant data.
   const savedFromSnapshot = useRef<string | null>(null);
-  const snapshot = JSON.stringify(sharedLayout ?? null);
-  const tableSnapshot = JSON.stringify(plainTables);
+  const lastQueueIdRef = useRef<string>(queueId);
+  const layoutSnapshot = normalizeLayoutSnapshot(sharedLayout);
+  const tableSnapshot = normalizeTableConfigSnapshot(plainTables);
+  const snapshotPayload = JSON.stringify(sharedLayout ?? null);
+  const tablePayload = JSON.stringify(plainTables);
   useEffect(() => {
+    if (lastQueueIdRef.current !== queueId) {
+      lastQueueIdRef.current = queueId;
+      savedFromSnapshot.current = null;
+    }
     if (isDirty) return;
-    const currentTables = JSON.parse(tableSnapshot) as TableConfig[];
-    let saved = JSON.parse(snapshot) as RestaurantLayout | null;
-    if (savedFromSnapshot.current === snapshot + tableSnapshot) return;
-    savedFromSnapshot.current = null;
-    if (saved) { try { localStorage.removeItem(`floor_layout_${queueId}`); } catch {} }
-    saved ??= readLegacyFloorLayout(queueId);
+    const incomingSig = `${layoutSnapshot}::${tableSnapshot}`;
+    if (savedFromSnapshot.current === incomingSig) return;
+
+    const currentTables = JSON.parse(tablePayload) as TableConfig[];
+    const backendSaved = JSON.parse(snapshotPayload) as RestaurantLayout | null;
+    let saved = backendSaved;
+    let isLegacyLocal = false;
+    if (saved) {
+      savedFromSnapshot.current = incomingSig;
+      try { localStorage.removeItem(`floor_layout_${queueId}`); } catch {}
+    } else {
+      saved = readLegacyFloorLayout(queueId);
+      isLegacyLocal = Boolean(saved);
+    }
     if (!saved?.floors?.length) {
       // Sync the editor with the latest queue configuration.
       setLayout(parseLayout(null, currentTables));
       return;
     }
 
-    setLayout(reconcileTables(saved, currentTables));
-  }, [queueId, snapshot, tableSnapshot, isDirty]);
+    const reconciled = reconcileTables(saved, currentTables, { allowLegacyCompact: isLegacyLocal });
+    layoutRef.current = reconciled;
+    setLayout(reconciled);
+  }, [queueId, layoutSnapshot, tableSnapshot, snapshotPayload, tablePayload, isDirty]);
 
   // Save layout back to backend (uses existing api.updateQueue)
   const saveLayout = useCallback(
     async (nextLayout: RestaurantLayout) => {
       setIsSaving(true);
       try {
+        const isGroundAlias = (v: string) =>
+          v === "" || v === "ground" || v === "main dining" || v === "ground floor";
         // Build a flat table_config array for backward compat with backend
         const flatTables: TableConfig[] = nextLayout.floors.flatMap((f) =>
-          f.tables.map((t) => ({
-            ...t,
-            section: f.id === "ground" ? (t.section || "Main Dining") : f.id,
-          }))
+          f.tables.map((t) => {
+            const rawSec = t.section?.trim() ?? "";
+            const section =
+              f.id === "ground"
+                ? (isGroundAlias(rawSec.toLowerCase()) ? (rawSec || "Main Dining") : "Main Dining")
+                : f.id;
+            return {
+              ...t,
+              section,
+            };
+          })
         );
 
         const configs = new Map(flatTables.map((table) => [table.id, table]));
-        const layoutToSave = {
+        const layoutToSave: RestaurantLayout = {
           ...nextLayout,
           floors: nextLayout.floors.map((floor) => ({
             ...floor,
@@ -496,7 +578,7 @@ export function useFloorLayout(queueId: string, plainTables: TableConfig[], shar
         });
 
         try { localStorage.removeItem(`floor_layout_${queueId}`); } catch {}
-        savedFromSnapshot.current = snapshot + tableSnapshot;
+        savedFromSnapshot.current = `${normalizeLayoutSnapshot(layoutToSave)}::${normalizeTableConfigSnapshot(flatTables)}`;
         layoutRef.current = layoutToSave;
         setLayout(layoutToSave);
         setIsDirty(false);
@@ -504,7 +586,7 @@ export function useFloorLayout(queueId: string, plainTables: TableConfig[], shar
         setIsSaving(false);
       }
     },
-    [queueId, snapshot, tableSnapshot]
+    [queueId]
   );
 
   const updateTable = useCallback(
@@ -724,12 +806,12 @@ export function useFloorLayout(queueId: string, plainTables: TableConfig[], shar
         const count = f.tables.length;
         const sideCount = Math.max(3, Math.ceil(Math.sqrt(count || 1)));
         const idealSquare = Math.max(computeAutoLayout(f.tables).roomWidth, computeAutoLayout(f.tables).roomDepth);
-        const targetSide = Math.max(10, customSize || idealSquare);
+        const targetSide = Math.max(12, customSize || idealSquare);
 
         const cols = sideCount;
         const rows = Math.ceil((count || 1) / cols);
-        const usableW = targetSide - 7.0;
-        const usableD = targetSide - 9.5;
+        const usableW = Math.max(2, targetSide - 8.5);
+        const usableD = Math.max(2, targetSide - 10.5);
         const stepX = cols > 1 ? usableW / (cols - 1) : 0;
         const stepZ = rows > 1 ? usableD / (rows - 1) : 0;
 
@@ -738,8 +820,8 @@ export function useFloorLayout(queueId: string, plainTables: TableConfig[], shar
           const r = Math.floor(idx / cols);
           return {
             ...t,
-            x: cols > 1 ? Math.round((3.5 + c * stepX) * 2) / 2 : targetSide / 2,
-            z: rows > 1 ? Math.round((3.5 + r * stepZ) * 2) / 2 : targetSide / 2 - 1.0,
+            x: cols > 1 ? Math.round((4.25 + c * stepX) * 2) / 2 : targetSide / 2,
+            z: rows > 1 ? Math.round((4.0 + r * stepZ) * 2) / 2 : targetSide / 2 - 1.0,
           };
         });
 
