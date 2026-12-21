@@ -29,6 +29,7 @@ import {
     SlidersHorizontal,
     UtensilsCrossed,
     Link2,
+    Lock,
     ChevronLeft,
     ChevronRight,
     ChevronDown,
@@ -199,9 +200,16 @@ export default function DineTableGrid({
     // Unified Table Seating & Merge Modal State (for waiting token)
     const [assignTableToken, setAssignTableToken] = useState<WaitingToken | null>(null);
     const [modalSelectedTableIds, setModalSelectedTableIds] = useState<number[]>([]);
+    const [lockedBaseTableIds, setLockedBaseTableIds] = useState<number[]>([]);
     const [modalTableFilter, setModalTableFilter] = useState<"all" | "vacant" | "occupied">("vacant");
     const [modalTableSearch, setModalTableSearch] = useState("");
     const [isSubmittingSeating, setIsSubmittingSeating] = useState(false);
+
+    const closeSelectTableModal = () => {
+        setAssignTableToken(null);
+        setModalSelectedTableIds([]);
+        setLockedBaseTableIds([]);
+    };
 
     // Target table for Assign Customer modal
     const [assigningTargetTable, setAssigningTargetTable] = useState<EnhancedTableConfig | null>(null);
@@ -432,7 +440,7 @@ export default function DineTableGrid({
             else if (freeMergedConfirm) { setFreeMergedConfirm(null); }
             else if (joinTargetTable) { setJoinTargetTable(null); setSelectedJoinTableId(null); }
             else if (editingCapacityTable) { setEditingCapacityTable(null); }
-            else if (assignTableToken) { setAssignTableToken(null); setModalSelectedTableIds([]); }
+            else if (assignTableToken) { closeSelectTableModal(); }
             else if (assigningTargetTable) { setAssigningTargetTable(null); setAssignModalSearch(""); }
         };
         window.addEventListener("keydown", handleKeyDown);
@@ -1062,8 +1070,7 @@ export default function DineTableGrid({
             if (selectedIds.length === 1) {
                 const ok = await handleSeatWaitingToken(token, selectedIds[0]);
                 if (ok) {
-                    setAssignTableToken(null);
-                    setModalSelectedTableIds([]);
+                    closeSelectTableModal();
                 }
             } else {
                 const primaryId = selectedIds[0];
@@ -1087,6 +1094,7 @@ export default function DineTableGrid({
                 toast.success(`Seated Party #${prefix}${token.token_number} (${partyPax}p) across joined [${names}]`);
                 setAssignTableToken(null);
                 setModalSelectedTableIds([]);
+                setLockedBaseTableIds([]);
                 onUpdate();
             }
         } catch (err: unknown) {
@@ -1855,13 +1863,6 @@ export default function DineTableGrid({
                         ))}
                     </div>
 
-                    {/* Waitlist Peek Drawer Toggle Button */}
-                    <WaitlistBadgeButton
-                        count={waitingTokens.length}
-                        isOpen={isWaitlistOpen}
-                        onClick={() => setIsWaitlistOpen(prev => !prev)}
-                    />
-
                     {/* Mobile Expand Toggle (2D Plain Grid View only) */}
                     {viewMode === "2d" && (
                         <button
@@ -1942,6 +1943,7 @@ export default function DineTableGrid({
                     onOpenAssignModal={(token) => {
                         setAssignTableToken(token);
                         setModalSelectedTableIds([]);
+                        setLockedBaseTableIds([]);
                         setModalTableFilter("vacant");
                         setModalTableSearch("");
                     }}
@@ -2242,11 +2244,9 @@ export default function DineTableGrid({
                                     >
                                         {/* 1. Guest & Token */}
                                         <div className="col-span-12 md:col-span-3 flex items-center gap-2.5 min-w-0">
-                                            {/* Contact Initial Avatar with Distinct Colors */}
-                                            <div className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm leading-none border shadow-2xs select-none shrink-0 ${avatarColor}`}>
-                                                <span className="flex items-center justify-center leading-none translate-y-[-0.5px]">
-                                                    {initial}
-                                                </span>
+                                            {/* Token Number Badge */}
+                                            <div className="h-9 min-w-[52px] px-2.5 rounded-xl flex items-center justify-center font-mono font-extrabold text-xs leading-none bg-[#F0EEFF] dark:bg-[#513BFA]/20 text-[#513BFA] dark:text-[#C4B5FD] select-none shrink-0">
+                                                #{prefix}{token.token_number}
                                             </div>
 
                                             {/* Identity Stack */}
@@ -2260,9 +2260,6 @@ export default function DineTableGrid({
                                                             {token.entry_type}
                                                         </span>
                                                     )}
-                                                </div>
-                                                <div className="text-xs font-mono font-medium text-slate-500 dark:text-slate-400 mt-0.5 leading-none">
-                                                    Token {prefix}{token.token_number}
                                                 </div>
                                             </div>
                                         </div>
@@ -2342,6 +2339,7 @@ export default function DineTableGrid({
                                                         const defaultTable = bestVacantTable || bestSharedTable;
                                                         setAssignTableToken(token);
                                                         setModalSelectedTableIds(defaultTable ? [defaultTable.id] : []);
+                                                        setLockedBaseTableIds([]);
                                                         setModalTableFilter(defaultTable ? "vacant" : "all");
                                                         setModalTableSearch("");
                                                     }}
@@ -2375,6 +2373,7 @@ export default function DineTableGrid({
                                                     onClick={() => {
                                                         setAssignTableToken(token);
                                                         setModalSelectedTableIds([]);
+                                                        setLockedBaseTableIds([]);
                                                         setModalTableFilter("all");
                                                         setModalTableSearch("");
                                                     }}
@@ -3270,14 +3269,22 @@ export default function DineTableGrid({
                 const isMerged = selectedTables.length > 1;
                 const fits = totalChairs >= partyPax;
 
+                const hasLockedBase = lockedBaseTableIds.length > 0;
+                const lockedLabels = lockedBaseTableIds
+                    .map((id) => tables.find((t) => t.id === id)?.name || `Table ${id}`)
+                    .join(" + ");
+
                 // Intelligent Filtering & Sorting with Shared & Blocked/Held Table Awareness
                 const rawFiltered = tables.filter(t => {
+                    const isLocked = lockedBaseTableIds.includes(t.id);
                     const ov = tableStatusOverrides[t.id];
                     const isBlockedOrHeld = ov === "blocked" || ov === "held";
                     const occ = getTableOccupancy(t.id, t.capacity);
                     if (modalTableFilter === "vacant") {
-                        // In "Available" tab: exclude blocked/held, include vacant OR partially occupied with spare seats
+                        if (isLocked) return true;
+                        // In "Available" tab: exclude blocked/held, include vacant OR (when not locked-joining) partially occupied with spare seats
                         if (isBlockedOrHeld) return false;
+                        if (hasLockedBase) return occ.isVacant;
                         if (!occ.isVacant && occ.spareSeats < partyPax) return false;
                     }
                     if (modalTableFilter === "occupied") {
@@ -3293,8 +3300,12 @@ export default function DineTableGrid({
                     return true;
                 });
 
-                // Sort: Prioritize available matching tables (vacant or shared spare seats) for partyPax first, blocked/held last!
+                // Sort: Pinned/locked base tables first, then available matching tables, blocked/held last
                 const modalTables = [...rawFiltered].sort((a, b) => {
+                    const aLocked = lockedBaseTableIds.includes(a.id);
+                    const bLocked = lockedBaseTableIds.includes(b.id);
+                    if (aLocked !== bLocked) return aLocked ? -1 : 1;
+
                     const aOv = tableStatusOverrides[a.id];
                     const bOv = tableStatusOverrides[b.id];
                     const aBlocked = aOv === "blocked" || aOv === "held";
@@ -3326,9 +3337,11 @@ export default function DineTableGrid({
                 });
 
                 const availableForPartyCount = tables.filter(t => {
+                    if (lockedBaseTableIds.includes(t.id)) return true;
                     const ov = tableStatusOverrides[t.id];
                     if (ov === "blocked" || ov === "held") return false;
                     const occ = getTableOccupancy(t.id, t.capacity);
+                    if (hasLockedBase) return occ.isVacant;
                     return occ.isVacant || occ.spareSeats >= partyPax;
                 }).length;
                 const occupiedCount = tables.filter(t => {
@@ -3342,8 +3355,7 @@ export default function DineTableGrid({
                             className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-[#151B35]/55 dark:bg-black/80 backdrop-blur-sm transition-all animate-in fade-in duration-200"
                             onClick={(e) => {
                                 if (e.target === e.currentTarget) {
-                                    setAssignTableToken(null);
-                                    setModalSelectedTableIds([]);
+                                    closeSelectTableModal();
                                 }
                             }}
                         >
@@ -3353,14 +3365,16 @@ export default function DineTableGrid({
                         >
                             {/* Modal Header */}
                             <div className="flex items-center justify-between pb-4 border-b border-[#ECEEF7] dark:border-slate-800">
-                                <div className="flex items-center gap-3.5 min-w-0">
-                                    <div className="w-11 h-11 rounded-2xl bg-[#F0EEFF] dark:bg-[#513BFA]/20 text-[#513BFA] dark:text-[#A78BFA] flex items-center justify-center shrink-0">
-                                        <UtensilsCrossed size={19} />
-                                    </div>
+                                <div className="flex items-center gap-3 min-w-0">
+                                    <span className="h-9 min-w-[52px] px-2.5 rounded-xl bg-[#F0EEFF] dark:bg-[#513BFA]/20 text-[#513BFA] dark:text-[#C4B5FD] font-mono text-xs font-extrabold flex items-center justify-center shrink-0">
+                                        #{prefix}{assignTableToken.token_number}
+                                    </span>
                                     <div className="min-w-0">
                                         <div className="flex items-center gap-2 flex-wrap">
                                             <h3 className="text-base sm:text-lg font-extrabold tracking-tight text-[#151B35] dark:text-white">
-                                                Select Table for Party #{prefix}{assignTableToken.token_number}
+                                                {hasLockedBase
+                                                    ? `Join Tables with ${lockedLabels}`
+                                                    : "Select Table"}
                                             </h3>
                                             <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-[#F0EEFF] dark:bg-[#513BFA]/20 text-[#513BFA] dark:text-[#C4B5FD] px-2.5 py-0.5 rounded-full">
                                                 <Users size={11} />
@@ -3377,10 +3391,7 @@ export default function DineTableGrid({
                                 <button
                                     type="button"
                                     aria-label="Close modal"
-                                    onClick={() => {
-                                        setAssignTableToken(null);
-                                        setModalSelectedTableIds([]);
-                                    }}
+                                    onClick={closeSelectTableModal}
                                     className="text-[#71809F] hover:text-[#151B35] dark:text-slate-400 dark:hover:text-white p-2 rounded-xl hover:bg-[#F0EEFF] dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
                                 >
                                     <X size={18} />
@@ -3447,10 +3458,15 @@ export default function DineTableGrid({
                                 </div>
                             </div>
 
-                            {/* Already-Joined Neighbor Group Ready Option (e.g. 8+8=16 seats for 16 pax) */}
+                            {/* Already-Joined Neighbor Group Ready Option (hidden when joining from a locked base table that isn't in the group) */}
                             {(() => {
                                 const matchingPreJoined = preJoinedGroups
-                                    .filter((grp) => grp.totalCapacity >= partyPax && grp.tableIds.every((id) => vacantTables.some((vt) => vt.id === id)))
+                                    .filter(
+                                        (grp) =>
+                                            grp.totalCapacity >= partyPax &&
+                                            grp.tableIds.every((id) => vacantTables.some((vt) => vt.id === id)) &&
+                                            (!hasLockedBase || lockedBaseTableIds.every((id) => grp.tableIds.includes(id)))
+                                    )
                                     .sort((a, b) => a.totalCapacity - b.totalCapacity);
                                 if (matchingPreJoined.length === 0) return null;
                                 return (
@@ -3510,7 +3526,8 @@ export default function DineTableGrid({
                                                 const tblOverride = tableStatusOverrides[tbl.id];
                                                 const isBlockedOrHeld = tblOverride === "blocked" || tblOverride === "held";
                                                 const isSelected = modalSelectedTableIds.includes(tbl.id);
-                                                const canSharedSeat = !isBlockedOrHeld && occ.isPartiallyOccupied && occ.spareSeats >= partyPax;
+                                                const isLocked = lockedBaseTableIds.includes(tbl.id);
+                                                const canSharedSeat = !hasLockedBase && !isBlockedOrHeld && occ.isPartiallyOccupied && occ.spareSeats >= partyPax;
 
                                                 // State 1: Blocked/Held OR Fully occupied OR partially occupied with insufficient spare seats
                                                 if (isBlockedOrHeld || (!occ.isVacant && !canSharedSeat)) {
@@ -3574,8 +3591,7 @@ export default function DineTableGrid({
                                                                 try {
                                                                     const ok = await handleSeatWaitingToken(assignTableToken, tbl.id);
                                                                     if (ok) {
-                                                                        setAssignTableToken(null);
-                                                                        setModalSelectedTableIds([]);
+                                                                        closeSelectTableModal();
                                                                     }
                                                                 } finally {
                                                                     setIsSubmittingSeating(false);
@@ -3638,22 +3654,32 @@ export default function DineTableGrid({
                                                     <div
                                                         key={tbl.id}
                                                         onClick={() => {
-                                                            if (isSubmittingSeating || isReadOnly || isPaused) return;
+                                                            if (isSubmittingSeating || isReadOnly || isPaused || isLocked) return;
                                                             setModalSelectedTableIds(prev => {
                                                                 if (prev.includes(tbl.id)) {
+                                                                    if (lockedBaseTableIds.includes(tbl.id)) return prev;
                                                                     return prev.filter(id => id !== tbl.id);
                                                                 }
                                                                 const vacantPrev = prev.filter(id => {
+                                                                    if (lockedBaseTableIds.includes(id)) return true;
                                                                     const pt = tables.find(x => x.id === id);
                                                                     const ov = tableStatusOverrides[id];
                                                                     if (!pt || ov === "blocked" || ov === "held") return false;
                                                                     return getTableOccupancy(id, pt.capacity).isVacant;
                                                                 });
-                                                                return [...vacantPrev, tbl.id];
+                                                                return Array.from(new Set([...lockedBaseTableIds, ...vacantPrev, tbl.id]));
                                                             });
                                                         }}
                                                         onDoubleClick={async () => {
-                                                            if (isSubmittingSeating || isReadOnly || isPaused) return;
+                                                            if (isSubmittingSeating || isReadOnly || isPaused || isLocked) return;
+                                                            if (hasLockedBase) {
+                                                                setModalSelectedTableIds(prev =>
+                                                                    prev.includes(tbl.id)
+                                                                        ? prev.filter(id => id !== tbl.id)
+                                                                        : Array.from(new Set([...lockedBaseTableIds, ...prev, tbl.id]))
+                                                                );
+                                                                return;
+                                                            }
                                                             const preGroup = preJoinedGroups.find(
                                                                 g => g.tableIds.includes(tbl.id) && g.tableIds.every(id => vacantTables.some(vt => vt.id === id))
                                                             ) ?? null;
@@ -3667,14 +3693,13 @@ export default function DineTableGrid({
                                                             try {
                                                                 const ok = await handleSeatWaitingToken(assignTableToken, tbl.id, preGroup);
                                                                 if (ok) {
-                                                                    setAssignTableToken(null);
-                                                                    setModalSelectedTableIds([]);
+                                                                    closeSelectTableModal();
                                                                 }
                                                             } finally {
                                                                 setIsSubmittingSeating(false);
                                                             }
                                                         }}
-                                                        className={`grid grid-cols-12 gap-3 px-4 py-3.5 items-center transition-colors cursor-pointer group ${isSelected
+                                                        className={`grid grid-cols-12 gap-3 px-4 py-3.5 items-center transition-colors group ${isLocked ? "cursor-default" : "cursor-pointer"} ${isSelected
                                                             ? "bg-[#F0EEFF]/80 dark:bg-[#513BFA]/15 border-l-4 border-l-[#513BFA]"
                                                             : "hover:bg-[#F7F8FC] dark:hover:bg-slate-800/50"
                                                             }`}
@@ -3685,7 +3710,7 @@ export default function DineTableGrid({
                                                                 ? "bg-[#513BFA] border-[#513BFA] text-white"
                                                                 : "border-[#CBD5E1] dark:border-slate-600 bg-white dark:bg-slate-800 group-hover:border-[#513BFA]/60"
                                                                 }`}>
-                                                                {isSelected && <Check size={11} strokeWidth={3} />}
+                                                                {isLocked ? <Lock size={10} strokeWidth={2.5} /> : isSelected && <Check size={11} strokeWidth={3} />}
                                                             </div>
                                                             <div className={`w-8 h-8 rounded-xl flex items-center justify-center font-extrabold text-xs shrink-0 ${isSelected
                                                                 ? "bg-[#513BFA] text-white"
@@ -3697,8 +3722,8 @@ export default function DineTableGrid({
                                                                 <div className="text-xs sm:text-[13px] font-bold text-[#151B35] dark:text-white truncate">
                                                                     {tbl.name || `Table ${tbl.id}`}
                                                                 </div>
-                                                                <div className="text-[11px] text-[#10B981] dark:text-emerald-400 font-semibold truncate">
-                                                                    Vacant & Ready
+                                                                <div className={`text-[11px] font-semibold truncate ${isLocked ? "text-[#513BFA] dark:text-[#C4B5FD]" : "text-[#10B981] dark:text-emerald-400"}`}>
+                                                                    {isLocked ? "Selected table (locked)" : "Vacant & Ready"}
                                                                 </div>
                                                             </div>
                                                         </div>
@@ -3711,7 +3736,12 @@ export default function DineTableGrid({
 
                                                         {/* Action */}
                                                         <div className="hidden sm:flex sm:col-span-3 items-center justify-end">
-                                                            {isSelected ? (
+                                                            {isLocked ? (
+                                                                <span className="inline-flex items-center gap-1 text-xs font-bold text-[#513BFA] dark:text-[#C4B5FD] bg-[#F0EEFF] dark:bg-[#513BFA]/25 px-2.5 py-1 rounded-lg">
+                                                                    <Lock size={11} />
+                                                                    Locked
+                                                                </span>
+                                                            ) : isSelected ? (
                                                                 <span className="inline-flex items-center gap-1 text-xs font-bold text-[#513BFA] dark:text-[#C4B5FD] bg-[#F0EEFF] dark:bg-[#513BFA]/25 px-2.5 py-1 rounded-lg">
                                                                     <Check size={11} strokeWidth={3} />
                                                                     Selected
@@ -3743,7 +3773,7 @@ export default function DineTableGrid({
                                         ? isSharedOption
                                             ? "bg-teal-50/80 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800/70"
                                             : "bg-emerald-50/80 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70"
-                                        : "bg-amber-50/80 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/70"
+                                        : "bg-[#F7F8FC] dark:bg-slate-800/50 border-[#E6E8F5] dark:border-slate-700/80"
                                         }`}>
                                         <div className="flex items-center gap-2 flex-wrap">
                                             {isSharedOption ? (
@@ -3762,18 +3792,21 @@ export default function DineTableGrid({
                                                     </span>
                                                 </div>
                                             ) : (
-                                                <>
-                                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                                        <span className="text-xs font-black text-slate-900 dark:text-white">
-                                                            {isMerged ? `Combined (${selectedTables.length} Tables):` : "Selected Table:"}
-                                                        </span>
-                                                        {selectedTables.map(t => (
-                                                            <span
-                                                                key={t.id}
-                                                                className="inline-flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-0.5 text-xs font-bold text-slate-800 dark:text-slate-200 shadow-2xs"
-                                                            >
-                                                                <span>{t.name || `Table ${t.id}`}</span>
-                                                                <span className="text-[10px] text-slate-400">({t.capacity}p)</span>
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    <span className="text-xs font-bold text-[#151B35] dark:text-white">
+                                                        {isMerged ? `Selected (${selectedTables.length} Tables):` : "Selected Table:"}
+                                                    </span>
+                                                    {selectedTables.map(t => {
+                                                        const isChipLocked = lockedBaseTableIds.includes(t.id);
+                                                        return (
+                                                        <span
+                                                            key={t.id}
+                                                            className="inline-flex items-center gap-1 bg-white dark:bg-slate-800 border border-[#E2E5F3] dark:border-slate-700 rounded-lg px-2 py-0.5 text-xs font-bold text-[#151B35] dark:text-slate-200"
+                                                        >
+                                                            {isChipLocked && <Lock size={10} className="text-[#513BFA]" />}
+                                                            <span>{t.name || `Table ${t.id}`}</span>
+                                                            <span className="text-[10px] text-[#71809F]">({t.capacity}p)</span>
+                                                            {!isChipLocked && (
                                                                 <button
                                                                     type="button"
                                                                     onClick={(e) => {
@@ -3785,50 +3818,24 @@ export default function DineTableGrid({
                                                                 >
                                                                     <X size={11} />
                                                                 </button>
-                                                            </span>
-                                                        ))}
-                                                    </div>
-                                                    <div className="flex items-center gap-2 flex-wrap">
-                                                        <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                                                            Total: <strong className="text-slate-900 dark:text-white">{totalChairs}</strong> / {partyPax} seats
+                                                            )}
                                                         </span>
-                                                        {fits ? (
-                                                            <span className="text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-900/60 px-2 py-0.5 rounded-full border border-emerald-200/80 dark:border-emerald-700/60">
-                                                                {totalChairs === partyPax ? "★ Perfect Fit" : `+${totalChairs - partyPax} Extra`}
-                                                            </span>
-                                                        ) : (() => {
-                                                            const anchor = selectedTables[selectedTables.length - 1];
-                                                            const remainingVacant = vacantTables.filter(t => !modalSelectedTableIds.includes(t.id));
-                                                            const nextNeighbor = anchor
-                                                                ? getSortedNeighborCandidates(anchor.id, remainingVacant, currentLayout?.floors ?? [])[0]
-                                                                : undefined;
-                                                            return (
-                                                                <div className="flex items-center gap-2 flex-wrap">
-                                                                    <span className="text-[11px] font-bold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-900/60 px-2 py-0.5 rounded-full border border-amber-200/80 dark:border-amber-700/60">
-                                                                        Need {partyPax - totalChairs} more seats
-                                                                    </span>
-                                                                    {nextNeighbor && (
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => setModalSelectedTableIds(prev => [...prev, nextNeighbor.id])}
-                                                                            className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs cursor-pointer transition-colors"
-                                                                        >
-                                                                            + Join {nextNeighbor.name || `T${nextNeighbor.id}`} (+{nextNeighbor.capacity}p)
-                                                                        </button>
-                                                                    )}
-                                                                </div>
-                                                            );
-                                                        })()}
-                                                    </div>
-                                                </>
+                                                        );
+                                                    })}
+                                                    {fits && (
+                                                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-900/60 px-2 py-0.5 rounded-full">
+                                                            {totalChairs === partyPax ? "Fits" : `+${totalChairs - partyPax} extra`}
+                                                        </span>
+                                                    )}
+                                                </div>
                                             )}
                                         </div>
                                         <button
                                             type="button"
-                                            onClick={() => setModalSelectedTableIds([])}
+                                            onClick={() => setModalSelectedTableIds(hasLockedBase ? [...lockedBaseTableIds] : [])}
                                             className="text-[11px] font-semibold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 underline cursor-pointer"
                                         >
-                                            Clear
+                                            {hasLockedBase ? "Reset" : "Clear"}
                                         </button>
                                     </div>
                                 );
@@ -3857,21 +3864,18 @@ export default function DineTableGrid({
                                     !isPaused &&
                                     allSelectedAvailable &&
                                     (isAllVacantSel ? true : isSingleSel ? effectiveSingleAvail >= partyPax : fits);
+                                const hasOtherVacantForJoin = vacantTables.some(t => !modalSelectedTableIds.includes(t.id));
                                 return (
                             <div className="pt-3.5 mt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2.5 flex-wrap">
                                 <div className="text-xs text-slate-500 dark:text-slate-400">
                                     {selectedTables.length === 0 ? (
-                                        <span>Tap a table to seat, or tap multiple tables to merge</span>
+                                        <span>Tap a table to seat, or tap multiple tables to join</span>
                                     ) : !allSelectedAvailable ? (
                                         <span className="text-rose-600 dark:text-rose-400 font-bold">
                                             Selected table status changed and is no longer available
                                         </span>
                                     ) : needsExtraChairs ? (
-                                        <span className="text-amber-700 dark:text-amber-300 font-bold">
-                                            {singleIsBooth
-                                                ? `Tight booth seating: ${partyPax}p on ${effectiveGroupCap}p booth (+${extraNeeded} flex)`
-                                                : `+${extraNeeded} extra chair${extraNeeded === 1 ? "" : "s"} needed (${effectiveGroupCap} → ${partyPax} seats) — or join another table`}
-                                        </span>
+                                        null
                                     ) : isMerged ? (
                                         <span className="font-bold flex items-center gap-1 text-indigo-600 dark:text-indigo-400">
                                             <Link2 size={13} />
@@ -3892,20 +3896,34 @@ export default function DineTableGrid({
                                 <div className="flex items-center gap-2 ml-auto">
                                     <button
                                         type="button"
-                                        onClick={() => {
-                                            setAssignTableToken(null);
-                                            setModalSelectedTableIds([]);
-                                        }}
+                                        onClick={closeSelectTableModal}
                                         className="px-4 py-2 text-xs font-bold text-[#71809F] dark:text-slate-300 hover:text-[#151B35] hover:bg-[#F0EEFF]/70 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
                                     >
                                         Cancel
                                     </button>
+                                    {needsExtraChairs && !hasLockedBase && hasOtherVacantForJoin && (
+                                        <button
+                                            type="button"
+                                            disabled={isReadOnly || isPaused || isSubmittingSeating}
+                                            onClick={() => {
+                                                setLockedBaseTableIds(modalSelectedTableIds);
+                                                setModalTableFilter("vacant");
+                                                setModalTableSearch("");
+                                            }}
+                                            className="px-4 py-2.5 text-xs font-bold text-white bg-[#513BFA] hover:bg-[#432EE0] disabled:opacity-55 disabled:cursor-not-allowed rounded-xl shadow-[0_4px_14px_rgba(81,59,250,0.24)] transition-all flex items-center gap-1.5 cursor-pointer"
+                                        >
+                                            <Link2 size={13} />
+                                            <span>Join</span>
+                                        </button>
+                                    )}
                                     <button
                                         type="button"
                                         onClick={handleConfirmUnifiedSeating}
                                         disabled={!canConfirmUnified || isSubmittingSeating}
-                                        className={`px-5 py-2.5 text-xs font-bold text-white disabled:opacity-55 disabled:cursor-not-allowed rounded-xl shadow-[0_4px_14px_rgba(81,59,250,0.24)] transition-all flex items-center gap-2 cursor-pointer ${
-                                            needsExtraChairs ? "bg-amber-600 hover:bg-amber-700" : "bg-[#513BFA] hover:bg-[#432EE0]"
+                                        className={`px-5 py-2.5 text-xs font-bold text-white disabled:opacity-55 disabled:cursor-not-allowed rounded-xl transition-all flex items-center gap-2 cursor-pointer ${
+                                            needsExtraChairs
+                                                ? "bg-[#10B981] hover:bg-[#059669] shadow-[0_4px_14px_rgba(16,185,129,0.24)]"
+                                                : "bg-[#513BFA] hover:bg-[#432EE0] shadow-[0_4px_14px_rgba(81,59,250,0.24)]"
                                         }`}
                                     >
                                         {isSubmittingSeating ? (
@@ -3981,6 +3999,7 @@ export default function DineTableGrid({
                     }
                     setAssignTableToken(token);
                     setModalSelectedTableIds(comboIds);
+                    setLockedBaseTableIds([]);
                     setModalTableFilter("vacant");
                     setModalTableSearch("");
                 }}
@@ -4055,137 +4074,63 @@ export default function DineTableGrid({
                 return (
                 <ModalPortal>
                     <div
-                        className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/70 dark:bg-black/80 backdrop-blur-md transition-all animate-in fade-in duration-200"
+                        className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-[#151B35]/55 dark:bg-black/80 backdrop-blur-sm transition-all animate-in fade-in duration-200"
                         onClick={() => {
                             setAssigningTargetTable(null);
                             setAssignModalSearch("");
                         }}
                     >
                         <div
-                            className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 max-w-2xl w-full p-0 shadow-[0_25px_50px_-12px_rgba(0,0,0,0.35)] flex flex-col max-h-[88vh] animate-in zoom-in-95 duration-200 overflow-hidden"
+                            className="bg-white dark:bg-slate-900 rounded-3xl border border-[#E6E4F8] dark:border-slate-800 max-w-lg w-full p-0 shadow-[0_24px_60px_-12px_rgba(21,27,53,0.25)] flex flex-col max-h-[86vh] animate-in zoom-in-95 duration-200 overflow-hidden"
                             onClick={(e) => e.stopPropagation()}
                         >
-                            {/* Modal Header */}
-                            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 shrink-0">
-                                <div className="flex items-center gap-3">
-                                    <div className={`w-10 h-10 rounded-2xl border flex items-center justify-center shrink-0 shadow-xs ${
-                                        isSharingTarget
-                                            ? "bg-teal-50 dark:bg-teal-950/70 border-teal-200/80 dark:border-teal-800/80 text-teal-600 dark:text-teal-400"
-                                            : "bg-indigo-50 dark:bg-indigo-950/70 border-indigo-200/80 dark:border-indigo-800/80 text-indigo-600 dark:text-indigo-400"
-                                    }`}>
-                                        <UtensilsCrossed size={18} />
-                                    </div>
-                                    <div>
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
-                                                {isSharingTarget
-                                                    ? `Share ${liveTargetTable.name || `Table ${liveTargetTable.id}`}`
-                                                    : `Assign Party to ${targetPreJoinedGroup
-                                                        ? targetPreJoinedGroup.tableIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
-                                                        : (liveTargetTable.name || `Table ${liveTargetTable.id}`)}`}
-                                            </h3>
-                                            <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md border ${
-                                                isSharingTarget
-                                                    ? "bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300 border-teal-200/70 dark:border-teal-800/70"
-                                                    : "bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border-indigo-200/70 dark:border-indigo-800/70"
-                                            }`}>
-                                                <Users size={11} />
-                                                {isSharingTarget
-                                                    ? `${effectiveCapacity} Spare Left (${tableOcc.groupCapacity}p${tableOcc.groupTableIds.length > 1 ? " Joined" : ""})`
-                                                    : `${effectiveCapacity}p Capacity`}
-                                            </span>
-                                            <span
-                                                title={floorFull}
-                                                className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200/60 dark:border-slate-700/60"
-                                            >
-                                                {floorFull} ({floorShort})
-                                            </span>
-                                        </div>
-                                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                                            {isSharingTarget
-                                                ? `Currently seated: ${tableOcc.tokens.map((t) => `#${prefix}${t.token_number} (${getTokenPax(t)}p)`).join(", ")} · Sorted for ${effectiveCapacity} spare seat${effectiveCapacity === 1 ? "" : "s"}`
-                                                : `Waiting guests are sorted automatically by best fit for ${effectiveCapacity} seats (${effectiveCapacity}p first, then smaller parties)`}
-                                        </p>
-                                    </div>
-                                </div>
+                            {/* Minimal Header (Paper View style) */}
+                            <div className="flex items-center justify-between px-5 py-4 border-b border-[#ECEEF7] dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
+                                <h3 className="text-sm sm:text-base font-extrabold tracking-tight text-[#151B35] dark:text-white truncate">
+                                    {isSharingTarget
+                                        ? `Share ${liveTargetTable.name || `Table ${liveTargetTable.id}`}`
+                                        : `Assign Party to ${targetPreJoinedGroup
+                                            ? targetPreJoinedGroup.tableIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
+                                            : (liveTargetTable.name || `Table ${liveTargetTable.id}`)}`}
+                                </h3>
                                 <button
                                     type="button"
+                                    aria-label="Close modal"
                                     onClick={() => {
                                         setAssigningTargetTable(null);
                                         setAssignModalSearch("");
                                     }}
-                                    className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                                    className="flex size-8 items-center justify-center rounded-xl text-[#71809F] dark:text-slate-400 hover:bg-[#F0EEFF] dark:hover:bg-slate-800 hover:text-[#151B35] dark:hover:text-white transition-colors cursor-pointer shrink-0"
                                 >
                                     <X size={16} />
                                 </button>
                             </div>
 
-                            {/* Search and Segmented Filter Bar */}
-                            <div className="px-6 py-3 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
-                                {/* Search Input */}
-                                <div className="relative flex-1">
-                                    <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                            {/* Clean Search Bar (Paper View style) */}
+                            <div className="px-4 py-3 border-b border-[#ECEEF7] dark:border-slate-800 bg-[#F7F8FC] dark:bg-slate-950/60 shrink-0">
+                                <div className="relative">
+                                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8] pointer-events-none" />
                                     <input
                                         type="text"
                                         value={assignModalSearch}
                                         onChange={(e) => setAssignModalSearch(e.target.value)}
-                                        placeholder="Search by guest name, phone, or token #..."
-                                        className="w-full pl-9 pr-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                                        placeholder="Search token #, name, or phone..."
+                                        className="w-full pl-9 pr-8 py-2 rounded-xl text-xs font-medium bg-white dark:bg-slate-900 border border-[#E2E5F3] dark:border-slate-700 text-[#151B35] dark:text-white placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#513BFA]/15 focus:border-[#513BFA] transition-all"
                                     />
                                     {assignModalSearch && (
                                         <button
                                             type="button"
                                             onClick={() => setAssignModalSearch("")}
-                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
+                                            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-[#94A3B8] hover:text-[#151B35] dark:hover:text-white cursor-pointer"
                                         >
-                                            <X size={12} />
-                                        </button>
-                                    )}
-                                </div>
-
-                                {/* Segmented Filter Pills */}
-                                <div className="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl text-xs font-semibold shrink-0">
-                                    <button
-                                        type="button"
-                                        onClick={() => setAssignModalFilter("all")}
-                                        className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                                            effectiveAssignFilter === "all"
-                                                ? "bg-white dark:bg-slate-700 text-indigo-700 dark:text-indigo-300 shadow-2xs font-bold"
-                                                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                                        }`}
-                                    >
-                                        All ({waitingTokens.length})
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setAssignModalFilter("fits")}
-                                        className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1 cursor-pointer ${
-                                            effectiveAssignFilter === "fits"
-                                                ? "bg-white dark:bg-slate-700 text-emerald-700 dark:text-emerald-300 shadow-2xs font-bold"
-                                                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                                        }`}
-                                    >
-                                        <Sparkles size={11} className="text-emerald-500" />
-                                        <span>Fits Table ({waitingTokens.filter(t => getTokenPax(t) <= effectiveCapacity).length})</span>
-                                    </button>
-                                    {exceedCount > 0 && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setAssignModalFilter("exceeds")}
-                                            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                                                effectiveAssignFilter === "exceeds"
-                                                    ? "bg-white dark:bg-slate-700 text-amber-700 dark:text-amber-300 shadow-2xs font-bold"
-                                                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                                            }`}
-                                        >
-                                            Exceeds ({exceedCount})
+                                            <X size={13} />
                                         </button>
                                     )}
                                 </div>
                             </div>
 
-                            {/* Scrollable List of Waiting Parties (Sorted by Best Fit for effectiveCapacity) */}
-                            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5">
+                            {/* Scrollable Waiting Guest Cards (Paper View format, same best-fit sorting) */}
+                            <div className="flex-1 overflow-y-auto bg-[#F7F8FC] dark:bg-slate-950/40 p-3.5 space-y-2.5">
                                 {(() => {
                                     const filtered = waitingTokens
                                         .filter((token) => {
@@ -4195,13 +4140,6 @@ export default function DineTableGrid({
                                                 const phoneMatch = formatDisplayPhone(token.customer_phone)?.toLowerCase().includes(query);
                                                 const tokenMatch = `${prefix}${token.token_number}`.toLowerCase().includes(query) || String(token.token_number).includes(query);
                                                 if (!nameMatch && !phoneMatch && !tokenMatch) return false;
-                                            }
-                                            const pax = getTokenPax(token);
-                                            if (effectiveAssignFilter === "fits") {
-                                                return pax <= effectiveCapacity;
-                                            }
-                                            if (effectiveAssignFilter === "exceeds") {
-                                                return pax > effectiveCapacity;
                                             }
                                             return true;
                                         })
@@ -4223,17 +4161,17 @@ export default function DineTableGrid({
 
                                     if (filtered.length === 0) {
                                         return (
-                                            <div className="p-8 text-center flex flex-col items-center justify-center">
-                                                <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mb-3">
-                                                    <Users size={22} />
+                                            <div className="rounded-2xl border border-dashed border-[#D8D4F8] dark:border-slate-700 bg-white dark:bg-slate-900/60 py-10 px-6 text-center flex flex-col items-center justify-center">
+                                                <div className="w-11 h-11 rounded-2xl bg-[#F0EEFF] dark:bg-[#513BFA]/20 text-[#513BFA] dark:text-[#A78BFA] flex items-center justify-center mb-3">
+                                                    <Users size={20} />
                                                 </div>
-                                                <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                                                <h4 className="text-xs font-bold text-[#151B35] dark:text-slate-200">
                                                     No Waiting Parties Found
                                                 </h4>
-                                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs">
+                                                <p className="text-[11px] text-[#71809F] dark:text-slate-400 mt-1 max-w-xs">
                                                     {assignModalSearch
-                                                        ? "No waiting guests match your current search query."
-                                                        : "There are currently no waiting parties in the queue register."}
+                                                        ? "No waiting guests match your search."
+                                                        : "There are currently no waiting parties."}
                                                 </p>
                                                 <button
                                                     type="button"
@@ -4245,7 +4183,7 @@ export default function DineTableGrid({
                                                         setWalkInError(null);
                                                         setIsWalkInModalOpen(true);
                                                     }}
-                                                    className="mt-4 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow-xs disabled:opacity-45 disabled:cursor-not-allowed"
+                                                    className="mt-4 px-4 py-2 rounded-xl bg-[#513BFA] hover:bg-[#432EE0] text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow-xs disabled:opacity-45 disabled:cursor-not-allowed"
                                                 >
                                                     <UserPlus size={14} />
                                                     <span>Seat Walk-in at {liveTargetTable.name || `Table ${liveTargetTable.id}`}</span>
@@ -4254,13 +4192,11 @@ export default function DineTableGrid({
                                         );
                                     }
 
-                                    return filtered.map((token, index) => {
+                                    return filtered.map((token) => {
                                         const tokenPax = getTokenPax(token);
                                         const targetCapacity = effectiveCapacity;
                                         const isFit = tokenPax <= targetCapacity;
-                                        const isExact = tokenPax === targetCapacity;
-                                        const avatarColor = getContactAvatarColor(token.customer_name || String(token.token_number));
-                                        const initial = getContactInitial(token.customer_name);
+                                        const overCount = Math.max(0, tokenPax - targetCapacity);
                                         const waitInfo = formatPaperWaitDuration(token.created_at);
                                         const isBeingSeated = seatingTokenId === token.id;
                                         const cleanPhone = formatDisplayPhone(token.customer_phone);
@@ -4268,250 +4204,154 @@ export default function DineTableGrid({
                                         return (
                                             <div
                                                 key={token.id}
-                                                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 sm:p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/70 hover:border-indigo-300 dark:hover:border-indigo-700 transition-all shadow-2xs group"
+                                                className="rounded-2xl border border-[#E6E8F5] dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-[0_2px_10px_rgba(21,27,53,0.04)] hover:border-[#C7BFFA] dark:hover:border-[#513BFA]/50 transition-all space-y-3"
                                             >
-                                                {/* Left: Contact Avatar + Guest & Token details */}
+                                                {/* Top row: Token badge + Guest name + Meta */}
                                                 <div className="flex items-center gap-3 min-w-0">
-                                                    <div className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm leading-none border shadow-2xs select-none shrink-0 ${avatarColor}`}>
-                                                        <span>{initial}</span>
-                                                    </div>
-                                                    <div className="min-w-0">
-                                                        <div className="flex items-center gap-2 flex-wrap">
-                                                            <span className="font-bold text-sm text-slate-900 dark:text-white truncate">
-                                                                {token.customer_name || "Guest"}
+                                                    <span className="flex h-9 min-w-[52px] shrink-0 items-center justify-center rounded-xl bg-[#F0EEFF] dark:bg-[#513BFA]/20 px-2.5 font-mono text-xs font-extrabold text-[#513BFA] dark:text-[#C4B5FD]">
+                                                        #{prefix}{token.token_number}
+                                                    </span>
+                                                    <div className="min-w-0 flex-1">
+                                                        <p className="truncate text-sm font-bold text-[#151B35] dark:text-white">
+                                                            {token.customer_name || "Guest"}
+                                                        </p>
+                                                        <div className="mt-1 flex items-center gap-2 flex-wrap text-[11px] font-medium text-[#71809F] dark:text-slate-400">
+                                                            <span className="inline-flex items-center gap-1 rounded-full bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF7] dark:border-slate-700 px-2 py-0.5 font-bold text-[#151B35] dark:text-slate-200">
+                                                                <Users size={11} className="text-[#513BFA] dark:text-[#A78BFA]" />
+                                                                {tokenPax} Pax
                                                             </span>
-                                                            <span className="font-mono text-xs font-black text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200/80 dark:border-indigo-800/80 px-2 py-0.5 rounded-md shrink-0">
-                                                                #{prefix}{token.token_number}
-                                                            </span>
-                                                            {index === 0 && isFit && (
-                                                                <span className="text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800/80 px-1.5 py-0.5 rounded-md shrink-0">
-                                                                    Best Fit
+                                                            {!isFit && (
+                                                                <span className="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
+                                                                    +{overCount} over
                                                                 </span>
                                                             )}
-                                                        </div>
-                                                        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex-wrap">
-                                                            {cleanPhone ? (
-                                                                <span className="flex items-center gap-1 font-mono text-[11px]">
-                                                                    <Phone size={10} className="text-slate-400" />
-                                                                    {cleanPhone}
-                                                                </span>
-                                                            ) : (
-                                                                <span className="text-[11px] text-slate-400">Walk-in Party</span>
+                                                            {cleanPhone && (
+                                                                <span className="font-mono">{cleanPhone}</span>
                                                             )}
-                                                            <span>•</span>
-                                                            <span className="flex items-center gap-1 text-[11px]">
-                                                                <Clock size={11} className={waitInfo.severity === "high" ? "text-rose-500" : "text-slate-400"} />
-                                                                <span className={waitInfo.severity === "high" ? "text-rose-600 dark:text-rose-400 font-semibold" : ""}>
-                                                                    {waitInfo.text}
-                                                                </span>
+                                                            <span className="inline-flex items-center gap-1">
+                                                                <Clock size={10} />
+                                                                {waitInfo.text}
                                                             </span>
                                                         </div>
                                                     </div>
                                                 </div>
 
-                                                {/* Right: Party Size & Fit Badge + Action Button */}
-                                                <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800">
-                                                    {/* Party Size & Fit */}
-                                                    <div className="flex flex-col items-start sm:items-end">
-                                                        <span className="inline-flex items-center gap-1 text-xs font-black text-slate-800 dark:text-slate-200">
-                                                            <Users size={12} className="text-indigo-600 dark:text-indigo-400" />
-                                                            <span>{tokenPax} {tokenPax === 1 ? "Guest" : "Guests"}</span>
-                                                        </span>
-                                                        {isExact ? (
-                                                            <span className="text-[10px] font-extrabold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/70 dark:border-indigo-800/70 px-1.5 py-0.5 rounded-md mt-0.5">
-                                                                ★ Exact Fit ({tokenPax}/{targetCapacity}p)
-                                                            </span>
-                                                        ) : isFit ? (
-                                                            <span className="text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/70 dark:border-emerald-800/70 px-1.5 py-0.5 rounded-md mt-0.5">
-                                                                ✓ Fits ({tokenPax}/{targetCapacity}p)
-                                                            </span>
-                                                        ) : (
-                                                            <span className="text-[10px] font-extrabold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border border-amber-200/70 dark:border-amber-800/70 px-1.5 py-0.5 rounded-md mt-0.5">
-                                                                ⚠ +{tokenPax - targetCapacity} Over
-                                                            </span>
-                                                        )}
-                                                    </div>
+                                                {/* Action Row */}
+                                                {(() => {
+                                                    if (!isFit && !isSharingTarget && canSeatTargetTable) {
+                                                        const targetIsBooth = !targetPreJoinedGroup && getTableShape(liveTargetTable.id) === "booth";
+                                                        const targetIdsForConfirm = targetPreJoinedGroup ? targetPreJoinedGroup.tableIds : [liveTargetTable.id];
+                                                        const targetLabelForConfirm = targetPreJoinedGroup
+                                                            ? targetPreJoinedGroup.tableIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
+                                                            : (liveTargetTable.name || `Table ${liveTargetTable.id}`);
+                                                        const hasOtherVacantTable = vacantTables.some((vt) => !targetIdsForConfirm.includes(vt.id));
 
-                                                    {/* Seat / Share / Join & Seat Action */}
-                                                    {(() => {
-                                                        const baseAnchor = targetPreJoinedGroup
-                                                            ? { ...liveTargetTable, capacity: effectiveCapacity }
-                                                            : liveTargetTable;
-                                                        const candidateVacant = targetPreJoinedGroup
-                                                            ? vacantTables.filter((vt) => !targetPreJoinedGroup.tableIds.includes(vt.id))
-                                                            : vacantTables;
-                                                        const rawCombo = !isFit && !isSharingTarget && canSeatTargetTable
-                                                            ? findSuggestedJoinCombo(baseAnchor, tokenPax, candidateVacant, currentLayout?.floors ?? [])
-                                                            : null;
-                                                        const joinComboIds = rawCombo
-                                                            ? Array.from(
-                                                                  new Set(
-                                                                      targetPreJoinedGroup
-                                                                          ? [...targetPreJoinedGroup.tableIds, ...rawCombo.tableIds.slice(1)]
-                                                                          : rawCombo.tableIds
-                                                                  )
-                                                              )
-                                                            : null;
-                                                        const joinComboCapacity = rawCombo?.totalCapacity ?? 0;
-
-                                                        if (!isFit && !isSharingTarget && canSeatTargetTable) {
-                                                            const extraNeeded = tokenPax - effectiveCapacity;
-                                                            const targetIsBooth = !targetPreJoinedGroup && getTableShape(liveTargetTable.id) === "booth";
-                                                            const targetIdsForConfirm = targetPreJoinedGroup ? targetPreJoinedGroup.tableIds : [liveTargetTable.id];
-                                                            const targetLabelForConfirm = targetPreJoinedGroup
-                                                                ? targetPreJoinedGroup.tableIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
-                                                                : (liveTargetTable.name || `Table ${liveTargetTable.id}`);
-                                                            const hasJoinCombo = Boolean(joinComboIds && joinComboIds.length >= 2);
-                                                            const comboLabel = hasJoinCombo
-                                                                ? joinComboIds!
-                                                                    .map((id) => tables.find((t) => t.id === id)?.name?.replace(/^table\s+/i, "T") || `T${id}`)
-                                                                    .join(" + ")
-                                                                : "";
-                                                            return (
-                                                                <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+                                                        return (
+                                                            <div className="flex items-center gap-2">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setExtraChairConfirm({
+                                                                            token,
+                                                                            tableIds: targetIdsForConfirm,
+                                                                            tableName: targetLabelForConfirm,
+                                                                            baseCapacity: effectiveCapacity,
+                                                                            partyPax: tokenPax,
+                                                                            isBooth: targetIsBooth,
+                                                                            preJoinedGroup: targetPreJoinedGroup,
+                                                                        });
+                                                                    }}
+                                                                    disabled={isBeingSeated || isReadOnly || isPaused}
+                                                                    className="flex-1 min-h-[36px] px-3 py-1.5 rounded-xl border border-[#D8DCEB] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-[#F7F8FC] dark:hover:bg-slate-700 text-[#151B35] dark:text-slate-100 font-bold text-xs flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45"
+                                                                >
+                                                                    {targetIsBooth
+                                                                        ? `+${overCount} Flex`
+                                                                        : `+${overCount} Chair${overCount === 1 ? "" : "s"}`}
+                                                                </button>
+                                                                {hasOtherVacantTable && (
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => {
-                                                                            setExtraChairConfirm({
-                                                                                token,
-                                                                                tableIds: targetIdsForConfirm,
-                                                                                tableName: targetLabelForConfirm,
-                                                                                baseCapacity: effectiveCapacity,
-                                                                                partyPax: tokenPax,
-                                                                                isBooth: targetIsBooth,
-                                                                                preJoinedGroup: targetPreJoinedGroup,
-                                                                            });
+                                                                            setAssigningTargetTable(null);
+                                                                            setAssignModalSearch("");
+                                                                            setAssignTableToken(token);
+                                                                            setModalSelectedTableIds(targetIdsForConfirm);
+                                                                            setLockedBaseTableIds(targetIdsForConfirm);
+                                                                            setModalTableFilter("vacant");
+                                                                            setModalTableSearch("");
                                                                         }}
                                                                         disabled={isBeingSeated || isReadOnly || isPaused}
-                                                                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer shrink-0 disabled:opacity-45"
+                                                                        className="flex-1 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#513BFA] hover:bg-[#432EE0] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-[0_3px_10px_rgba(81,59,250,0.22)] transition-colors cursor-pointer disabled:opacity-45"
                                                                     >
-                                                                        <span>
-                                                                            {targetIsBooth
-                                                                                ? `+${extraNeeded} Flex`
-                                                                                : `+${extraNeeded} Chair${extraNeeded === 1 ? "" : "s"}`}
-                                                                        </span>
+                                                                        <Link2 size={13} />
+                                                                        <span>Join</span>
                                                                     </button>
-                                                                    {hasJoinCombo && joinComboIds && (
-                                                                        <>
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={async () => {
-                                                                                    const joined = await handleSeatWaitingToken(token, joinComboIds[0], {
-                                                                                        groupId: `merge_${joinComboIds.join("_")}`,
-                                                                                        tableIds: joinComboIds,
-                                                                                        tables: [],
-                                                                                        totalCapacity: joinComboCapacity,
-                                                                                        floorId: "",
-                                                                                    });
-                                                                                    if (joined) {
-                                                                                        setAssigningTargetTable(null);
-                                                                                        setAssignModalSearch("");
-                                                                                    }
-                                                                                }}
-                                                                                disabled={isBeingSeated || isReadOnly || isPaused}
-                                                                                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer shrink-0 disabled:opacity-45"
-                                                                            >
-                                                                                {isBeingSeated ? (
-                                                                                    <>
-                                                                                        <Loader2 size={13} className="animate-spin" />
-                                                                                        <span>Joining...</span>
-                                                                                    </>
-                                                                                ) : (
-                                                                                    <>
-                                                                                        <Link2 size={13} />
-                                                                                        <span>Join {comboLabel} ({joinComboCapacity}p)</span>
-                                                                                    </>
-                                                                                )}
-                                                                            </button>
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => {
-                                                                                    setAssigningTargetTable(null);
-                                                                                    setAssignModalSearch("");
-                                                                                    setAssignTableToken(token);
-                                                                                    setModalSelectedTableIds(joinComboIds);
-                                                                                    setModalTableFilter("vacant");
-                                                                                    setModalTableSearch("");
-                                                                                }}
-                                                                                disabled={isBeingSeated || isReadOnly || isPaused}
-                                                                                title="Customize which neighboring tables to join"
-                                                                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-bold text-xs cursor-pointer shrink-0 disabled:opacity-45"
-                                                                            >
-                                                                                Pick
-                                                                            </button>
-                                                                        </>
-                                                                    )}
-                                                                </div>
-                                                            );
-                                                        }
+                                                                )}
+                                                            </div>
+                                                        );
+                                                    }
 
-                                                        if (!isFit) {
-                                                            return (
-                                                                <button
-                                                                    type="button"
-                                                                    disabled
-                                                                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 font-bold text-xs flex items-center justify-center gap-1.5 cursor-not-allowed shrink-0"
-                                                                >
-                                                                    <span>
-                                                                        Needs {tokenPax}p ({effectiveCapacity} {isSharingTarget ? "left" : "seats"})
-                                                                    </span>
-                                                                </button>
-                                                            );
-                                                        }
-
+                                                    if (!isFit) {
                                                         return (
                                                             <button
                                                                 type="button"
-                                                                onClick={async () => {
-                                                                    const targetTableId = liveTargetTable.id;
-                                                                    const seated = await handleSeatWaitingToken(token, targetTableId, targetPreJoinedGroup);
-                                                                    if (seated) {
-                                                                        setAssigningTargetTable(null);
-                                                                        setAssignModalSearch("");
-                                                                    }
-                                                                }}
-                                                                disabled={isBeingSeated || isReadOnly || isPaused || !canSeatTargetTable}
-                                                                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
-                                                                    isSharingTarget
-                                                                        ? "bg-teal-600 hover:bg-teal-700"
-                                                                        : "bg-emerald-600 hover:bg-emerald-700"
-                                                                }`}
+                                                                disabled
+                                                                className="w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 font-semibold text-xs flex items-center justify-center cursor-not-allowed"
                                                             >
-                                                                {isBeingSeated ? (
-                                                                    <>
-                                                                        <Loader2 size={13} className="animate-spin" />
-                                                                        <span>Seating...</span>
-                                                                    </>
-                                                                ) : (
-                                                                    <>
-                                                                        <Check size={14} strokeWidth={2.5} />
-                                                                        <span>
-                                                                            {targetPreJoinedGroup
-                                                                                ? `Seat at ${targetPreJoinedGroup.tableIds.map((id) => tables.find((t) => t.id === id)?.name?.replace(/^table\s+/i, "T") || `T${id}`).join("+")}`
-                                                                                : isSharingTarget
-                                                                                    ? `Share ${liveTargetTable.name || `Table ${liveTargetTable.id}`}`
-                                                                                    : `Seat at ${liveTargetTable.name || `Table ${liveTargetTable.id}`}`}
-                                                                        </span>
-                                                                    </>
-                                                                )}
+                                                                Needs {tokenPax}p ({effectiveCapacity} {isSharingTarget ? "left" : "seats"})
                                                             </button>
                                                         );
-                                                    })()}
-                                                </div>
+                                                    }
+
+                                                    return (
+                                                        <button
+                                                            type="button"
+                                                            onClick={async () => {
+                                                                const targetTableId = liveTargetTable.id;
+                                                                const seated = await handleSeatWaitingToken(token, targetTableId, targetPreJoinedGroup);
+                                                                if (seated) {
+                                                                    setAssigningTargetTable(null);
+                                                                    setAssignModalSearch("");
+                                                                }
+                                                            }}
+                                                            disabled={isBeingSeated || isReadOnly || isPaused || !canSeatTargetTable}
+                                                            className={`w-full min-h-[36px] px-3 py-1.5 rounded-xl active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                                                                isSharingTarget
+                                                                    ? "bg-teal-600 hover:bg-teal-700"
+                                                                    : "bg-[#10B981] hover:bg-[#059669]"
+                                                            }`}
+                                                        >
+                                                            {isBeingSeated ? (
+                                                                <>
+                                                                    <Loader2 size={13} className="animate-spin" />
+                                                                    <span>Seating...</span>
+                                                                </>
+                                                            ) : (
+                                                                <>
+                                                                    <Check size={14} strokeWidth={2.5} />
+                                                                    <span>
+                                                                        {targetPreJoinedGroup
+                                                                            ? `Seat at ${targetPreJoinedGroup.tableIds.map((id) => tables.find((t) => t.id === id)?.name?.replace(/^table\s+/i, "T") || `T${id}`).join("+")}`
+                                                                            : isSharingTarget
+                                                                                ? `Share ${liveTargetTable.name || `Table ${liveTargetTable.id}`}`
+                                                                                : `Seat at ${liveTargetTable.name || `Table ${liveTargetTable.id}`}`}
+                                                                    </span>
+                                                                </>
+                                                            )}
+                                                        </button>
+                                                    );
+                                                })()}
                                             </div>
                                         );
                                     });
                                 })()}
                             </div>
 
-                            {/* Modal Footer */}
-                            <div className="p-4 px-6 border-t border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 flex items-center justify-between shrink-0">
-                                <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                                    <span className="font-semibold text-slate-700 dark:text-slate-300">
-                                        {waitingTokens.length}
-                                    </span>
-                                    <span>part{waitingTokens.length === 1 ? "y" : "ies"} currently in waitlist register</span>
-                                </div>
+                            {/* Minimal Footer */}
+                            <div className="px-4 py-3 border-t border-[#ECEEF7] dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between shrink-0">
+                                <span className="text-xs font-medium text-[#71809F] dark:text-slate-400">
+                                    {waitingTokens.length} waiting
+                                </span>
                                 <div className="flex items-center gap-2">
                                     <button
                                         type="button"
@@ -4523,10 +4363,10 @@ export default function DineTableGrid({
                                             setWalkInError(null);
                                             setIsWalkInModalOpen(true);
                                         }}
-                                        className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
+                                        className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 text-[#151B35] dark:text-slate-200 border border-[#E2E5F3] dark:border-slate-700 hover:bg-[#F7F8FC] dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
                                     >
                                         <UserPlus size={13} />
-                                        <span>Seat Walk-in Instead</span>
+                                        <span>Walk-in</span>
                                     </button>
                                     <button
                                         type="button"
@@ -4534,7 +4374,7 @@ export default function DineTableGrid({
                                             setAssigningTargetTable(null);
                                             setAssignModalSearch("");
                                         }}
-                                        className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                                        className="px-3 py-1.5 rounded-xl text-xs font-bold text-[#71809F] dark:text-slate-400 hover:bg-[#F0EEFF]/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                                     >
                                         Cancel
                                     </button>
@@ -4592,8 +4432,7 @@ export default function DineTableGrid({
                                 setExtraChairConfirm(null);
                                 setAssigningTargetTable(null);
                                 setAssignModalSearch("");
-                                setAssignTableToken(null);
-                                setModalSelectedTableIds([]);
+                                closeSelectTableModal();
                             }
                         }
                     } finally {
@@ -4611,7 +4450,8 @@ export default function DineTableGrid({
                         setAssignModalSearch("");
                         setIsWalkInModalOpen(false);
                         setAssignTableToken(token);
-                        setModalSelectedTableIds(joinComboIds && joinComboIds.length >= 2 ? joinComboIds : tableIds);
+                        setModalSelectedTableIds(tableIds);
+                        setLockedBaseTableIds(tableIds);
                         setModalTableFilter("vacant");
                         setModalTableSearch("");
                     } else if (tableIds[0] != null) {

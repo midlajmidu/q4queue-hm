@@ -614,19 +614,11 @@ const DineTable3D = React.memo(function DineTable3D({
 
   const glowColor = dimmed
     ? "#45404a"
-    : isSelected
-    ? "#fb7185"
     : isLingering
     ? "#ef4444"
-    : isExtended || isBenchFull
-    ? "#fb923c"
-    : isOccupied
-    ? "#6366f1"
-    : blocked
-    ? "#64748b"
-    : recommended
-    ? "#f59e0b"
-    : "#10b981";
+    : isOccupied || isSelected
+    ? "#3b82f6"
+    : "#e2e8f0";
 
   // Dynamic table dimensions based on capacity, shape, and custom extensions
   const { tableW, tableD, isRound } = getTableDimensions(
@@ -642,38 +634,18 @@ const DineTable3D = React.memo(function DineTable3D({
   const labelShiftZ = isOccupied && !isEditorMode && !dimmed ? Math.min(0.24, tableD * 0.19) : 0;
   const tableColor = dimmed
     ? "#39323d"
-    : isSelected
-    ? "#e11d48"
     : isLingering
     ? "#dc2626"
-    : isExtended
-    ? "#ea580c"
-    : isOccupied
-    ? "#4f46e5"
-    : blocked
-    ? "#64748b"
-    : recommended
-    ? "#f59e0b"
-    : isVacant
-    ? "#f3eadc"
-    : "#64748b";
+    : isOccupied || isSelected
+    ? "#2563eb"
+    : "#f8fafc";
   const chairColor = dimmed
     ? "#39323d"
-    : isSelected
-    ? "#fda4af"
     : isLingering
     ? "#fca5a5"
-    : isExtended
-    ? "#fdba74"
-    : isOccupied
-    ? "#818cf8"
-    : blocked
-    ? "#64748b"
-    : recommended
-    ? "#fcd34d"
-    : isVacant
-    ? "#e6dac9"
-    : "#64748b";
+    : isOccupied || isSelected
+    ? "#93c5fd"
+    : "#e2e8f0";
 
   // Chair slots distributed around the dynamic table (including extra chairs / elastic booth seats)
   const chairSlots = useMemo(
@@ -783,7 +755,7 @@ const DineTable3D = React.memo(function DineTable3D({
         text={`T${table.id}`}
         position={[0, tableY + 0.045, -labelShiftZ]}
         size={mainLabelSize}
-        color={isVacant && !dimmed && !blocked ? "#1e293b" : "#ffffff"}
+        color={!isOccupied && !isSelected && !dimmed ? "#1e293b" : "#ffffff"}
         flat
       />
       {isOccupied && !isEditorMode && !dimmed && (
@@ -797,14 +769,14 @@ const DineTable3D = React.memo(function DineTable3D({
           }
           position={[0, tableY + 0.048, labelShiftZ]}
           size={countLabelSize}
-          color={tableExtraChairs > 0 ? "#fcd34d" : isBenchFull ? "#fdba74" : "#fde68a"}
+          color="#ffffff"
           flat
         />
       )}
       {isSelected && !isEditorMode && <group ref={pin} position={[0, 2, 0]}>
         <mesh rotation={[Math.PI, 0, 0]}>
           <coneGeometry args={[0.26, 0.42, 12]} />
-          <meshBasicMaterial color="#fb7185" />
+          <meshBasicMaterial color="#3b82f6" />
         </mesh>
       </group>}
       {isEditorMode && isSelected && <Html position={[0, 2.3, 0]} center distanceFactor={14}>
@@ -1569,12 +1541,14 @@ function JoinedTableBridge({
   tableA,
   tableB,
   isOccupied,
+  isLingering = false,
   totalSeats,
   showLabel = true,
 }: {
   tableA: FloorTable;
   tableB: FloorTable;
   isOccupied: boolean;
+  isLingering?: boolean;
   totalSeats: number;
   showLabel?: boolean;
 }) {
@@ -1589,8 +1563,8 @@ function JoinedTableBridge({
   const dimsA = getTableDimensions(tableA.capacity, tableA.shape ?? "square", tableA.width, tableA.depth);
   const dimsB = getTableDimensions(tableB.capacity, tableB.shape ?? "square", tableB.width, tableB.depth);
   const bridgeDepth = Math.max(0.95, Math.min(dimsA.tableD, dimsB.tableD, dimsA.tableW, dimsB.tableW) * 0.85);
-  const topColor = isOccupied ? "#4338ca" : "#eee2cf";
-  const ringColor = isOccupied ? "#6366f1" : "#10b981";
+  const topColor = isLingering ? "#dc2626" : isOccupied ? "#2563eb" : "#f8fafc";
+  const ringColor = isLingering ? "#ef4444" : isOccupied ? "#3b82f6" : "#cbd5e1";
 
   return (
     <group position={[cx, 0, cz]} rotation={[0, -angle, 0]}>
@@ -2368,6 +2342,7 @@ export default function DineFloorScene({
                 tableA={edge.a}
                 tableB={edge.b}
                 isOccupied={edge.isOccupied}
+                isLingering={edge.isLingering}
                 totalSeats={edge.totalSeats}
                 showLabel={edge.showLabel}
               />

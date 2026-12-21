@@ -122,7 +122,6 @@ export default function DineFloor3D({
   const [paperViewOpen, setPaperViewOpen] = useState(false);
   const [paperSearch, setPaperSearch] = useState("");
   const [paperPaxFilter, setPaperPaxFilter] = useState<"all" | "1-2" | "3-4" | "5-6" | "7+">("all");
-  const [seatingPaperId, setSeatingPaperId] = useState<string | null>(null);
   const tableFocusHintId = useId();
   const [saveError, setSaveError] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -337,8 +336,12 @@ export default function DineFloor3D({
   return (
     <>
       <div className="relative flex min-h-10 flex-wrap items-center justify-start gap-x-3 bg-slate-950/95 px-2 py-1 text-[10px] text-slate-200">
-        {(["Available", "Smart Fit", "Selected", "Occupied", "Alert"] as const).map((label, index) => (
-          <span key={label} className="flex items-center gap-1"><span className={["bg-emerald-400", "bg-amber-400", "bg-rose-400", "bg-slate-400", "bg-red-500"][index] + " size-2 rounded-full"} />{label}</span>
+        {([
+          ["Available", "bg-white border border-slate-400"],
+          ["Occupied", "bg-blue-500"],
+          ["Lingering", "bg-red-500"],
+        ] as const).map(([label, dotClass]) => (
+          <span key={label} className="flex items-center gap-1"><span className={`${dotClass} size-2 rounded-full`} />{label}</span>
         ))}
         <span className="ml-auto font-semibold">{vacantCount} of {visibleTables.length} tables available</span>
       </div>
@@ -618,55 +621,22 @@ export default function DineFloor3D({
             ) : (
               filteredPaperWaiting.map((token) => {
                 const pax = getTokenPax(token);
-                const fitSingle = [...readyVacantTables]
-                  .filter((t) => t.capacity >= pax)
-                  .sort((a, b) => a.capacity - b.capacity)[0] || null;
-                const fitShared = !fitSingle
-                  ? tables
-                      .filter((t) => {
-                        if (blockedTableIds.has(t.id)) return false;
-                        const occ = getOccupancy(t.id, t.capacity);
-                        return !occ.isVacant && occ.spareSeats >= pax;
-                      })
-                      .sort(
-                        (a, b) =>
-                          getOccupancy(a.id, a.capacity).spareSeats -
-                          getOccupancy(b.id, b.capacity).spareSeats
-                      )[0] || null
-                  : null;
-                const fitJoined = !fitSingle && !fitShared
-                  ? preJoinedGroups
-                      .filter(
-                        (grp) =>
-                          grp.totalCapacity >= pax &&
-                          grp.tableIds.every((id) => {
-                            const tbl = tables.find((t) => t.id === id);
-                            return Boolean(tbl && getOccupancy(id, tbl.capacity).isVacant && !blockedTableIds.has(id));
-                          })
-                      )
-                      .sort((a, b) => a.totalCapacity - b.totalCapacity)[0] || null
-                  : null;
-                const totalReadySeats = readyVacantTables.reduce((sum, t) => sum + (t.capacity || 0), 0);
-                const canJoinToSeat = readyVacantTables.length >= 2 && totalReadySeats >= pax;
                 const cleanPhone = formatDisplayPhone(token.customer_phone);
-                const isBusy = seatingPaperId === token.id;
 
                 return (
                   <div
                     key={token.id}
                     className="rounded-2xl border border-[#E6E8F5] dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-[0_2px_10px_rgba(21,27,53,0.04)] hover:border-[#C7BFFA] dark:hover:border-[#513BFA]/50 transition-all space-y-3"
                   >
-                    <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="flex h-9 min-w-[52px] shrink-0 items-center justify-center rounded-xl bg-[#F0EEFF] dark:bg-[#513BFA]/20 px-2.5 font-mono text-xs font-extrabold text-[#513BFA] dark:text-[#C4B5FD]">
+                        #{prefix}{token.token_number}
+                      </span>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="shrink-0 rounded-lg bg-[#F0EEFF] dark:bg-[#513BFA]/20 px-2.5 py-0.5 font-mono text-xs font-extrabold text-[#513BFA] dark:text-[#C4B5FD]">
-                            #{prefix}{token.token_number}
-                          </span>
-                          <span className="truncate text-sm font-bold text-[#151B35] dark:text-white">
-                            {token.customer_name || "Guest"}
-                          </span>
-                        </div>
-                        <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[11px] font-medium text-[#71809F] dark:text-slate-400">
+                        <p className="truncate text-sm font-bold text-[#151B35] dark:text-white">
+                          {token.customer_name || "Guest"}
+                        </p>
+                        <div className="mt-1 flex items-center gap-2 flex-wrap text-[11px] font-medium text-[#71809F] dark:text-slate-400">
                           <span className="inline-flex items-center gap-1 rounded-full bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF7] dark:border-slate-700 px-2 py-0.5 font-bold text-[#151B35] dark:text-slate-200">
                             <Users size={11} className="text-[#513BFA] dark:text-[#A78BFA]" />
                             {pax} Pax
@@ -674,88 +644,17 @@ export default function DineFloor3D({
                           {cleanPhone && <span className="font-mono">{cleanPhone}</span>}
                         </div>
                       </div>
+                    </div>
+
+                    {!isReadOnly && (
                       <button
                         type="button"
                         onClick={() => openOperation(() => onOpenAssignModal(token))}
                         disabled={isReadOnly || isPaused}
-                        className="shrink-0 rounded-xl border border-[#DCD7FB] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-[#F0EEFF] dark:hover:bg-slate-700 hover:border-[#513BFA]/40 px-3 py-1.5 text-[11px] font-bold text-[#513BFA] dark:text-[#C4B5FD] transition-colors disabled:opacity-45 cursor-pointer"
+                        className="w-full rounded-xl border border-[#DCD7FB] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-[#F0EEFF] dark:hover:bg-slate-700 hover:border-[#513BFA]/40 px-3 py-2 text-xs font-bold text-[#513BFA] dark:text-[#C4B5FD] transition-colors disabled:opacity-45 cursor-pointer"
                       >
                         Choose Table
                       </button>
-                    </div>
-
-                    {!isReadOnly && (fitSingle || fitShared || fitJoined || canJoinToSeat) && (
-                      <div className="flex items-center gap-1.5">
-                        {fitSingle ? (
-                          <button
-                            type="button"
-                            disabled={isPaused || isBusy}
-                            onClick={async () => {
-                              setSeatingPaperId(token.id);
-                              try {
-                                const ok = await onSeatWaitingParty?.(token, fitSingle.id, null);
-                                if (ok !== false) setSelectedTableId(fitSingle.id);
-                              } finally {
-                                setSeatingPaperId(null);
-                              }
-                            }}
-                            className="flex-1 rounded-xl bg-[#10B981] hover:bg-[#059669] px-3 py-2 text-xs font-bold text-white shadow-[0_3px_10px_rgba(16,185,129,0.22)] transition-colors disabled:opacity-45 cursor-pointer truncate"
-                          >
-                            {isBusy ? "Seating..." : `Seat at ${fitSingle.name || `Table ${fitSingle.id}`} (${fitSingle.capacity}p)`}
-                          </button>
-                        ) : fitShared ? (
-                          <button
-                            type="button"
-                            disabled={isPaused || isBusy}
-                            onClick={async () => {
-                              setSeatingPaperId(token.id);
-                              try {
-                                const ok = await onSeatWaitingParty?.(token, fitShared.id, null);
-                                if (ok !== false) setSelectedTableId(fitShared.id);
-                              } finally {
-                                setSeatingPaperId(null);
-                              }
-                            }}
-                            className="flex-1 rounded-xl bg-teal-600 hover:bg-teal-700 px-3 py-2 text-xs font-bold text-white shadow-[0_3px_10px_rgba(13,148,136,0.22)] transition-colors disabled:opacity-45 cursor-pointer truncate"
-                          >
-                            {isBusy
-                              ? "Sharing..."
-                              : `Share at ${fitShared.name || `Table ${fitShared.id}`} (${getOccupancy(fitShared.id, fitShared.capacity).spareSeats} left)`}
-                          </button>
-                        ) : fitJoined ? (
-                          <button
-                            type="button"
-                            disabled={isPaused || isBusy}
-                            onClick={async () => {
-                              setSeatingPaperId(token.id);
-                              try {
-                                const ok = await onSeatWaitingParty?.(token, fitJoined.tableIds[0], fitJoined);
-                                if (ok !== false) setSelectedTableId(fitJoined.tableIds[0]);
-                              } finally {
-                                setSeatingPaperId(null);
-                              }
-                            }}
-                            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#513BFA] hover:bg-[#432EE0] px-3 py-2 text-xs font-bold text-white shadow-[0_3px_10px_rgba(81,59,250,0.22)] transition-colors disabled:opacity-45 cursor-pointer truncate"
-                          >
-                            <Link2 size={13} />
-                            <span>
-                              {isBusy
-                                ? "Seating..."
-                                : `Seat at ${fitJoined.tableIds.map((id) => `T${id}`).join(" + ")} (${fitJoined.totalCapacity}p)`}
-                            </span>
-                          </button>
-                        ) : canJoinToSeat ? (
-                          <button
-                            type="button"
-                            disabled={isPaused}
-                            onClick={() => openOperation(() => onOpenAssignModal(token))}
-                            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#513BFA] hover:bg-[#432EE0] px-3 py-2 text-xs font-bold text-white shadow-[0_3px_10px_rgba(81,59,250,0.22)] transition-colors disabled:opacity-45 cursor-pointer truncate"
-                          >
-                            <Link2 size={13} />
-                            <span>Join Tables to Seat ({pax}p)</span>
-                          </button>
-                        ) : null}
-                      </div>
                     )}
                   </div>
                 );

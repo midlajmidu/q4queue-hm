@@ -82,7 +82,6 @@ export default function DineTableHUD({
   vacantTables,
   onClose,
 }: Props) {
-  const [isSharingMatch, setIsSharingMatch] = React.useState(false);
   const table = tables.find((t) => t.id === tableId);
   if (!table) return null;
 
@@ -108,21 +107,6 @@ export default function DineTableHUD({
     : isVacant
       ? table.capacity
       : groupCapacity;
-  const sortByBestFitWait = (a: WaitingToken, b: WaitingToken) => {
-    const paxDiff = getTokenPax(b) - getTokenPax(a);
-    if (paxDiff !== 0) return paxDiff;
-    const tA = a.created_at ? new Date(a.created_at).getTime() : 0;
-    const tB = b.created_at ? new Date(b.created_at).getTime() : 0;
-    return (Number.isFinite(tA) ? tA : 0) - (Number.isFinite(tB) ? tB : 0);
-  };
-  const bestMatch = [...waitingTokens]
-    .filter((token) => getTokenPax(token) <= effectiveCapacity)
-    .sort(sortByBestFitWait)[0];
-  const shareMatch = isPartiallyOccupied && !isBlocked
-    ? [...waitingTokens]
-        .filter((token) => getTokenPax(token) <= spareSeats)
-        .sort(sortByBestFitWait)[0]
-    : undefined;
   const allTokensBilledOrPaid = !isVacant && tokens.every((t) => t.payment_status === "unpaid" || t.payment_status === "paid");
   const hasAnyBillGiven = !isVacant && (
     allTokensBilledOrPaid ||
@@ -273,12 +257,6 @@ export default function DineTableHUD({
                 {isPreJoinedAllReady && preJoinedGroup ? `Assign customer (${effectiveCapacity}p)` : "Assign customer"}
               </button>
               <button type="button" disabled={isPaused} className={actionClass} onClick={() => onWalkIn(tableId)}>Walk-in</button>
-              {bestMatch && (
-                <button type="button" disabled={isPaused} className={actionClass}
-                  onClick={() => { onSeatNext(tableId, effectiveCapacity, isPreJoinedAllReady ? preJoinedGroup : null); onClose(); }}>
-                  Seat #{prefix}{bestMatch.token_number} ({getTokenPax(bestMatch)}p)
-                </button>
-              )}
               {!preJoinedGroup && vacantTables.length > 0 && (
                 <button type="button" disabled={isPaused} className={actionClass}
                   onClick={() => { onJoinTable(null, tableId, tableName); onClose(); }}>
@@ -371,27 +349,6 @@ export default function DineTableHUD({
                   >
                     <UserPlus size={13} /> Walk-in (+{spareSeats}p)
                   </button>
-                  {shareMatch && (
-                    <button
-                      type="button"
-                      disabled={isPaused || isSharingMatch}
-                      onClick={async () => {
-                        if (onSeatWaitingParty) {
-                          setIsSharingMatch(true);
-                          try {
-                            await onSeatWaitingParty(shareMatch, tableId, null);
-                          } finally {
-                            setIsSharingMatch(false);
-                          }
-                        } else {
-                          onOpenAssignModal(shareMatch);
-                        }
-                      }}
-                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-teal-400/45 bg-teal-500/20 hover:bg-teal-500/30 px-2.5 text-xs font-semibold text-teal-200 disabled:opacity-45 cursor-pointer"
-                    >
-                      Seat #{prefix}{shareMatch.token_number} ({getTokenPax(shareMatch)}p)
-                    </button>
-                  )}
                 </>
               )}
               {isBoothTable && onToggleBenchFull && (isPartiallyOccupied || isBenchFull) && (

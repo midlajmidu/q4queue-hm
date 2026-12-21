@@ -351,19 +351,21 @@ export function collectFloorJoinedEdges(
     primaryToken: ServingToken | null;
     tokenTables: number[];
     isVacant: boolean;
+    isLingering?: boolean;
   },
   preJoinedGroups: JoinedTableGroup[]
-): Array<{ a: FloorTable; b: FloorTable; isOccupied: boolean; totalSeats: number; showLabel: boolean }> {
-  const edgeMap = new Map<string, { a: FloorTable; b: FloorTable; isOccupied: boolean; totalSeats: number; showLabel: boolean }>();
+): Array<{ a: FloorTable; b: FloorTable; isOccupied: boolean; isLingering: boolean; totalSeats: number; showLabel: boolean }> {
+  const edgeMap = new Map<string, { a: FloorTable; b: FloorTable; isOccupied: boolean; isLingering: boolean; totalSeats: number; showLabel: boolean }>();
   const tableById = new Map(floorTables.map((t) => [t.id, t]));
 
-  const addEdge = (a: FloorTable, b: FloorTable, isOccupied: boolean, totalSeats: number, showLabel: boolean) => {
+  const addEdge = (a: FloorTable, b: FloorTable, isOccupied: boolean, isLingering: boolean, totalSeats: number, showLabel: boolean) => {
     const key = a.id < b.id ? `${a.id}-${b.id}` : `${b.id}-${a.id}`;
     const existing = edgeMap.get(key);
     edgeMap.set(key, {
       a: a.id < b.id ? a : b,
       b: a.id < b.id ? b : a,
       isOccupied: Boolean(existing?.isOccupied || isOccupied),
+      isLingering: Boolean(existing?.isLingering || isLingering),
       totalSeats: Math.max(existing?.totalSeats ?? 0, totalSeats),
       showLabel: Boolean(existing?.showLabel || showLabel),
     });
@@ -376,11 +378,12 @@ export function collectFloorJoinedEdges(
       .filter((t): t is FloorTable => Boolean(t));
     if (onThisFloor.length < 2) continue;
     const isOccupied = onThisFloor.some((t) => !getOccupancy(t.id, t.capacity).isVacant);
+    const isLingering = onThisFloor.some((t) => Boolean(getOccupancy(t.id, t.capacity).isLingering));
     const totalSeats = onThisFloor.reduce((sum, t) => sum + (t.capacity || 0), 0);
     const edges = buildJoinedEdges(onThisFloor);
     const labelIdx = Math.floor((edges.length - 1) / 2);
     edges.forEach(([a, b], idx) => {
-      addEdge(a, b, isOccupied, totalSeats, idx === labelIdx);
+      addEdge(a, b, isOccupied, isLingering, totalSeats, idx === labelIdx);
     });
   }
 
@@ -396,11 +399,12 @@ export function collectFloorJoinedEdges(
           .map((id) => tableById.get(id))
           .filter((t): t is FloorTable => Boolean(t));
         if (linked.length >= 2) {
+          const isLingering = linked.some((t) => Boolean(getOccupancy(t.id, t.capacity).isLingering));
           const totalSeats = linked.reduce((sum, t) => sum + (t.capacity || 0), 0);
           const edges = buildJoinedEdges(linked);
           const labelIdx = Math.floor((edges.length - 1) / 2);
           edges.forEach(([a, b], idx) => {
-            addEdge(a, b, true, totalSeats, idx === labelIdx);
+            addEdge(a, b, true, isLingering, totalSeats, idx === labelIdx);
           });
         }
       }
