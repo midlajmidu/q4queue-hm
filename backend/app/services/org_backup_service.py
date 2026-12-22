@@ -115,23 +115,31 @@ async def create_org_backup(parent_org_id: uuid.UUID, db: AsyncSession, is_safet
             data["tokens"] = []
             data["messages"] = []
             
-        with open(filepath, "w") as f:
-            json.dump(data, f)
-            
-        size_bytes = os.path.getsize(filepath)
-        
+        def _dump_backup_sync() -> int:
+            with open(filepath, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            return os.path.getsize(filepath)
+
+        size_bytes = await asyncio.to_thread(_dump_backup_sync)
+
         if not is_safety_backup:
             backup_record.status = BackupStatus.success
             backup_record.size_bytes = size_bytes
             await db.commit()
-            
+
         return backup_record
-        
+
     except Exception as e:
         logger.error(f"Backup failed for parent org {parent_org_id}: {e}")
         if not is_safety_backup:
-            backup_record.status = BackupStatus.failed
-            await db.commit()
+            try:
+                await db.rollback()
+                backup_record = await db.get(OrgBackup, backup_record.id)
+                if backup_record:
+                    backup_record.status = BackupStatus.failed
+                    await db.commit()
+            except Exception:
+                logger.exception("Failed to mark org backup %s as failed", parent_org_id)
         raise e
 
 async def restore_org_backup(parent_org_id: uuid.UUID, filepath: str, db: AsyncSession):

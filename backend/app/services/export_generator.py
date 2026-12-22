@@ -1,9 +1,14 @@
+import asyncio
+import csv
+import logging
 import os
 import uuid
 import pandas as pd
 from datetime import datetime, timezone, timedelta
+from typing import Optional
+from zoneinfo import ZoneInfo
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, func
+from sqlalchemy import select, and_, or_, func, update
 from app.models.export_job import ExportJob
 from app.models.user import User
 from app.models.organization import Organization
@@ -11,12 +16,56 @@ from app.models.queue import Queue
 from app.models.session import Session
 from app.models.token import Token
 import openpyxl
+from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
+from openpyxl.utils import get_column_letter
 from app.models.parent_organization import ParentOrganization
 from app.core.tz_helpers import safe_zoneinfo, to_org_local, to_org_local_date, to_org_local_time, get_org_timezone
 
+logger = logging.getLogger(__name__)
+
 EXPORTS_DIR = "exports"
 os.makedirs(EXPORTS_DIR, exist_ok=True)
+
+STALE_EXPORT_TIMEOUT_MINUTES = 15
+_ACTIVE_EXPORT_TASKS: set[asyncio.Task] = set()
+
+
+def launch_export_task(job_id: uuid.UUID) -> asyncio.Task:
+    """Spawn export generation as a tracked asyncio task so it cannot be garbage-collected."""
+    task = asyncio.create_task(generate_export(job_id))
+    _ACTIVE_EXPORT_TASKS.add(task)
+    task.add_done_callback(_ACTIVE_EXPORT_TASKS.discard)
+    return task
+
+
+async def reap_stale_export_jobs(
+    db: AsyncSession,
+    parent_org_id: Optional[uuid.UUID] = None,
+    stale_after_minutes: int = STALE_EXPORT_TIMEOUT_MINUTES,
+) -> int:
+    """Mark orphaned pending/processing export jobs (e.g. from worker restart/timeout) as failed."""
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=stale_after_minutes)
+    conditions = [
+        ExportJob.status.in_(["pending", "processing"]),
+        ExportJob.created_at < cutoff,
+    ]
+    if parent_org_id is not None:
+        conditions.append(ExportJob.parent_org_id == parent_org_id)
+
+    stmt = (
+        update(ExportJob)
+        .where(*conditions)
+        .values(
+            status="failed",
+            error_message="Export was interrupted by a server timeout or restart. Please request the export again.",
+            completed_at=datetime.now(timezone.utc),
+        )
+    )
+    res = await db.execute(stmt)
+    if res.rowcount:
+        await db.commit()
+    return res.rowcount or 0
 
 async def _resolve_date_bounds(db: AsyncSession, job: ExportJob):
     branch_ids = job.filters.get("branch_ids", [])
@@ -91,30 +140,32 @@ def _apply_date_filter(stmt, start_date, end_date, tz):
     return stmt
 
 
-async def _generate_structured_excel(sections: list, file_path: str):
+def _write_structured_excel_sync(sections: list, file_path: str) -> None:
     wb = openpyxl.Workbook()
     ws = wb.active
-    
+
     header_fill = PatternFill(start_color="333333", end_color="333333", fill_type="solid")
     header_font = Font(color="FFFFFF", bold=True)
     section_font = Font(size=14, bold=True)
     thin_border = Border(left=Side(style='thin'), right=Side(style='thin'), top=Side(style='thin'), bottom=Side(style='thin'))
 
+    col_widths: dict[int, int] = {}
     row_idx = 1
     for section in sections:
         title = section.get('title')
-        data = section.get('data') # List of dicts
-        
+        data = section.get('data')  # List of dicts
+
         if title:
             cell = ws.cell(row=row_idx, column=1, value=title)
             cell.font = section_font
+            col_widths[1] = max(col_widths.get(1, 10), min(len(str(title)), 48))
             row_idx += 2
-            
+
         if not data:
             ws.cell(row=row_idx, column=1, value="No data available")
             row_idx += 2
             continue
-            
+
         headers = list(data[0].keys())
         for col_idx, h in enumerate(headers, 1):
             cell = ws.cell(row=row_idx, column=col_idx, value=h)
@@ -122,34 +173,32 @@ async def _generate_structured_excel(sections: list, file_path: str):
             cell.font = header_font
             cell.border = thin_border
             cell.alignment = Alignment(horizontal='center')
-        
+            col_widths[col_idx] = max(col_widths.get(col_idx, 10), len(str(h)))
+
         row_idx += 1
-        
+
         for row_data in data:
             for col_idx, h in enumerate(headers, 1):
                 val = row_data.get(h)
                 cell = ws.cell(row=row_idx, column=col_idx, value=val)
                 cell.border = thin_border
+                if val is not None:
+                    col_widths[col_idx] = max(col_widths.get(col_idx, 10), len(str(val)))
             row_idx += 1
-            
-        row_idx += 2 # Space between sections
-        
-    for col in ws.columns:
-        max_length = 0
-        column = col[0].column_letter
-        for cell in col:
-            try:
-                if len(str(cell.value)) > max_length:
-                    max_length = len(str(cell.value))
-            except:
-                pass
-        ws.column_dimensions[column].width = min(max_length + 2, 50)
-        
+
+        row_idx += 2  # Space between sections
+
+    for col_idx, max_len in col_widths.items():
+        ws.column_dimensions[get_column_letter(col_idx)].width = min(max_len + 3, 50)
+
     wb.save(file_path)
 
 
-async def _generate_csv(sections: list, file_path: str):
-    import csv
+async def _generate_structured_excel(sections: list, file_path: str):
+    await asyncio.to_thread(_write_structured_excel_sync, sections, file_path)
+
+
+def _write_sections_csv_sync(sections: list, file_path: str) -> None:
     with open(file_path, mode='w', newline='', encoding='utf-8') as f:
         writer = csv.writer(f)
         for section in sections:
@@ -161,12 +210,16 @@ async def _generate_csv(sections: list, file_path: str):
                 writer.writerow(["No data available"])
                 writer.writerow([])
                 continue
-                
+
             headers = list(data[0].keys())
             writer.writerow(headers)
             for row in data:
                 writer.writerow([row.get(h, "") for h in headers])
             writer.writerow([])
+
+
+async def _generate_csv(sections: list, file_path: str):
+    await asyncio.to_thread(_write_sections_csv_sync, sections, file_path)
 
 
 def _format_time(seconds: float) -> str:
@@ -213,7 +266,7 @@ async def _report_executive_summary(job: ExportJob, db: AsyncSession, file_path:
     staff_stmt = select(
         User.org_id,
         func.count(User.id).label("total"),
-        func.sum(func.cast(User.is_active, func.integer())).label("active")
+        func.count(User.id).filter(User.is_active.is_(True)).label("active")
     ).where(User.org_id.in_(org_ids), User.role.in_(["admin", "staff"])).group_by(User.org_id)
     staff_res = await db.execute(staff_stmt)
     staff_counts = {row.org_id: {"total": row.total, "active": row.active} for row in staff_res.fetchall()}
@@ -370,7 +423,7 @@ async def _report_branch_performance(job: ExportJob, db: AsyncSession, file_path
     staff_stmt = select(
         User.org_id,
         func.count(User.id).label("total"),
-        func.sum(func.cast(User.is_active, func.integer())).label("active")
+        func.count(User.id).filter(User.is_active.is_(True)).label("active")
     ).where(User.org_id.in_(org_ids), User.role.in_(["admin", "staff"])).group_by(User.org_id)
     staff_res = await db.execute(staff_stmt)
     staff_counts = {row.org_id: {"total": row.total, "active": row.active} for row in staff_res.fetchall()}
@@ -451,7 +504,6 @@ async def _report_staff_performance(job: ExportJob, db: AsyncSession, file_path:
         return [{"Message": "No branches found."}]
         
     from app.models.token import TokenStatus
-    from sqlalchemy import or_
     
     stmt = select(
         User.id,
@@ -676,23 +728,24 @@ async def generate_export(job_id: uuid.UUID):
         job = await db.get(ExportJob, job_id)
         if not job:
             return
-            
+
         try:
             job.status = "processing"
+            job.error_message = None
             await db.commit()
-            
+
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            filename = f"{job.report_type.replace(' ', '_')}_{timestamp}"
-            
+            filename = f"{job.report_type.replace(' ', '_')}_{timestamp}_{str(job.id)[:6]}"
+
             if job.report_type == "Customer Detailed Report":
                 file_path = await _generate_customer_detailed_report(job, db, filename)
             else:
                 fmt = job.format.upper()
                 if fmt == "PDF":
-                    fmt = "EXCEL" # Replaced custom pdf generation with well-formatted single sheet excel
-                    
+                    fmt = "EXCEL"  # Structured single-sheet Excel output
+
                 file_path = os.path.join(EXPORTS_DIR, f"{filename}.{'csv' if fmt == 'CSV' else 'xlsx'}")
-                
+
                 if job.report_type == "Executive Summary":
                     await _report_executive_summary(job, db, file_path, fmt)
                 elif job.report_type == "Branch Performance Report":
@@ -707,16 +760,31 @@ async def generate_export(job_id: uuid.UUID):
             job.file_path = file_path
             job.status = "completed"
             job.completed_at = datetime.now(timezone.utc)
-            
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            job.status = "failed"
-            job.error_message = str(e)
-            job.completed_at = datetime.now(timezone.utc)
-            
-        finally:
             await db.commit()
+
+        except BaseException as e:
+            is_cancelled = isinstance(e, asyncio.CancelledError)
+            logger.exception("Export job %s failed", job_id)
+            try:
+                await db.rollback()
+            except Exception:
+                pass
+            try:
+                async with AsyncSessionLocal() as err_db:
+                    err_job = await err_db.get(ExportJob, job_id)
+                    if err_job:
+                        err_job.status = "failed"
+                        err_job.error_message = (
+                            "Export was cancelled during server shutdown. Please request the export again."
+                            if is_cancelled
+                            else str(e)[:500]
+                        )
+                        err_job.completed_at = datetime.now(timezone.utc)
+                        await err_db.commit()
+            except Exception:
+                logger.exception("Failed to record failure state for export job %s", job_id)
+            if is_cancelled:
+                raise
 
 def _generate_pdf(df, file_path, title):
     from reportlab.lib.pagesizes import letter
@@ -748,10 +816,229 @@ def _generate_pdf(df, file_path, title):
 
 # ── Customer Detailed Report Logic ──
 
+_CUSTOMER_REPORT_HEADERS = [
+    "Date",
+    "Token Number",
+    "Queue",
+    "Service Line",
+    "Customer Name",
+    "Customer Phone",
+    "Pax",
+    "Status",
+    "Created At",
+    "Served At",
+    "Completed At",
+    "Skipped At",
+    "Recalled At",
+    "Removed At",
+    "Wait Time (mins)",
+    "Serve Time (mins)",
+    "Served By",
+    "Completed By",
+    "Removed By",
+    "Call Method",
+    "Entry Type",
+    "Timezone",
+]
+
+
+def _write_customer_excel_sync(
+    file_path: str,
+    report_title: str,
+    summary_rows: list[tuple[str, object]],
+    grouped_rows: dict[str, dict[str, dict[str, list[tuple]]]],
+    col_widths: list[int],
+) -> None:
+    """Stream styled Excel report using write_only=True for constant memory & multi-second full-year speed."""
+    wb = openpyxl.Workbook(write_only=True)
+    ws = wb.create_sheet(title="Report")
+
+    # Set pre-computed column widths BEFORE appending rows (required in write_only mode)
+    for idx, max_len in enumerate(col_widths, 1):
+        ws.column_dimensions[get_column_letter(idx)].width = min(max(max_len + 2, 10), 50)
+
+    thin_side = Side(style="thin")
+    thin_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+    title_font = Font(bold=True, size=16)
+    sec_font = Font(bold=True, size=14)
+    date_font = Font(bold=True, size=12)
+    queue_font = Font(bold=True, size=11)
+    bold_font = Font(bold=True)
+    hdr_fill = PatternFill(start_color="F3F4F6", end_color="F3F4F6", fill_type="solid")
+
+    def styled_cell(val: object, font: Optional[Font] = None, fill: Optional[PatternFill] = None, border: Optional[Border] = None):
+        c = WriteOnlyCell(ws, value=val)
+        if font is not None:
+            c.font = font
+        if fill is not None:
+            c.fill = fill
+        if border is not None:
+            c.border = border
+        return c
+
+    # Report Title
+    ws.append([styled_cell(report_title, font=title_font)])
+    ws.append([])
+
+    # Report Summary
+    ws.append([styled_cell("Report Summary", font=sec_font)])
+    ws.append([styled_cell("Metric", font=bold_font), styled_cell("Value", font=bold_font)])
+    for metric, val in summary_rows:
+        ws.append([metric, val])
+    ws.append([])
+
+    if not grouped_rows:
+        ws.append(["No customer records found for the selected criteria."])
+        wb.save(file_path)
+        return
+
+    # Pre-build reusable header cell descriptors per table block
+    for branch, dates_map in grouped_rows.items():
+        ws.append([styled_cell(f"BRANCH: {branch}", font=sec_font)])
+        ws.append([])
+        ws.append(["---"])
+
+        for date_str, queues_map in dates_map.items():
+            ws.append([styled_cell(f"DATE: {date_str}", font=date_font)])
+            ws.append([])
+            ws.append(["---"])
+
+            for queue_name, rows in queues_map.items():
+                ws.append([styled_cell(f"QUEUE: {queue_name}", font=queue_font)])
+                ws.append([])
+                ws.append([styled_cell(h, font=bold_font, fill=hdr_fill, border=thin_border) for h in _CUSTOMER_REPORT_HEADERS])
+
+                # Apply cell borders on moderate datasets; stream raw values above 25k rows for peak speed
+                apply_row_borders = len(rows) <= 25000
+                if apply_row_borders:
+                    for row_tuple in rows:
+                        ws.append([styled_cell(v, border=thin_border) for v in row_tuple])
+                else:
+                    for row_tuple in rows:
+                        ws.append(list(row_tuple))
+
+                ws.append([])
+                ws.append(["---"])
+                ws.append([])
+
+    wb.save(file_path)
+
+
+def _write_customer_csv_sync(
+    file_path: str,
+    report_title: str,
+    summary_rows: list[tuple[str, object]],
+    grouped_rows: dict[str, dict[str, dict[str, list[tuple]]]],
+) -> None:
+    with open(file_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        if not grouped_rows:
+            writer.writerow(["Metric", "Value"])
+            for metric, val in summary_rows:
+                writer.writerow([metric, val])
+            return
+
+        f.write(f"# {report_title}\n\n")
+        f.write("--- REPORT SUMMARY ---\n")
+        writer.writerow(["Metric", "Value"])
+        for metric, val in summary_rows:
+            writer.writerow([metric, val])
+        f.write("\n\n--- DETAILED RECORDS ---\n")
+
+        for branch in sorted(grouped_rows.keys()):
+            dates_map = grouped_rows[branch]
+            for date_str in sorted(dates_map.keys()):
+                queues_map = dates_map[date_str]
+                for queue_name in sorted(queues_map.keys()):
+                    f.write(f"\n## Branch: {branch}\n")
+                    f.write(f"### Date: {date_str}\n")
+                    f.write(f"#### Queue: {queue_name}\n")
+                    writer.writerow(_CUSTOMER_REPORT_HEADERS)
+                    writer.writerows(queues_map[queue_name])
+
+
+def _write_customer_pdf_sync(
+    file_path: str,
+    report_title: str,
+    summary_rows: list[tuple[str, object]],
+    grouped_rows: dict[str, dict[str, dict[str, list[tuple]]]],
+    total_rows: int,
+) -> None:
+    from reportlab.lib.pagesizes import landscape, A3
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib import colors
+
+    doc = SimpleDocTemplate(file_path, pagesize=landscape(A3), rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=30)
+    elements = []
+    styles = getSampleStyleSheet()
+
+    elements.append(Paragraph(report_title, styles["Title"]))
+    elements.append(Spacer(1, 20))
+
+    elements.append(Paragraph("Report Summary", styles["Heading2"]))
+    sum_data = [["Metric", "Value"]] + [[str(m), str(v)] for m, v in summary_rows]
+    sum_t = Table(sum_data)
+    sum_t.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#4f46e5")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
+        ("ALIGN", (0, 0), (-1, -1), "LEFT"),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), 10),
+        ("BACKGROUND", (0, 1), (-1, -1), colors.whitesmoke),
+        ("GRID", (0, 0), (-1, -1), 1, colors.lightgrey),
+    ]))
+    elements.append(sum_t)
+    elements.append(Spacer(1, 30))
+
+    if not grouped_rows:
+        elements.append(Paragraph("No customer records found for the selected criteria.", styles["Normal"]))
+        doc.build(elements)
+        return
+
+    if total_rows > 1000:
+        elements.append(Paragraph("Note: PDF output is limited to 1000 rows. Please export to Excel/CSV for the full dataset.", styles["Normal"]))
+        elements.append(Spacer(1, 10))
+
+    pdf_headers = _CUSTOMER_REPORT_HEADERS[1:]  # Drop 'Date' column inside per-date PDF table
+    emitted = 0
+    for branch in sorted(grouped_rows.keys()):
+        for date_str in sorted(grouped_rows[branch].keys()):
+            for queue_name in sorted(grouped_rows[branch][date_str].keys()):
+                if emitted >= 1000:
+                    break
+                rows = grouped_rows[branch][date_str][queue_name]
+                slice_rows = rows[: max(0, 1000 - emitted)]
+                emitted += len(slice_rows)
+
+                elements.append(Paragraph(f"Branch: {branch}", styles["Heading3"]))
+                elements.append(Paragraph(f"Date: {date_str}", styles["Normal"]))
+                elements.append(Paragraph(f"Queue: {queue_name}", styles["Normal"]))
+                elements.append(Spacer(1, 10))
+
+                table_data = [pdf_headers] + [["" if v is None else str(v) for v in row[1:]] for row in slice_rows]
+                t = Table(table_data, repeatRows=1)
+                t.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#6b7280")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
+                    ("ALIGN", (0, 0), (-1, -1), "LEFT"),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, 0), 9),
+                    ("FONTSIZE", (0, 1), (-1, -1), 8),
+                    ("BOTTOMPADDING", (0, 0), (-1, 0), 8),
+                    ("BACKGROUND", (0, 1), (-1, -1), colors.white),
+                    ("GRID", (0, 0), (-1, -1), 1, colors.lightgrey),
+                ]))
+                elements.append(t)
+                elements.append(Spacer(1, 20))
+
+    doc.build(elements)
+
+
 async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, filename: str) -> str:
-    # Build Query
-    date_col = func.coalesce(Session.session_date, func.date(Token.created_at))
-    
+    local_date_expr = func.date(func.timezone(func.coalesce(Organization.timezone, "Asia/Kolkata"), Token.created_at))
+    date_col = func.coalesce(Session.session_date, local_date_expr)
+
     from sqlalchemy.orm import aliased
     CompletedByUser = aliased(User)
 
@@ -784,7 +1071,7 @@ async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, f
             Token.removed_by,
             Token.skipped_at,
             Token.recalled_at,
-            Token.deleted_at
+            Token.deleted_at,
         )
         .select_from(Token)
         .join(Organization, Token.org_id == Organization.id)
@@ -796,441 +1083,211 @@ async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, f
     )
 
     filters = job.filters or {}
-    
+
     # 1. Branch filter
     branch_ids = filters.get("branch_ids")
     if branch_ids:
         stmt = stmt.where(Organization.id.in_([uuid.UUID(b) for b in branch_ids]))
-        
+
     # 2. Queue filter
     queue_names = filters.get("queue_names")
     if queue_names:
         stmt = stmt.where(Queue.name.in_(queue_names))
-        
+
     # 3. Date Range
     date_range = filters.get("date_range", "All Time")
     start_date, end_date, tz = await _resolve_date_bounds(db, job)
-    
+
     if start_date and end_date and date_range != "All Time":
-        from sqlalchemy import or_, and_
         start_dt = datetime.combine(start_date, datetime.min.time()).replace(tzinfo=tz)
         end_dt = datetime.combine(end_date, datetime.max.time()).replace(tzinfo=tz)
         stmt = stmt.where(
             or_(
                 and_(Token.created_at >= start_dt, Token.created_at <= end_dt),
-                Session.session_date.between(start_date, end_date)
+                Session.session_date.between(start_date, end_date),
             )
         )
 
-    # Order by hierarchy
     stmt = stmt.order_by(
         Organization.name,
         date_col.desc(),
         Queue.name,
-        Token.created_at
+        Token.created_at,
     )
 
-    res = await db.execute(stmt)
-    records = res.all()
-
-    # Process data
-    formatted_data = []
-    total_wait_secs = 0
-    total_serve_secs = 0
-    served_count = 0
-    cancelled_count = 0
-
-    unique_branches = set()
-    unique_queues = set()
-
-    for r in records:
-        branch = r.branch_name
-        branch_tz = r.branch_timezone or "Asia/Kolkata"
-        q_name = r.queue_name
-        unique_branches.add(branch)
-        unique_queues.add(f"{branch}-{q_name}")
-        
-        # Calculate Wait Time
-        wait_mins = None
-        if r.served_at and r.created_at:
-            w_secs = (r.served_at - r.created_at).total_seconds()
-            wait_mins = round(w_secs / 60, 2)
-            if r.status == "done":
-                total_wait_secs += w_secs
-                
-        # Calculate Service Time
-        serve_mins = None
-        if r.completed_at and r.served_at:
-            s_secs = (r.completed_at - r.served_at).total_seconds()
-            serve_mins = round(s_secs / 60, 2)
-            if r.status == "done":
-                total_serve_secs += s_secs
-                
-        if r.status == "done":
-            served_count += 1
-        elif r.status in ["skipped", "deleted"]:
-            cancelled_count += 1
-
-        staff_name = ""
-        if r.staff_first or r.staff_last:
-            staff_name = f"{r.staff_first or ''} {r.staff_last or ''}".strip()
-        elif r.staff_email:
-            staff_name = r.staff_email.split('@')[0]
-            
-        completed_by_name = ""
-        if r.completed_first or r.completed_last:
-            completed_by_name = f"{r.completed_first or ''} {r.completed_last or ''}".strip()
-        elif r.completed_email:
-            completed_by_name = r.completed_email.split('@')[0]
-
-        pax_count_raw = getattr(r, 'pax_count', 1)
-        pax_count_str = str(pax_count_raw)
-
-        if r.entry_type == "manual":
-            entry_type_label = "Manual"
-        elif r.entry_type == "qr":
-            entry_type_label = "QR Code"
-        elif r.entry_type == "auto":
-            entry_type_label = "Auto"
-        else:
-            entry_type_label = r.entry_type or ""
-
-        removed_by_label = ""
-        if r.removed_by == "customer":
-            removed_by_label = "Customer"
-        elif r.removed_by == "session_end":
-            removed_by_label = "System (Session End)"
-        elif r.removed_by:
-            removed_by_label = "Staff"
-
-        # Format local date and timestamps in branch local timezone
-        local_date = str(r.date) if r.date else (to_org_local_date(r.created_at, branch_tz) if r.created_at else "")
-        created_time = to_org_local_time(r.created_at, branch_tz)
-        served_time = to_org_local_time(r.served_at, branch_tz)
-        completed_time = to_org_local_time(r.completed_at, branch_tz)
-        skipped_time = to_org_local_time(r.skipped_at, branch_tz)
-        recalled_time = to_org_local_time(r.recalled_at, branch_tz)
-        removed_time = to_org_local_time(r.deleted_at, branch_tz)
-
-        status_str = r.status.value if hasattr(r.status, 'value') else str(r.status)
-
-        formatted_data.append({
-            "Branch Name": branch,
-            "Date": local_date,
-            "Queue Name": q_name,
-            "Token Number": r.token_number,
-            "Service Line": r.assigned_line if r.assigned_line is not None else "",
-            "Customer Name": r.customer_name or "",
-            "Customer Phone": r.customer_phone or "",
-            "Pax": pax_count_str,
-            "Status": status_str.title(),
-            "Created At": created_time,
-            "Served At": served_time,
-            "Completed At": completed_time,
-            "Skipped At": skipped_time,
-            "Recalled At": recalled_time,
-            "Removed At": removed_time,
-            "Wait Time (mins)": wait_mins,
-            "Serve Time (mins)": serve_mins,
-            "Served By": staff_name,
-            "Completed By": completed_by_name,
-            "Removed By": removed_by_label,
-            "Call Method": "Skipped" if status_str == "skipped" else "Normal",
-            "Entry Type": entry_type_label,
-            "Timezone": branch_tz,
-        })
-
-    # Rebuild data with exact columns in the required order
-    final_data = []
-    for r in formatted_data:
-        final_data.append({
-            "Branch Name": r.get("Branch Name", ""),   # Keep for grouping/sheet splitting
-            "Queue Name": r.get("Queue Name", ""),     # Keep for grouping/sheet splitting
-            "Date": r.get("Date", ""),
-            "Token Number": r.get("Token Number", ""),
-            "Queue": r.get("Queue Name", ""),
-            "Service Line": r.get("Service Line", ""),
-            "Customer Name": r.get("Customer Name", ""),
-            "Customer Phone": r.get("Customer Phone", ""),
-            "Pax": r.get("Pax", ""),
-            "Status": r.get("Status", ""),
-            "Created At": r.get("Created At", ""),
-            "Served At": r.get("Served At", ""),
-            "Completed At": r.get("Completed At", ""),
-            "Skipped At": r.get("Skipped At", ""),
-            "Recalled At": r.get("Recalled At", ""),
-            "Removed At": r.get("Removed At", ""),
-            "Wait Time (mins)": r.get("Wait Time (mins)", ""),
-            "Serve Time (mins)": r.get("Serve Time (mins)", ""),
-            "Served By": r.get("Served By", ""),
-            "Completed By": r.get("Completed By", ""),
-            "Removed By": r.get("Removed By", ""),
-            "Call Method": r.get("Call Method", ""),
-            "Entry Type": r.get("Entry Type", ""),
-            "Timezone": r.get("Timezone", "")
-        })
-
-    df = pd.DataFrame(final_data)
-
-    # Compute Summary
-    total_customers = len(formatted_data)
-    avg_wait = round(total_wait_secs / served_count / 60, 2) if served_count > 0 else 0
-    avg_serve = round(total_serve_secs / served_count / 60, 2) if served_count > 0 else 0
-
-    summary_df = pd.DataFrame([
-        {"Metric": "Total Branches", "Value": len(unique_branches)},
-        {"Metric": "Total Queues", "Value": len(unique_queues)},
-        {"Metric": "Total Customers", "Value": total_customers},
-        {"Metric": "Total Served", "Value": served_count},
-        {"Metric": "Total Cancelled / Deleted", "Value": cancelled_count},
-        {"Metric": "Average Wait Time (Mins)", "Value": avg_wait},
-        {"Metric": "Average Service Time (Mins)", "Value": avg_serve},
-    ])
-
-    # Fetch Parent Org Name
-    from app.models.parent_organization import ParentOrganization
     parent_org = await db.scalar(select(ParentOrganization).where(ParentOrganization.id == job.parent_org_id))
     parent_org_name = parent_org.name if parent_org else "Parent Organization"
     report_title = f"{parent_org_name} Customer Report"
 
-    if df.empty:
-        # Fallback for empty data
-        if job.format.upper() == "EXCEL":
-            file_path = os.path.join(EXPORTS_DIR, f"{filename}.xlsx")
-            import openpyxl
-            from openpyxl.styles import Font, PatternFill, Alignment
-            with pd.ExcelWriter(file_path, engine='openpyxl') as writer:
-                # Write an empty dataframe so we can grab the sheet and edit it
-                pd.DataFrame().to_excel(writer, sheet_name='Report', index=False)
-                wb = writer.book
-                ws = wb.active
-                
-                # Title
-                ws.append([report_title])
-                ws.cell(row=ws.max_row, column=1).font = Font(bold=True, size=16)
-                ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=5)
-                ws.append([])
-                
-                # Summary
-                ws.append(["Report Summary"])
-                ws.cell(row=ws.max_row, column=1).font = Font(bold=True, size=14)
-                ws.append(["Metric", "Value"])
-                ws.cell(row=ws.max_row, column=1).font = Font(bold=True)
-                ws.cell(row=ws.max_row, column=2).font = Font(bold=True)
-                
-                for _, row in summary_df.iterrows():
-                    ws.append([row['Metric'], row['Value']])
-            return file_path
-        elif job.format.upper() == "CSV":
-            file_path = os.path.join(EXPORTS_DIR, f"{filename}.csv")
-            with open(file_path, 'w') as f:
-                summary_df.to_csv(f, index=False)
-            return file_path
-        else:
-            file_path = os.path.join(EXPORTS_DIR, f"{filename}.pdf")
-            _generate_detailed_pdf(df, summary_df, file_path, report_title)
-            return file_path
+    # Stream rows in chunks of 2,000 from PostgreSQL so large full-year queries keep memory flat
+    tz_cache: dict[str, ZoneInfo] = {}
+    utc_tz = ZoneInfo("UTC")
 
-    # Grouping logic
-    cols_to_drop = ['Branch Name', 'Queue Name']
+    def fmt_local_time(dt_val: Optional[datetime], zinfo: ZoneInfo) -> str:
+        if dt_val is None:
+            return ""
+        if dt_val.tzinfo is None:
+            dt_val = dt_val.replace(tzinfo=utc_tz)
+        return dt_val.astimezone(zinfo).strftime("%H:%M:%S")
 
-    if job.format.upper() == "EXCEL":
+    def fmt_local_date(dt_val: Optional[datetime], zinfo: ZoneInfo) -> str:
+        if dt_val is None:
+            return ""
+        if dt_val.tzinfo is None:
+            dt_val = dt_val.replace(tzinfo=utc_tz)
+        return dt_val.astimezone(zinfo).strftime("%Y-%m-%d")
+
+    grouped_rows: dict[str, dict[str, dict[str, list[tuple]]]] = {}
+    col_widths = [len(h) for h in _CUSTOMER_REPORT_HEADERS]
+    col_widths[0] = max(col_widths[0], min(len(report_title), 36))
+
+    total_customers = 0
+    total_wait_secs = 0.0
+    total_serve_secs = 0.0
+    served_count = 0
+    cancelled_count = 0
+    unique_branches: set[str] = set()
+    unique_queues: set[str] = set()
+
+    stream_result = await db.stream(stmt.execution_options(yield_per=2000))
+    row_counter = 0
+    async for chunk in stream_result.partitions(2000):
+        for r in chunk:
+            total_customers += 1
+            row_counter += 1
+            branch = r.branch_name or "Unknown"
+            branch_tz = r.branch_timezone or "Asia/Kolkata"
+            zinfo = tz_cache.get(branch_tz)
+            if zinfo is None:
+                zinfo = safe_zoneinfo(branch_tz)
+                tz_cache[branch_tz] = zinfo
+
+            q_name = r.queue_name or ""
+            unique_branches.add(branch)
+            unique_queues.add(f"{branch}-{q_name}")
+
+            status_str = r.status.value if hasattr(r.status, "value") else str(r.status)
+
+            wait_mins = None
+            if r.served_at and r.created_at:
+                w_secs = (r.served_at - r.created_at).total_seconds()
+                wait_mins = round(w_secs / 60, 2)
+                if status_str == "done":
+                    total_wait_secs += w_secs
+
+            serve_mins = None
+            if r.completed_at and r.served_at:
+                s_secs = (r.completed_at - r.served_at).total_seconds()
+                serve_mins = round(s_secs / 60, 2)
+                if status_str == "done":
+                    total_serve_secs += s_secs
+
+            if status_str == "done":
+                served_count += 1
+            elif status_str in ("skipped", "deleted"):
+                cancelled_count += 1
+
+            if r.staff_first or r.staff_last:
+                staff_name = f"{r.staff_first or ''} {r.staff_last or ''}".strip()
+            elif r.staff_email:
+                staff_name = r.staff_email.split("@")[0]
+            else:
+                staff_name = ""
+
+            if r.completed_first or r.completed_last:
+                completed_by_name = f"{r.completed_first or ''} {r.completed_last or ''}".strip()
+            elif r.completed_email:
+                completed_by_name = r.completed_email.split("@")[0]
+            else:
+                completed_by_name = ""
+
+            pax_count_str = str(getattr(r, "pax_count", 1))
+
+            if r.entry_type == "manual":
+                entry_type_label = "Manual"
+            elif r.entry_type == "qr":
+                entry_type_label = "QR Code"
+            elif r.entry_type == "auto":
+                entry_type_label = "Auto"
+            else:
+                entry_type_label = r.entry_type or ""
+
+            if r.removed_by == "customer":
+                removed_by_label = "Customer"
+            elif r.removed_by == "session_end":
+                removed_by_label = "System (Session End)"
+            elif r.removed_by:
+                removed_by_label = "Staff"
+            else:
+                removed_by_label = ""
+
+            local_date = str(r.date) if r.date else fmt_local_date(r.created_at, zinfo)
+
+            row_tuple = (
+                local_date,
+                r.token_number,
+                q_name,
+                r.assigned_line if r.assigned_line is not None else "",
+                r.customer_name or "",
+                r.customer_phone or "",
+                pax_count_str,
+                status_str.title(),
+                fmt_local_time(r.created_at, zinfo),
+                fmt_local_time(r.served_at, zinfo),
+                fmt_local_time(r.completed_at, zinfo),
+                fmt_local_time(r.skipped_at, zinfo),
+                fmt_local_time(r.recalled_at, zinfo),
+                fmt_local_time(r.deleted_at, zinfo),
+                wait_mins if wait_mins is not None else "",
+                serve_mins if serve_mins is not None else "",
+                staff_name,
+                completed_by_name,
+                removed_by_label,
+                "Skipped" if status_str == "skipped" else "Normal",
+                entry_type_label,
+                branch_tz,
+            )
+
+            # Sample column widths on first 500 rows for instant O(1) width estimation
+            if row_counter <= 500:
+                for c_idx, val in enumerate(row_tuple):
+                    if val != "" and val is not None:
+                        s_len = len(str(val))
+                        if s_len > col_widths[c_idx]:
+                            col_widths[c_idx] = s_len
+
+            b_map = grouped_rows.setdefault(branch, {})
+            d_map = b_map.setdefault(local_date, {})
+            d_map.setdefault(q_name, []).append(row_tuple)
+
+        # Yield back to event loop between 2,000-row chunks so live HTTP/WS traffic stays responsive
+        await asyncio.sleep(0)
+
+    avg_wait = round(total_wait_secs / served_count / 60, 2) if served_count > 0 else 0
+    avg_serve = round(total_serve_secs / served_count / 60, 2) if served_count > 0 else 0
+
+    summary_rows: list[tuple[str, object]] = [
+        ("Total Branches", len(unique_branches)),
+        ("Total Queues", len(unique_queues)),
+        ("Total Customers", total_customers),
+        ("Total Served", served_count),
+        ("Total Cancelled / Deleted", cancelled_count),
+        ("Average Wait Time (Mins)", avg_wait),
+        ("Average Service Time (Mins)", avg_serve),
+    ]
+
+    fmt_upper = job.format.upper()
+    if fmt_upper == "EXCEL":
         file_path = os.path.join(EXPORTS_DIR, f"{filename}.xlsx")
-        import openpyxl
-        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-        
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "Report"
-        
-        thin_border = Border(left=Side(style='thin'), right=Side(style='thin'), top=Side(style='thin'), bottom=Side(style='thin'))
-        
-        # Write Title
-        ws.append([report_title])
-        ws.cell(row=ws.max_row, column=1).font = Font(bold=True, size=16)
-        ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=6)
-        ws.append([])
-        
-        # Write Summary
-        ws.append(["Report Summary"])
-        ws.cell(row=ws.max_row, column=1).font = Font(bold=True, size=14)
-        ws.append(["Metric", "Value"])
-        ws.cell(row=ws.max_row, column=1).font = Font(bold=True)
-        ws.cell(row=ws.max_row, column=2).font = Font(bold=True)
-        
-        for _, row in summary_df.iterrows():
-            ws.append([row['Metric'], row['Value']])
-            
-        ws.append([])
-        
-        # Nested hierarchical grouping: Branch -> Date -> Queue
-        branches = df['Branch Name'].unique()
-        for branch in branches:
-            branch_df = df[df['Branch Name'] == branch]
-            
-            ws.append([f"BRANCH: {branch}"])
-            ws.cell(row=ws.max_row, column=1).font = Font(bold=True, size=14)
-            ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=6)
-            ws.append([])
-            ws.append(["---"])
-            
-            dates = branch_df['Date'].unique()
-            for date in dates:
-                date_df = branch_df[branch_df['Date'] == date]
-                
-                ws.append([f"DATE: {date}"])
-                ws.cell(row=ws.max_row, column=1).font = Font(bold=True, size=12)
-                ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=6)
-                ws.append([])
-                ws.append(["---"])
-                
-                queues = date_df['Queue Name'].unique()
-                for queue in queues:
-                    queue_df = date_df[date_df['Queue Name'] == queue]
-                    
-                    ws.append([f"QUEUE: {queue}"])
-                    ws.cell(row=ws.max_row, column=1).font = Font(bold=True, size=11)
-                    ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=6)
-                    ws.append([])
-                    
-                    group_clean = queue_df.drop(columns=cols_to_drop, errors='ignore')
-                    
-                    # Table headers
-                    row_idx = ws.max_row + 1
-                    ws.append(list(group_clean.columns))
-                    for col_idx in range(1, len(group_clean.columns) + 1):
-                        cell = ws.cell(row=row_idx, column=col_idx)
-                        cell.font = Font(bold=True)
-                        cell.fill = PatternFill(start_color="F3F4F6", end_color="F3F4F6", fill_type="solid")
-                        cell.border = thin_border
-                    
-                    for _, row in group_clean.iterrows():
-                        ws.append(list(row))
-                        # apply border to data rows
-                        r_idx = ws.max_row
-                        for c_idx in range(1, len(group_clean.columns) + 1):
-                            ws.cell(row=r_idx, column=c_idx).border = thin_border
-                        
-                    ws.append([]) # Empty row for spacing
-                    ws.append(["---"])
-                    ws.append([])
-            
-        # Adjust column widths for readability
-        from openpyxl.utils import get_column_letter
-        for col_idx in range(1, ws.max_column + 1):
-            max_length = 0
-            column_letter = get_column_letter(col_idx)
-            for row_idx in range(1, ws.max_row + 1):
-                cell = ws.cell(row=row_idx, column=col_idx)
-                if type(cell).__name__ != 'MergedCell':
-                    try:
-                        val = str(cell.value)
-                        if cell.value is not None and len(val) > max_length:
-                            max_length = len(val)
-                    except:
-                        pass
-            adjusted_width = (max_length + 2)
-            if adjusted_width > 50:
-                adjusted_width = 50 # Cap maximum width
-            ws.column_dimensions[column_letter].width = adjusted_width
-
-        wb.save(file_path)
+        await asyncio.to_thread(_write_customer_excel_sync, file_path, report_title, summary_rows, grouped_rows, col_widths)
         return file_path
-        
-    elif job.format.upper() == "CSV":
+    elif fmt_upper == "CSV":
         file_path = os.path.join(EXPORTS_DIR, f"{filename}.csv")
-        with open(file_path, 'w') as f:
-            f.write(f"# {report_title}\n\n")
-            f.write("--- REPORT SUMMARY ---\n")
-            summary_df.to_csv(f, index=False)
-            f.write("\n\n--- DETAILED RECORDS ---\n")
-            
-            grouped = df.groupby(['Branch Name', 'Date', 'Queue Name'])
-            for (branch, date, queue), group in grouped:
-                f.write(f"\n## Branch: {branch}\n")
-                f.write(f"### Date: {date}\n")
-                f.write(f"#### Queue: {queue}\n")
-                
-                group_clean = group.drop(columns=cols_to_drop)
-                group_clean.to_csv(f, index=False)
-                
+        await asyncio.to_thread(_write_customer_csv_sync, file_path, report_title, summary_rows, grouped_rows)
         return file_path
-        
-    elif job.format.upper() == "PDF":
+    elif fmt_upper == "PDF":
         file_path = os.path.join(EXPORTS_DIR, f"{filename}.pdf")
-        _generate_detailed_pdf(df, summary_df, file_path, report_title)
+        await asyncio.to_thread(_write_customer_pdf_sync, file_path, report_title, summary_rows, grouped_rows, total_customers)
         return file_path
-        
     else:
         raise ValueError(f"Unsupported format {job.format}")
-
-def _generate_detailed_pdf(df, summary_df, file_path, title):
-    from reportlab.lib.pagesizes import landscape, A3
-    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-    from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.lib import colors
-
-    doc = SimpleDocTemplate(file_path, pagesize=landscape(A3), rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=30)
-    elements = []
-    styles = getSampleStyleSheet()
-    
-    # Title
-    elements.append(Paragraph(title, styles['Title']))
-    elements.append(Spacer(1, 20))
-    
-    # Summary Table
-    elements.append(Paragraph("Report Summary", styles['Heading2']))
-    sum_data = [summary_df.columns.values.astype(str).tolist()] + summary_df.values.tolist()
-    sum_t = Table(sum_data)
-    sum_t.setStyle(TableStyle([
-        ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#4f46e5')),
-        ('TEXTCOLOR', (0,0), (-1,0), colors.whitesmoke),
-        ('ALIGN', (0,0), (-1,-1), 'LEFT'),
-        ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
-        ('BOTTOMPADDING', (0,0), (-1,0), 10),
-        ('BACKGROUND', (0,1), (-1,-1), colors.whitesmoke),
-        ('GRID', (0,0), (-1,-1), 1, colors.lightgrey)
-    ]))
-    elements.append(sum_t)
-    elements.append(Spacer(1, 30))
-    
-    if df.empty:
-        elements.append(Paragraph("No customer records found for the selected criteria.", styles['Normal']))
-        doc.build(elements)
-        return
-        
-    # Limit rows for PDF to avoid memory issues
-    if len(df) > 1000:
-        elements.append(Paragraph("Note: PDF output is limited to 1000 rows. Please export to Excel/CSV for the full dataset.", styles['Normal']))
-        elements.append(Spacer(1, 10))
-        df = df.head(1000)
-        
-    # Group hierarchical data
-    cols_to_drop = ['Branch Name', 'Date', 'Queue Name']
-    grouped = df.groupby(['Branch Name', 'Date', 'Queue Name'])
-    
-    for (branch, date, queue), group in grouped:
-        elements.append(Paragraph(f"Branch: {branch}", styles['Heading3']))
-        elements.append(Paragraph(f"Date: {date}", styles['Normal']))
-        elements.append(Paragraph(f"Queue: {queue}", styles['Normal']))
-        elements.append(Spacer(1, 10))
-        
-        group_clean = group.drop(columns=cols_to_drop)
-        data = [group_clean.columns.values.astype(str).tolist()] + group_clean.astype(str).values.tolist()
-        
-        t = Table(data, repeatRows=1)
-        t.setStyle(TableStyle([
-            ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#6b7280')),
-            ('TEXTCOLOR', (0,0), (-1,0), colors.whitesmoke),
-            ('ALIGN', (0,0), (-1,-1), 'LEFT'),
-            ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0,0), (-1,0), 9),
-            ('FONTSIZE', (0,1), (-1,-1), 8),
-            ('BOTTOMPADDING', (0,0), (-1,0), 8),
-            ('BACKGROUND', (0,1), (-1,-1), colors.white),
-            ('GRID', (0,0), (-1,-1), 1, colors.lightgrey)
-        ]))
-        elements.append(t)
-        elements.append(Spacer(1, 20))
-        
-    doc.build(elements)
