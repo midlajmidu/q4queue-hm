@@ -55,6 +55,7 @@ import { resolveJoinedGroupStats, assignGroupColors, getTokenKey, PARTY_GROUP_CO
 import { reconcileTables, createEmptyFloor, parseLayout, readLegacyFloorLayout, type RestaurantLayout } from "./hooks/useFloorLayout";
 import { generateFloorId, getFloorAbbreviation, resolveFloorFullName, formatDisplayPhone } from "./floorLabels";
 import { findSuggestedJoinCombo, getSortedNeighborCandidates, getPreJoinedGroups, type JoinedTableGroup } from "./tableNeighbors";
+import { formatMinutes } from "@/lib/time-utils";
 import {
     EnhancedTableConfig,
     TableLifecycleStatus,
@@ -119,17 +120,9 @@ function formatPaperWaitDuration(isoString?: string | null): { text: string; sev
     const mins = Math.max(0, Math.floor(diffMs / 60000));
 
     if (mins < 1) return { text: "Just now", severity: "low" };
-    if (mins < 15) return { text: `${mins}m waiting`, severity: "low" };
-    if (mins < 30) return { text: `${mins}m waiting`, severity: "medium" };
-    if (mins < 60) return { text: `${mins}m waiting`, severity: "high" };
-
-    const hrs = Math.floor(mins / 60);
-    const rem = mins % 60;
-    if (hrs < 24) {
-        return { text: `${hrs}h ${rem > 0 ? `${rem}m ` : ""}waiting`, severity: "high" };
-    }
-    const days = Math.floor(hrs / 24);
-    return { text: `${days}d+ waiting`, severity: "high" };
+    if (mins < 15) return { text: `${formatMinutes(mins)} waiting`, severity: "low" };
+    if (mins < 30) return { text: `${formatMinutes(mins)} waiting`, severity: "medium" };
+    return { text: `${formatMinutes(mins)} waiting`, severity: "high" };
 }
 
 const AVATAR_COLOR_PALETTES = [
@@ -2887,7 +2880,7 @@ export default function DineTableGrid({
                                                                 {minsSeated > 0 && (
                                                                     <span className="inline-flex items-center gap-1">
                                                                         <Clock size={10} />
-                                                                        {minsSeated}m seated
+                                                                        {formatMinutes(minsSeated)} seated
                                                                     </span>
                                                                 )}
                                                                 {isPaid ? (
@@ -3072,7 +3065,7 @@ export default function DineTableGrid({
                                                     )}
                                                     {minsSeated > 0 && (
                                                         <span className="font-normal text-slate-500 dark:text-slate-400">
-                                                            · {minsSeated}m seated
+                                                            · {formatMinutes(minsSeated)} seated
                                                         </span>
                                                     )}
                                                 </div>
@@ -3506,7 +3499,7 @@ export default function DineTableGrid({
                                         <p className="text-xs font-medium text-[#71809F] dark:text-slate-400 mt-0.5 truncate">
                                             {assignTableToken.customer_name || "Guest"}
                                             {formatDisplayPhone(assignTableToken.customer_phone) && ` • ${formatDisplayPhone(assignTableToken.customer_phone)}`}
-                                            {` • Waiting ${getElapsedMinutes(assignTableToken.created_at)}m`}
+                                            {` • Waiting ${formatMinutes(getElapsedMinutes(assignTableToken.created_at))}`}
                                         </p>
                                     </div>
                                 </div>
@@ -3889,87 +3882,6 @@ export default function DineTableGrid({
                                     </>
                                 )}
                             </div>
-
-                            {/* Live Custom Merge & Shared Seating Summary Banner */}
-                            {selectedTables.length > 0 && (() => {
-                                const isSingle = selectedTables.length === 1;
-                                const singleOcc = isSingle ? getTableOccupancy(selectedTables[0].id, selectedTables[0].capacity) : null;
-                                const isSharedOption = isSingle && singleOcc && singleOcc.isPartiallyOccupied;
-                                const effectiveAvailableSeats = isSharedOption ? singleOcc.spareSeats : totalChairs;
-                                const fitsParty = effectiveAvailableSeats >= partyPax;
-
-                                return (
-                                    <div className={`mt-2.5 p-3 rounded-2xl border flex items-center justify-between gap-3 flex-wrap ${fitsParty
-                                        ? isSharedOption
-                                            ? "bg-teal-50/80 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800/70"
-                                            : "bg-emerald-50/80 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70"
-                                        : "bg-[#F7F8FC] dark:bg-slate-800/50 border-[#E6E8F5] dark:border-slate-700/80"
-                                        }`}>
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            {isSharedOption ? (
-                                                <div className="flex items-center gap-2 flex-wrap">
-                                                    <span className="text-xs font-black text-teal-800 dark:text-teal-200 flex items-center gap-1">
-                                                        🤝 Shared Seating at {selectedTables[0].name || `Table ${selectedTables[0].id}`}:
-                                                    </span>
-                                                    <span className="text-xs text-slate-700 dark:text-slate-300">
-                                                        <strong>{singleOcc.seatedPax}</strong> seated + <strong>{partyPax}</strong> new = <strong>{singleOcc.seatedPax + partyPax}/{singleOcc.groupCapacity}</strong> chairs
-                                                    </span>
-                                                    <span className="text-[11px] font-extrabold text-teal-700 dark:text-teal-300 bg-teal-100 dark:bg-teal-900/60 px-2 py-0.5 rounded-full border border-teal-200 dark:border-teal-700">
-                                                        {singleOcc.spareSeats === partyPax ? "★ Perfect Shared Fit" : singleOcc.spareSeats > partyPax ? `+${singleOcc.spareSeats - partyPax} Extra Left` : `Needs ${partyPax - singleOcc.spareSeats} More`}
-                                                    </span>
-                                                    <span className="text-[10.5px] text-teal-600 dark:text-teal-400 font-medium">
-                                                        (Existing diners remain seated)
-                                                    </span>
-                                                </div>
-                                            ) : (
-                                                <div className="flex items-center gap-1.5 flex-wrap">
-                                                    <span className="text-xs font-bold text-[#151B35] dark:text-white">
-                                                        {isMerged ? `Selected (${selectedTables.length} Tables):` : "Selected Table:"}
-                                                    </span>
-                                                    {selectedTables.map(t => {
-                                                        const isChipLocked = lockedBaseTableIds.includes(t.id);
-                                                        return (
-                                                        <span
-                                                            key={t.id}
-                                                            className="inline-flex items-center gap-1 bg-white dark:bg-slate-800 border border-[#E2E5F3] dark:border-slate-700 rounded-lg px-2 py-0.5 text-xs font-bold text-[#151B35] dark:text-slate-200"
-                                                        >
-                                                            {isChipLocked && <Lock size={10} className="text-[#513BFA]" />}
-                                                            <span>{t.name || `Table ${t.id}`}</span>
-                                                            <span className="text-[10px] text-[#71809F]">({t.capacity}p)</span>
-                                                            {!isChipLocked && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        setModalSelectedTableIds(prev => prev.filter(id => id !== t.id));
-                                                                    }}
-                                                                    className="text-slate-400 hover:text-rose-500 ml-0.5 p-0.5 cursor-pointer"
-                                                                    title="Remove table"
-                                                                >
-                                                                    <X size={11} />
-                                                                </button>
-                                                            )}
-                                                        </span>
-                                                        );
-                                                    })}
-                                                    {fits && (
-                                                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-900/60 px-2 py-0.5 rounded-full">
-                                                            {totalChairs === partyPax ? "Fits" : `+${totalChairs - partyPax} extra`}
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            )}
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => setModalSelectedTableIds(hasLockedBase ? [...lockedBaseTableIds] : [])}
-                                            className="text-[11px] font-semibold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 underline cursor-pointer"
-                                        >
-                                            {hasLockedBase ? "Reset" : "Clear"}
-                                        </button>
-                                    </div>
-                                );
-                            })()}
 
                             {/* Modal Footer */}
                             {(() => {

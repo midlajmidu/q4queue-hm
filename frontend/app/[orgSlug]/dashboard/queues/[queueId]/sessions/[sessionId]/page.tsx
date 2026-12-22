@@ -31,6 +31,7 @@ import { fmtTime, fmtDateTime, nowInTz, localTodayStr } from "@/lib/tzformat";
 import QueueTokenSettings from "@/components/organization-admin/queue/QueueTokenSettings";
 import { formatDisplayPhone } from "@/components/dine/floorLabels";
 import { getWaitingTokenPax } from "@/components/dine/hooks/useSmartSeatingMatcher";
+import { formatMinutes } from "@/lib/time-utils";
 
 function formatDineTablesLabel(
     assignedLine: number | null | undefined,
@@ -3328,7 +3329,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                 let customTimeStr = "";
                                                 if (activeListTab === "waiting") {
                                                     const waitMins = Math.max(0, Math.floor((Date.now() - new Date(t.created_at || Date.now()).getTime()) / 60000));
-                                                    customTimeStr = waitMins < 1 ? "< 1 min wait" : `${waitMins} min${waitMins !== 1 ? "s" : ""} wait`;
+                                                    customTimeStr = waitMins < 1 ? "< 1 min wait" : `${formatMinutes(waitMins)} wait`;
                                                 } else if (activeListTab === "skipped") {
                                                     if (t.recalled_at && t.skipped_at && new Date(t.recalled_at) > new Date(t.skipped_at)) {
                                                         customTimeStr = `Recalled ${fmtTime(t.recalled_at, tz)}`;
@@ -4250,7 +4251,7 @@ function calcSvcTime(served?: string | null, completed?: string | null, status?:
     if (diffMs < 0) return "—";
     const mins = Math.floor(diffMs / 60000);
     if (mins === 0) return "< 1 min";
-    return `${mins} min${mins !== 1 ? "s" : ""}`;
+    return formatMinutes(mins);
 }
 
 function QueueHistory({
@@ -4367,18 +4368,8 @@ function QueueHistory({
         const endMs = served ? new Date(served).getTime() : (s === "waiting" || s === "serving" ? Date.now() : null);
         if (!endMs) return "—";
         const mins = Math.floor((endMs - new Date(created).getTime()) / 60000);
-        if (mins < 0) return "< 1 min";
-        const hours = Math.floor(mins / 60);
-        if (hours >= 24) {
-            const days = Math.floor(hours / 24);
-            const remHours = hours % 24;
-            return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
-        }
-        if (hours > 0) {
-            const remMins = mins % 60;
-            return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
-        }
-        return mins === 0 ? "< 1 min" : `${mins} min${mins !== 1 ? "s" : ""}`;
+        if (mins <= 0) return "< 1 min";
+        return formatMinutes(mins);
     };
 
     const totalPages = Math.ceil(historyTotal / historyPageSize) || 1;

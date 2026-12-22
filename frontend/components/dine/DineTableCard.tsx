@@ -12,6 +12,7 @@ import {
 import { ServingToken } from "@/types/api";
 import { FloorRef, getFloorAbbreviation, resolveFloorFullName } from "./floorLabels";
 import { assignGroupColors, getTokenKey, getTokenPax, PARTY_GROUP_COLORS } from "./hooks/use3DTableState";
+import { formatMinutes } from "@/lib/time-utils";
 import {
   Clock,
   Check,
@@ -434,12 +435,12 @@ export default function DineTableCard({
 
             {isLingering && (
               <div
-                title={`Seated for ${elapsedMins}m (${Math.max(1, elapsedMins - LINGERING_THRESHOLD_MINS)}m past the ${LINGERING_THRESHOLD_MINS}m target)`}
+                title={`Seated for ${formatMinutes(elapsedMins)} (${formatMinutes(Math.max(1, elapsedMins - LINGERING_THRESHOLD_MINS))} past the ${formatMinutes(LINGERING_THRESHOLD_MINS)} target)`}
                 className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50/90 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 w-fit"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
                 <span className="text-[10px] font-semibold tracking-tight">
-                  {Math.max(1, elapsedMins - LINGERING_THRESHOLD_MINS)}m past time limit
+                  {formatMinutes(Math.max(1, elapsedMins - LINGERING_THRESHOLD_MINS))} past time limit
                 </span>
               </div>
             )}
@@ -562,12 +563,12 @@ export default function DineTableCard({
 
                   {isLingering && (
                     <div
-                      title={`Seated for ${elapsedMins}m (${Math.max(1, elapsedMins - LINGERING_THRESHOLD_MINS)}m past the ${LINGERING_THRESHOLD_MINS}m target)`}
+                      title={`Seated for ${formatMinutes(elapsedMins)} (${formatMinutes(Math.max(1, elapsedMins - LINGERING_THRESHOLD_MINS))} past the ${formatMinutes(LINGERING_THRESHOLD_MINS)} target)`}
                       className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50/90 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 w-fit"
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
                       <span className="text-[10px] font-semibold tracking-tight">
-                        {Math.max(1, elapsedMins - LINGERING_THRESHOLD_MINS)}m past time limit
+                        {formatMinutes(Math.max(1, elapsedMins - LINGERING_THRESHOLD_MINS))} past time limit
                       </span>
                     </div>
                   )}

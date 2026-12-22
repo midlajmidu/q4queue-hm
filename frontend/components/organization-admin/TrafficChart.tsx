@@ -13,6 +13,7 @@ import {
 } from "recharts";
 import { PremiumCard } from "@/components/ui/PremiumCard";
 import { api } from "@/lib/api";
+import { formatMinutes } from "@/lib/time-utils";
 import { useBranchFilter } from "@/context/BranchFilterContext";
 import { RefreshCw } from "lucide-react";
 
@@ -37,7 +38,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
                 <div className="flex items-center gap-2">
                     <div className="w-2 h-2 rounded-full bg-amber-500"></div>
                     <p className="text-slate-600 font-medium">
-                        <span className="text-slate-900 font-bold">{payload[1]?.value ?? 0}m</span> Avg Wait
+                        <span className="text-slate-900 font-bold">{formatMinutes(Number(payload[1]?.value ?? 0), { zeroLabel: "0m" })}</span> Avg Wait
                     </p>
                 </div>
             </div>
@@ -256,7 +257,7 @@ export default function TrafficChart() {
                             {data.find(d => d.is_peak)?.time}
                         </strong>{" "}
                         &mdash; {data.find(d => d.is_peak)?.customers ?? 0} customers,{" "}
-                        {data.find(d => d.is_peak)?.waitTime ?? 0}m avg wait
+                        {formatMinutes(Number(data.find(d => d.is_peak)?.waitTime ?? 0), { zeroLabel: "0m" })} avg wait
                     </span>
                 </div>
             )}

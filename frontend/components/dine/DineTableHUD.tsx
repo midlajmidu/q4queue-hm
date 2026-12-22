@@ -7,6 +7,7 @@ import type { TableLifecycleStatus } from "@/types/dine";
 import { TableOccupancy, getTokenPax, getTokenKey, PARTY_GROUP_COLORS } from "./hooks/use3DTableState";
 import { formatDisplayPhone, getFloorAbbreviation, resolveFloorFullName } from "./floorLabels";
 import { JoinedTableGroup } from "./tableNeighbors";
+import { formatMinutes } from "@/lib/time-utils";
 
 interface Props {
   tableId: number;
@@ -194,7 +195,7 @@ export default function DineTableHUD({
                     )}
                     {token === primaryToken && elapsedMins > 0 && (
                       <span className={`inline-flex items-center gap-1 ${isExtended || isLingering ? "text-amber-300" : ""}`}>
-                        <Clock size={11} /> {elapsedMins}m
+                        <Clock size={11} /> {formatMinutes(elapsedMins)}
                       </span>
                     )}
                     <span className={isTokPaid ? "text-emerald-300 font-semibold" : isTokUnpaid ? "text-rose-300 font-semibold" : "text-amber-300 font-semibold"}>

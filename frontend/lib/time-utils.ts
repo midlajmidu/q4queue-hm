@@ -49,3 +49,36 @@ export function formatDuration(seconds: number | null | undefined): string {
   // 4. Less than 1 minute
   return `${secs}s`;
 }
+
+/**
+ * Formats a duration in minutes into a human-readable string.
+ * Replaces raw minutes with hours (and days when >= 24h) once duration is >= 60m.
+ *
+ * @example
+ * formatMinutes(0)      // "< 1m" (or custom zeroLabel)
+ * formatMinutes(45)     // "45m"
+ * formatMinutes(60)     // "1h"
+ * formatMinutes(95)     // "1h 35m"
+ * formatMinutes(1440)   // "1d"
+ * formatMinutes(25187)  // "17d 11h"
+ */
+export function formatMinutes(
+  minutes: number | null | undefined,
+  options?: { zeroLabel?: string }
+): string {
+  const zeroLabel = options?.zeroLabel ?? "< 1m";
+  if (minutes === null || minutes === undefined || !Number.isFinite(minutes)) {
+    return "—";
+  }
+  const mins = Math.max(0, Math.floor(minutes));
+  if (mins === 0) return zeroLabel;
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+  }
+  const remMins = mins % 60;
+  return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
+}

@@ -6,6 +6,7 @@ import { EnhancedTableConfig, resolveTableStatus } from "@/types/dine";
 import { getWaitingTokenPax } from "./hooks/useSmartSeatingMatcher";
 import ModalPortal from "@/components/ui/ModalPortal";
 import { FloorRef, formatDisplayPhone, getFloorAbbreviation } from "./floorLabels";
+import { formatMinutes } from "@/lib/time-utils";
 import {
   Users,
   Clock,
@@ -139,16 +140,9 @@ function formatWaitDuration(createdAt?: string | null): { text: string; severity
   const mins = Math.max(0, Math.floor(diffMs / 60000));
 
   if (mins < 1) return { text: "Just now", severity: "low" };
-  if (mins < 15) return { text: `${mins}m wait`, severity: "low" };
-  if (mins < 30) return { text: `${mins}m wait`, severity: "medium" };
-  if (mins < 60) return { text: `${mins}m wait`, severity: "high" };
-
-  const hrs = Math.floor(mins / 60);
-  const rem = mins % 60;
-  if (hrs < 12) {
-    return { text: `${hrs}h ${rem > 0 ? `${rem}m` : ""} wait`, severity: "high" };
-  }
-  return { text: "12h+ wait", severity: "high" };
+  if (mins < 15) return { text: `${formatMinutes(mins)} wait`, severity: "low" };
+  if (mins < 30) return { text: `${formatMinutes(mins)} wait`, severity: "medium" };
+  return { text: `${formatMinutes(mins)} wait`, severity: "high" };
 }
 
 /**
@@ -925,7 +919,7 @@ export default function WaitlistPeekDrawer({
             <div className="flex items-center gap-1.5">
               <Clock size={12.5} className="text-indigo-600 dark:text-indigo-400" />
               <span>
-                Avg Wait: <strong className="text-slate-800 dark:text-slate-200 font-bold">~{waitStats.avgMins}m</strong>
+                Avg Wait: <strong className="text-slate-800 dark:text-slate-200 font-bold">~{formatMinutes(waitStats.avgMins, { zeroLabel: "0m" })}</strong>
               </span>
             </div>
             <span className="text-slate-300 dark:text-slate-700">•</span>

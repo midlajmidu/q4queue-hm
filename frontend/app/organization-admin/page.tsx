@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
+import { formatMinutes } from "@/lib/time-utils";
 import { toast } from "sonner";
 import { useBranchFilter } from "@/context/BranchFilterContext";
 import LoadingSpinner from "@/components/ui/LoadingSpinner";
@@ -80,7 +81,7 @@ export default function OrgAdminDashboard() {
                 const seconds = Math.floor((new Date().getTime() - lastUpdated.getTime()) / 1000);
                 if (seconds < 10) setTimeAgo("just now");
                 else if (seconds < 60) setTimeAgo(`${seconds}s ago`);
-                else setTimeAgo(`${Math.floor(seconds/60)}m ago`);
+                else setTimeAgo(`${formatMinutes(Math.floor(seconds / 60), { zeroLabel: "0m" })} ago`);
             }
         }, 5000);
         return () => clearInterval(interval);

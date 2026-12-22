@@ -1,5 +1,6 @@
 "use client";
 import { TrendingUp, Clock, AlertCircle, CheckCircle2, Activity } from "lucide-react";
+import { formatMinutes } from "@/lib/time-utils";
 
 export default function BranchTodayPerformance({ data, periodLabel }: { data: any; periodLabel?: string }) {
     if (!data) {
@@ -22,8 +23,8 @@ export default function BranchTodayPerformance({ data, periodLabel }: { data: an
     }
 
     const isLive = !periodLabel || periodLabel.toLowerCase().includes("live") || periodLabel.toLowerCase().includes("today");
-    const avgWait = data.average_wait_time || (data.avg_wait_time_mins ? `${data.avg_wait_time_mins}m` : "0m");
-    const avgService = data.average_service_time || (data.avg_service_time_mins ? `${data.avg_service_time_mins}m` : "0m");
+    const avgWait = data.average_wait_time || (data.avg_wait_time_mins ? formatMinutes(Number(data.avg_wait_time_mins), { zeroLabel: "0m" }) : "0m");
+    const avgService = data.average_service_time || (data.avg_service_time_mins ? formatMinutes(Number(data.avg_service_time_mins), { zeroLabel: "0m" }) : "0m");
     const skipRate = data.skip_rate || (data.drop_off_rate !== undefined ? `${data.drop_off_rate}%` : "0%");
     const completionRate = data.completion_rate || "0%";
     const servedCount = data.customers_served ?? data.customers_served_today ?? 0;

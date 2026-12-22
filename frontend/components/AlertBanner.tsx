@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Alert, AlertType } from "@/context/AlertContext";
+import { formatMinutes } from "@/lib/time-utils";
 
 interface AlertBannerProps {
   alert: Alert;
@@ -149,7 +150,7 @@ export const AlertBanner: React.FC<AlertBannerProps> = ({ alert, onDismiss }) =>
   }, [progress, isDismissing, handleDismiss]);
 
   const elapsed = Math.round((Date.now() - alert.timestamp.getTime()) / 1000);
-  const timeAgo = elapsed < 5 ? "just now" : elapsed < 60 ? `${elapsed}s ago` : `${Math.floor(elapsed / 60)}m ago`;
+  const timeAgo = elapsed < 5 ? "just now" : elapsed < 60 ? `${elapsed}s ago` : `${formatMinutes(Math.floor(elapsed / 60), { zeroLabel: "0m" })} ago`;
 
   return (
     <div

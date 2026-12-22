@@ -10,6 +10,7 @@ import type { QueueResponse } from "@/types/api";
 import { useBranchTimezone } from "@/context/BranchTimezoneContext";
 import { useBranch } from "@/context/BranchContext";
 import { fmtTime, nowInTz } from "@/lib/tzformat";
+import { formatMinutes } from "@/lib/time-utils";
 import ConfirmModal from "@/components/ConfirmModal";
 import EditQueueModal from "@/components/EditQueueModal";
 import QueueQRCode from "@/components/QueueQRCode";
@@ -194,7 +195,7 @@ const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBr
         return (
             <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 text-xs">
                 <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="truncate">{mins}m active session</span>
+                <span className="truncate">{formatMinutes(mins, { zeroLabel: "0m" })} active session</span>
             </div>
         );
     };

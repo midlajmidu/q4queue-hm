@@ -129,12 +129,12 @@ function calcServiceTime(served?: string | null, completed?: string | null, nowM
     return `${mins} min${mins !== 1 ? "s" : ""}`;
 }
 
-const STATUS_STYLES: Record<string, { badge: string; label: string }> = {
-    waiting: { badge: "bg-amber-100 dark:bg-amber-950/80 text-amber-700 dark:text-amber-300", label: "Waiting" },
-    serving: { badge: "bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300", label: "Serving" },
-    done: { badge: "bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300", label: "Completed" },
-    skipped: { badge: "bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-slate-400", label: "Skipped" },
-    deleted: { badge: "bg-red-100 dark:bg-rose-950/80 text-red-700 dark:text-rose-300", label: "Removed" },
+const STATUS_STYLES: Record<string, { badge: string; dot: string; label: string }> = {
+    waiting: { badge: "bg-white/15 text-white border border-white/25 backdrop-blur-sm", dot: "bg-white", label: "Waiting" },
+    serving: { badge: "bg-white/15 text-white border border-white/25 backdrop-blur-sm", dot: "bg-sky-300", label: "Serving" },
+    done: { badge: "bg-emerald-500/25 text-white border border-emerald-300/40 backdrop-blur-sm", dot: "bg-emerald-300", label: "Completed" },
+    skipped: { badge: "bg-white/10 text-white/90 border border-white/20 backdrop-blur-sm", dot: "bg-slate-300", label: "Skipped" },
+    deleted: { badge: "bg-rose-500/25 text-white border border-rose-300/40 backdrop-blur-sm", dot: "bg-rose-300", label: "Removed" },
 };
 
 const ENTRY_STYLES: Record<string, string> = {
@@ -209,7 +209,7 @@ export default function TokenDetailModal({
 
     if (!fullToken) return null;
     const normalizedStatus = fullToken.status?.toLowerCase() || "";
-    const statusInfo = STATUS_STYLES[normalizedStatus] ?? STATUS_STYLES[fullToken.status] ?? { badge: "bg-gray-100 text-gray-500", label: fullToken.status };
+    const statusInfo = STATUS_STYLES[normalizedStatus] ?? STATUS_STYLES[fullToken.status] ?? { badge: "bg-white/15 text-white border border-white/25", dot: "bg-white", label: fullToken.status };
     const entryType = fullToken.entry_type ?? "manual";
     const waitingTime = calcWaitingTime(
         fullToken.created_at,
@@ -283,7 +283,8 @@ export default function TokenDetailModal({
                         )}
                     </div>
                     <div className="flex items-center gap-2 mt-1 relative z-10">
-                        <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${statusInfo.badge}`}>
+                        <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold tracking-wide ${statusInfo.badge}`}>
+                            <span className={`size-1.5 rounded-full ${statusInfo.dot}`} />
                             {statusInfo.label}
                         </span>
                         <button

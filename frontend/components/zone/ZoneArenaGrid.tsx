@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { api, ApiError } from "@/lib/api";
+import { formatMinutes } from "@/lib/time-utils";
 import type { ServingToken, WaitingToken } from "@/types/api";
 import {
     Users,
@@ -352,8 +353,8 @@ export default function ZoneArenaGrid({
                                                 >
                                                     <Timer className="w-3 h-3 text-slate-500" />
                                                     {isTimeUp
-                                                        ? `Overdue by ${Math.abs(remaining!)}m`
-                                                        : `${remaining}m left`}
+                                                        ? `Overdue by ${formatMinutes(Math.abs(remaining!))}`
+                                                        : `${formatMinutes(remaining!)} left`}
                                                 </span>
                                             )}
                                         </div>
@@ -376,7 +377,7 @@ export default function ZoneArenaGrid({
                                     <div className="pt-3 mt-3 border-t border-slate-100 dark:border-white/5 flex items-center justify-between gap-2">
                                         <div className="flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                                             <Clock className="w-3 h-3 text-slate-400" />
-                                            <span>Active: {elapsed}m</span>
+                                            <span>Active: {formatMinutes(elapsed)}</span>
                                         </div>
 
                                         {!isReadOnly && !isPaused && (

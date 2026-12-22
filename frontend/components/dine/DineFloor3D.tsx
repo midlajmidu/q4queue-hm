@@ -13,6 +13,7 @@ import DineFloorEditor from "./DineFloorEditor";
 import { ClipboardList, Eye, RotateCcw, Search, UserPlus, Users, UtensilsCrossed, X } from "lucide-react";
 import { getFloorAbbreviation, resolveFloorFullName, formatDisplayPhone } from "./floorLabels";
 import { getPreJoinedGroups, JoinedTableGroup } from "./tableNeighbors";
+import { formatMinutes } from "@/lib/time-utils";
 
 // Lazy-load the 3D Canvas container only in browser (avoids SSR issues)
 import dynamic from "next/dynamic";
@@ -728,16 +729,14 @@ export default function DineFloor3D({
                     </div>
 
                     {paperTab === "waiting" && !isReadOnly && (
-                      <div className="flex items-center justify-end">
-                        <button
-                          type="button"
-                          onClick={() => openOperation(() => onOpenAssignModal(token))}
-                          disabled={isReadOnly || isPaused}
-                          className="inline-flex items-center justify-center rounded-lg bg-[#10B981] hover:bg-[#059669] active:scale-[0.98] px-3.5 py-1.5 text-[11px] font-bold text-white shadow-[0_2px_8px_rgba(16,185,129,0.22)] transition-all disabled:opacity-45 cursor-pointer"
-                        >
-                          Choose Table
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openOperation(() => onOpenAssignModal(token))}
+                        disabled={isReadOnly || isPaused}
+                        className="w-full inline-flex items-center justify-center rounded-xl bg-[#10B981] hover:bg-[#059669] active:scale-[0.98] px-4 py-2 text-xs font-bold text-white shadow-[0_3px_10px_rgba(16,185,129,0.22)] transition-all disabled:opacity-45 cursor-pointer"
+                      >
+                        Choose Table
+                      </button>
                     )}
 
                     {paperTab === "skipped" && !isReadOnly && (
@@ -875,9 +874,9 @@ export default function DineFloor3D({
         const hoverFloorName = floors.find((floor) => floor.tables.some((table) => table.id === hovered.id))?.name;
         const status = getOccupancy(hovered.id, hovered.capacity);
         const partyText = status.tokens.length > 1
-          ? `${status.tokens.length} parties · ${status.seatedPax}/${status.groupCapacity}${status.extraChairs > 0 ? `+${status.extraChairs}` : ""}p${status.isBenchFull ? " Full" : ""} · ${status.elapsedMins}m`
+          ? `${status.tokens.length} parties · ${status.seatedPax}/${status.groupCapacity}${status.extraChairs > 0 ? `+${status.extraChairs}` : ""}p${status.isBenchFull ? " Full" : ""} · ${formatMinutes(status.elapsedMins)}`
           : status.primaryToken
-            ? `Token ${prefix}${status.primaryToken.token_number}${status.extraChairs > 0 ? ` · ${status.seatedPax}/${status.groupCapacity}+${status.extraChairs}p` : status.isBenchFull ? " · Full (Locked)" : ""} · ${status.elapsedMins}m dining`
+            ? `Token ${prefix}${status.primaryToken.token_number}${status.extraChairs > 0 ? ` · ${status.seatedPax}/${status.groupCapacity}+${status.extraChairs}p` : status.isBenchFull ? " · Full (Locked)" : ""} · ${formatMinutes(status.elapsedMins)} dining`
             : blockedTableIds.has(hovered.id) ? "Unavailable" : "Clean & Ready";
         return (
           <div className="pointer-events-none fixed z-30 max-w-[min(90vw,24rem)] rounded-full bg-slate-950/95 px-3 py-1.5 text-xs text-white shadow" style={{
