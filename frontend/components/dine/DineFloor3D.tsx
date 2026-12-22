@@ -10,7 +10,7 @@ import { useFloorLayout } from "./hooks/useFloorLayout";
 import DineFloorTabs from "./DineFloorTabs";
 import DineTableHUD from "./DineTableHUD";
 import DineFloorEditor from "./DineFloorEditor";
-import { ClipboardList, Eye, Link2, Search, UserPlus, Users, UtensilsCrossed, X } from "lucide-react";
+import { ClipboardList, Eye, RotateCcw, Search, UserPlus, Users, UtensilsCrossed, X } from "lucide-react";
 import { getFloorAbbreviation, resolveFloorFullName, formatDisplayPhone } from "./floorLabels";
 import { getPreJoinedGroups, JoinedTableGroup } from "./tableNeighbors";
 
@@ -44,7 +44,11 @@ interface Props {
   benchFullTableIds?: ReadonlySet<number>;
   onToggleBenchFull?: (tableId: number) => void;
   skippedTokens: WaitingToken[];
+  removedTokens?: WaitingToken[];
   onRecall: (tokenNumber: number) => void;
+  onRecallToken?: (token: WaitingToken) => void;
+  onViewToken?: (token: WaitingToken, status: "waiting" | "skipped" | "deleted") => void;
+  onUndoRemoveToken?: (token: WaitingToken) => void;
   tables: TableConfig[];
   allServingTokens: ServingToken[];
   prefix: string;
@@ -90,7 +94,7 @@ function hasWebGL(): boolean {
 // ─── Main component ──────────────────────────────────────────────────────────
 
 export default function DineFloor3D({
-  queueId, sharedLayout, selectedSection, onSelectSection, canEditLayout, onFallback, onAssignTable, onWalkIn, recommendedTableIds, blockedTableIds, benchFullTableIds, onToggleBenchFull, skippedTokens, onRecall,
+  queueId, sharedLayout, selectedSection, onSelectSection, canEditLayout, onFallback, onAssignTable, onWalkIn, recommendedTableIds, blockedTableIds, benchFullTableIds, onToggleBenchFull, skippedTokens, removedTokens = [], onRecall, onRecallToken, onViewToken, onUndoRemoveToken,
   tables,
   allServingTokens,
   prefix,
@@ -120,6 +124,7 @@ export default function DineFloor3D({
   const [cameraPreset, setCameraPreset] = useState<"isometric" | "top_down" | "front">("isometric");
   const [focusTable, setFocusTable] = useState(false);
   const [paperViewOpen, setPaperViewOpen] = useState(false);
+  const [paperTab, setPaperTab] = useState<"waiting" | "skipped" | "removed">("waiting");
   const [paperSearch, setPaperSearch] = useState("");
   const [paperPaxFilter, setPaperPaxFilter] = useState<"all" | "1-2" | "3-4" | "5-6" | "7+">("all");
   const tableFocusHintId = useId();
@@ -267,25 +272,31 @@ export default function DineFloor3D({
     [preJoinedGroups, selected]
   );
 
-  const filteredPaperWaiting = useMemo(() => {
-    return waitingTokens.filter((token) => {
+  const paperSourceTokens = useMemo(() => {
+    if (paperTab === "skipped") return skippedTokens;
+    if (paperTab === "removed") return removedTokens;
+    return waitingTokens;
+  }, [paperTab, waitingTokens, skippedTokens, removedTokens]);
+
+  const filteredPaperTokens = useMemo(() => {
+    return paperSourceTokens.filter((token) => {
       const pax = getTokenPax(token);
       if (paperPaxFilter === "1-2" && (pax < 1 || pax > 2)) return false;
       if (paperPaxFilter === "3-4" && (pax < 3 || pax > 4)) return false;
       if (paperPaxFilter === "5-6" && (pax < 5 || pax > 6)) return false;
       if (paperPaxFilter === "7+" && pax < 7) return false;
       if (paperSearch.trim()) {
-        const q = paperSearch.toLowerCase().trim();
+        const q = paperSearch.toLowerCase().trim().replace(/^#/, "");
         const num = `${prefix}${token.token_number}`.toLowerCase();
         const name = (token.customer_name || "").toLowerCase();
-        const phone = formatDisplayPhone(token.customer_phone) || "";
+        const phone = (formatDisplayPhone(token.customer_phone) || "").toLowerCase();
         if (!num.includes(q) && !String(token.token_number).includes(q) && !name.includes(q) && !phone.includes(q)) {
           return false;
         }
       }
       return true;
     });
-  }, [waitingTokens, paperPaxFilter, paperSearch, prefix]);
+  }, [paperSourceTokens, paperPaxFilter, paperSearch, prefix]);
 
   useEffect(() => {
     // Reset selection when the operational section or editor mode changes.
@@ -563,8 +574,47 @@ export default function DineFloor3D({
             </div>
           </div>
 
+          {/* 3 Status Tabs: Waiting / Skipped / Removed (matching Guest Waitlist) */}
+          <div className="flex items-center border-b border-[#ECEEF7] dark:border-slate-800 bg-white dark:bg-slate-900 px-3 shrink-0" role="tablist" aria-label="Paper view status">
+            {([
+              { id: "waiting" as const, label: "Waiting", count: waitingTokens.length },
+              { id: "skipped" as const, label: "Skipped", count: skippedTokens.length },
+              { id: "removed" as const, label: "Removed", count: removedTokens.length },
+            ]).map((tab) => {
+              const active = paperTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setPaperTab(tab.id)}
+                  className={`relative flex-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-bold transition-colors cursor-pointer ${
+                    active
+                      ? "text-[#513BFA] dark:text-[#A78BFA]"
+                      : "text-[#71809F] dark:text-slate-400 hover:text-[#151B35] dark:hover:text-slate-200"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                      active
+                        ? "bg-[#F0EEFF] dark:bg-[#513BFA]/25 text-[#513BFA] dark:text-[#C4B5FD]"
+                        : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                  {active && (
+                    <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-[#513BFA]" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
           {/* Search & Pax Filters */}
-          <div className="border-b border-[#ECEEF7] dark:border-slate-800 bg-[#F7F8FC] dark:bg-slate-950/60 px-4 py-3 space-y-2.5 shrink-0">
+          <div className="border-b border-[#ECEEF7] dark:border-slate-800 bg-[#F7F8FC] dark:bg-slate-950/60 px-4 py-2.5 space-y-2 shrink-0">
             <div className="relative">
               <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8]" />
               <input
@@ -572,7 +622,7 @@ export default function DineFloor3D({
                 value={paperSearch}
                 onChange={(e) => setPaperSearch(e.target.value)}
                 placeholder="Search token #, name, or phone..."
-                className="w-full rounded-xl border border-[#E2E5F3] dark:border-slate-700 bg-white dark:bg-slate-900 py-2 pl-9 pr-8 text-xs font-medium text-[#151B35] dark:text-white placeholder:text-[#94A3B8] focus:border-[#513BFA] focus:outline-none focus:ring-2 focus:ring-[#513BFA]/15 transition-all"
+                className="w-full rounded-xl border border-[#E2E5F3] dark:border-slate-700 bg-white dark:bg-slate-900 py-1.5 pl-9 pr-8 text-xs font-medium text-[#151B35] dark:text-white placeholder:text-[#94A3B8] focus:border-[#513BFA] focus:outline-none focus:ring-2 focus:ring-[#513BFA]/15 transition-all"
               />
               {paperSearch && (
                 <button
@@ -590,7 +640,7 @@ export default function DineFloor3D({
                   key={key}
                   type="button"
                   onClick={() => setPaperPaxFilter(key)}
-                  className={`rounded-full px-3 py-1 text-[11px] font-bold transition-all cursor-pointer ${
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition-all cursor-pointer ${
                     paperPaxFilter === key
                       ? "bg-[#513BFA] text-white shadow-[0_2px_8px_rgba(81,59,250,0.28)]"
                       : "border border-[#E5E7F2] dark:border-slate-700 bg-white dark:bg-slate-800 text-[#71809F] dark:text-slate-300 hover:border-[#C7BFFA] hover:text-[#513BFA] dark:hover:text-white"
@@ -602,59 +652,122 @@ export default function DineFloor3D({
             </div>
           </div>
 
-          {/* Waiting Guest Cards */}
-          <div className="flex-1 overflow-y-auto bg-[#F7F8FC] dark:bg-slate-950/40 p-3 pb-20 space-y-2.5">
-            {filteredPaperWaiting.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[#D8D4F8] dark:border-slate-700 bg-white dark:bg-slate-900/60 py-12 px-6 text-center">
-                <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-2xl bg-[#F0EEFF] dark:bg-[#513BFA]/20 text-[#513BFA] dark:text-[#A78BFA]">
-                  <UtensilsCrossed size={20} />
+          {/* Token Cards */}
+          <div className="flex-1 overflow-y-auto bg-[#F7F8FC] dark:bg-slate-950/40 p-3 pb-20 space-y-2">
+            {filteredPaperTokens.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[#D8D4F8] dark:border-slate-700 bg-white dark:bg-slate-900/60 py-10 px-6 text-center">
+                <div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-2xl bg-[#F0EEFF] dark:bg-[#513BFA]/20 text-[#513BFA] dark:text-[#A78BFA]">
+                  <UtensilsCrossed size={18} />
                 </div>
                 <p className="text-xs font-bold text-[#151B35] dark:text-white">
-                  {waitingTokens.length === 0 ? "Waitlist is clear" : "No matching guests"}
+                  {paperSourceTokens.length === 0
+                    ? paperTab === "waiting"
+                      ? "Waitlist is clear"
+                      : paperTab === "skipped"
+                      ? "No skipped tokens"
+                      : "No removed tokens"
+                    : "No matching guests"}
                 </p>
                 <p className="mt-1 text-[11px] text-[#71809F] dark:text-slate-400">
-                  {waitingTokens.length === 0
-                    ? "New waiting parties will appear here automatically."
+                  {paperSourceTokens.length === 0
+                    ? paperTab === "waiting"
+                      ? "New waiting parties will appear here automatically."
+                      : paperTab === "skipped"
+                      ? "Skipped guests will appear here for recall."
+                      : "Removed guests will appear here."
                     : "Try clearing your search or pax filter."}
                 </p>
               </div>
             ) : (
-              filteredPaperWaiting.map((token) => {
+              filteredPaperTokens.map((token) => {
                 const pax = getTokenPax(token);
                 const cleanPhone = formatDisplayPhone(token.customer_phone);
+                const tokenStatus: "waiting" | "skipped" | "deleted" =
+                  paperTab === "skipped" ? "skipped" : paperTab === "removed" ? "deleted" : "waiting";
 
                 return (
                   <div
-                    key={token.id}
-                    className="rounded-2xl border border-[#E6E8F5] dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-[0_2px_10px_rgba(21,27,53,0.04)] hover:border-[#C7BFFA] dark:hover:border-[#513BFA]/50 transition-all space-y-3"
+                    key={token.id || `${paperTab}-${token.token_number}`}
+                    className="rounded-2xl border border-[#E6E8F5] dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-[0_2px_8px_rgba(21,27,53,0.04)] hover:border-[#C7BFFA] dark:hover:border-[#513BFA]/50 transition-all space-y-2.5"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="flex h-9 min-w-[52px] shrink-0 items-center justify-center rounded-xl bg-[#F0EEFF] dark:bg-[#513BFA]/20 px-2.5 font-mono text-xs font-extrabold text-[#513BFA] dark:text-[#C4B5FD]">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span className="flex h-9 min-w-[50px] shrink-0 items-center justify-center rounded-xl bg-[#F0EEFF] dark:bg-[#513BFA]/20 px-2 font-mono text-xs font-extrabold text-[#513BFA] dark:text-[#C4B5FD]">
                         #{prefix}{token.token_number}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-bold text-[#151B35] dark:text-white">
-                          {token.customer_name || "Guest"}
-                        </p>
-                        <div className="mt-1 flex items-center gap-2 flex-wrap text-[11px] font-medium text-[#71809F] dark:text-slate-400">
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF7] dark:border-slate-700 px-2 py-0.5 font-bold text-[#151B35] dark:text-slate-200">
-                            <Users size={11} className="text-[#513BFA] dark:text-[#A78BFA]" />
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="truncate text-sm font-bold text-[#151B35] dark:text-white">
+                            {token.customer_name || "Guest"}
+                          </p>
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF7] dark:border-slate-700 px-1.5 py-0.5 text-[10.5px] font-bold text-[#151B35] dark:text-slate-200">
+                            <Users size={10} className="text-[#513BFA] dark:text-[#A78BFA]" />
                             {pax} Pax
                           </span>
-                          {cleanPhone && <span className="font-mono">{cleanPhone}</span>}
                         </div>
+                        <p className="mt-0.5 truncate font-mono text-[11px] font-medium text-[#71809F] dark:text-slate-400">
+                          {cleanPhone || "No phone"}
+                        </p>
                       </div>
-                    </div>
-
-                    {!isReadOnly && (
                       <button
                         type="button"
-                        onClick={() => openOperation(() => onOpenAssignModal(token))}
-                        disabled={isReadOnly || isPaused}
-                        className="w-full rounded-xl bg-[#10B981] hover:bg-[#059669] active:scale-[0.99] px-3 py-2 text-xs font-bold text-white shadow-[0_3px_10px_rgba(16,185,129,0.22)] transition-all disabled:opacity-45 cursor-pointer"
+                        onClick={() => openOperation(() => onViewToken?.(token, tokenStatus))}
+                        title="View Details"
+                        aria-label={`View details for token ${prefix}${token.token_number}`}
+                        className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-[#E6E8F5] dark:border-slate-700 bg-[#F7F8FC] dark:bg-slate-800 text-[#71809F] dark:text-slate-400 hover:bg-[#F0EEFF] hover:text-[#513BFA] hover:border-[#C7BFFA] dark:hover:bg-slate-700 dark:hover:text-white transition-colors cursor-pointer"
                       >
-                        Choose Table
+                        <Eye size={13.5} />
                       </button>
+                    </div>
+
+                    {paperTab === "waiting" && !isReadOnly && (
+                      <div className="flex items-center justify-end">
+                        <button
+                          type="button"
+                          onClick={() => openOperation(() => onOpenAssignModal(token))}
+                          disabled={isReadOnly || isPaused}
+                          className="inline-flex items-center justify-center rounded-lg bg-[#10B981] hover:bg-[#059669] active:scale-[0.98] px-3.5 py-1.5 text-[11px] font-bold text-white shadow-[0_2px_8px_rgba(16,185,129,0.22)] transition-all disabled:opacity-45 cursor-pointer"
+                        >
+                          Choose Table
+                        </button>
+                      </div>
+                    )}
+
+                    {paperTab === "skipped" && !isReadOnly && (
+                      <div className="flex items-center justify-end">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openOperation(() => {
+                              if (onRecallToken) onRecallToken(token);
+                              else onOpenAssignModal(token);
+                            })
+                          }
+                          disabled={isReadOnly || isPaused}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#513BFA] hover:bg-[#432EE0] active:scale-[0.98] px-3.5 py-1.5 text-[11px] font-bold text-white shadow-[0_2px_8px_rgba(81,59,250,0.22)] transition-all disabled:opacity-45 cursor-pointer"
+                        >
+                          <RotateCcw size={12} />
+                          Recall
+                        </button>
+                      </div>
+                    )}
+
+                    {paperTab === "removed" && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center rounded-md bg-rose-50 dark:bg-rose-950/50 border border-rose-200/80 dark:border-rose-800/60 px-2 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-300">
+                          Removed
+                        </span>
+                        {!isReadOnly && onUndoRemoveToken && (
+                          <button
+                            type="button"
+                            disabled={isPaused}
+                            onClick={() => openOperation(() => onUndoRemoveToken(token))}
+                            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#D8DCEB] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-[#F0EEFF] hover:text-[#513BFA] px-2.5 py-1 text-[11px] font-bold text-[#151B35] dark:text-slate-200 transition-colors disabled:opacity-45 cursor-pointer"
+                          >
+                            <RotateCcw size={11} />
+                            Restore
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 );

@@ -39,6 +39,8 @@ import {
     Layers,
     Tag,
     UserPlus,
+    Eye,
+    RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 import DineTableCard from "./DineTableCard";
@@ -47,6 +49,7 @@ import QuickWalkInModal from "./QuickWalkInModal";
 import ServerRotationBar from "./ServerRotationBar";
 import DineFloatingViewToggle from "./DineFloatingViewToggle";
 import ModalPortal from "@/components/ui/ModalPortal";
+import TokenDetailModal, { type TokenDetailData } from "@/components/TokenDetailModal";
 import { useSmartSeatingMatcher } from "./hooks/useSmartSeatingMatcher";
 import { resolveJoinedGroupStats, assignGroupColors, getTokenKey, PARTY_GROUP_COLORS } from "./hooks/use3DTableState";
 import { reconcileTables, createEmptyFloor, parseLayout, readLegacyFloorLayout, type RestaurantLayout } from "./hooks/useFloorLayout";
@@ -72,6 +75,7 @@ interface Props {
     sharedLayout?: RestaurantLayout | null;
     canEditLayout: boolean;
     skippedTokens?: WaitingToken[];
+    removedTokens?: WaitingToken[];
     onRecall: (tokenNumber: number) => void;
 }
 
@@ -167,6 +171,7 @@ export default function DineTableGrid({
     sharedLayout,
     canEditLayout,
     skippedTokens = [],
+    removedTokens = [],
     onRecall,
 }: Props) {
     const preferenceKey = `dine_floor_view_v2_${branchSlug}`;
@@ -204,6 +209,19 @@ export default function DineTableGrid({
     const [modalTableFilter, setModalTableFilter] = useState<"all" | "vacant" | "occupied">("vacant");
     const [modalTableSearch, setModalTableSearch] = useState("");
     const [isSubmittingSeating, setIsSubmittingSeating] = useState(false);
+
+    // Token detail (Eye) & remove confirmation inside Dine / fullscreen 3D
+    const [paperDetailToken, setPaperDetailToken] = useState<TokenDetailData | null>(null);
+    const [paperTokenToRemove, setPaperTokenToRemove] = useState<{ id: string; number: number } | null>(null);
+    const [isRemovingPaperToken, setIsRemovingPaperToken] = useState(false);
+
+    const openSelectTableForToken = (token: WaitingToken) => {
+        setAssignTableToken(token);
+        setModalSelectedTableIds([]);
+        setLockedBaseTableIds([]);
+        setModalTableFilter("vacant");
+        setModalTableSearch("");
+    };
 
     const closeSelectTableModal = () => {
         setAssignTableToken(null);
@@ -1959,7 +1977,33 @@ export default function DineTableGrid({
                     queueId={queueId}
                     sharedLayout={currentLayout}
                     skippedTokens={skippedTokens}
-                    onRecall={onRecall}
+                    removedTokens={removedTokens}
+                    onRecall={(tokenNumber) => {
+                        const skipped = skippedTokens.find((t) => t.token_number === tokenNumber);
+                        if (skipped) {
+                            openSelectTableForToken(skipped);
+                        } else {
+                            onRecall(tokenNumber);
+                        }
+                    }}
+                    onRecallToken={(token) => openSelectTableForToken(token)}
+                    onViewToken={(token, status) => {
+                        setPaperDetailToken({
+                            ...token,
+                            status,
+                            prefix,
+                        } as TokenDetailData);
+                    }}
+                    onUndoRemoveToken={async (token) => {
+                        if (isReadOnly || isPaused || !token.id) return;
+                        try {
+                            await api.undoRemoveToken(token.id);
+                            toast.success(`Restored Party #${prefix}${token.token_number} back to queue`);
+                            onUpdate();
+                        } catch (err: unknown) {
+                            toast.error(err instanceof ApiError ? err.detail : "Failed to restore token");
+                        }
+                    }}
                     blockedTableIds={new Set(enhancedTables.filter((table) => table.status === "held" || table.status === "blocked").map((table) => table.id))}
                     benchFullTableIds={benchFullTableIds}
                     onToggleBenchFull={handleToggleBenchFull}
@@ -3341,10 +3385,10 @@ export default function DineTableGrid({
                     const occ = getTableOccupancy(t.id, t.capacity);
                     if (modalTableFilter === "vacant") {
                         if (isLocked) return true;
-                        // In "Available" tab: exclude blocked/held, include vacant OR (when not locked-joining) partially occupied with spare seats
+                        // In "Available" tab: exclude blocked/held, include vacant OR (when not locked-joining) non-bench-full partially occupied tables (extra chairs allowed!)
                         if (isBlockedOrHeld) return false;
                         if (hasLockedBase) return occ.isVacant;
-                        if (!occ.isVacant && occ.spareSeats < partyPax) return false;
+                        if (!occ.isVacant && (!occ.isPartiallyOccupied || occ.isBenchFull)) return false;
                     }
                     if (modalTableFilter === "occupied") {
                         if (occ.isVacant) return false;
@@ -3401,7 +3445,7 @@ export default function DineTableGrid({
                     if (ov === "blocked" || ov === "held") return false;
                     const occ = getTableOccupancy(t.id, t.capacity);
                     if (hasLockedBase) return occ.isVacant;
-                    return occ.isVacant || occ.spareSeats >= partyPax;
+                    return occ.isVacant || (occ.isPartiallyOccupied && !occ.isBenchFull);
                 }).length;
                 const occupiedCount = tables.filter(t => {
                     const occ = getTableOccupancy(t.id, t.capacity);
@@ -3586,7 +3630,7 @@ export default function DineTableGrid({
                                                 const isBlockedOrHeld = tblOverride === "blocked" || tblOverride === "held";
                                                 const isSelected = modalSelectedTableIds.includes(tbl.id);
                                                 const isLocked = lockedBaseTableIds.includes(tbl.id);
-                                                const canSharedSeat = !hasLockedBase && !isBlockedOrHeld && occ.isPartiallyOccupied && occ.spareSeats >= partyPax;
+                                                const canSharedSeat = !hasLockedBase && !isBlockedOrHeld && occ.isPartiallyOccupied && !occ.isBenchFull;
 
                                                 // State 1: Blocked/Held OR Fully occupied OR partially occupied with insufficient spare seats
                                                 if (isBlockedOrHeld || (!occ.isVacant && !canSharedSeat)) {
@@ -3646,6 +3690,10 @@ export default function DineTableGrid({
                                                             }}
                                                             onDoubleClick={async () => {
                                                                 if (isSubmittingSeating || isReadOnly || isPaused) return;
+                                                                if (occ.spareSeats < partyPax) {
+                                                                    setModalSelectedTableIds([tbl.id]);
+                                                                    return;
+                                                                }
                                                                 setIsSubmittingSeating(true);
                                                                 try {
                                                                     const ok = await handleSeatWaitingToken(assignTableToken, tbl.id);
@@ -3697,6 +3745,10 @@ export default function DineTableGrid({
                                                                     <span className="inline-flex items-center gap-1 text-xs font-extrabold text-teal-700 dark:text-teal-300 bg-teal-100 dark:bg-teal-900/60 px-2.5 py-1 rounded-lg">
                                                                         <Check size={11} strokeWidth={3} />
                                                                         Selected
+                                                                    </span>
+                                                                ) : occ.spareSeats < partyPax ? (
+                                                                    <span className="text-xs font-semibold text-teal-700 dark:text-teal-300 group-hover:underline">
+                                                                        +{partyPax - occ.spareSeats} chair{partyPax - occ.spareSeats === 1 ? "" : "s"} →
                                                                     </span>
                                                                 ) : (
                                                                     <span className="text-xs font-semibold text-teal-700 dark:text-teal-300 group-hover:underline">
@@ -3909,20 +3961,25 @@ export default function DineTableGrid({
                                     if (ov === "blocked" || ov === "held") return false;
                                     const occ = getTableOccupancy(t.id, t.capacity);
                                     if (selectedTables.length > 1) return occ.isVacant;
-                                    return occ.isVacant || occ.spareSeats >= partyPax;
+                                    return occ.isVacant || (occ.isPartiallyOccupied && !occ.isBenchFull);
                                 });
                                 const isAllVacantSel = selectedTables.length > 0 && selectedTables.every(t => getTableOccupancy(t.id, t.capacity).isVacant);
+                                const isSharedOverCap = Boolean(isSingleSel && singleOcc && !singleOcc.isVacant && !singleOcc.isBenchFull && partyPax > singleOcc.spareSeats);
                                 const effectiveSingleAvail = singleOcc ? (singleOcc.isVacant ? singleOcc.groupCapacity : singleOcc.spareSeats) : totalChairs;
                                 const effectiveGroupCap = isSingleSel && singleOcc ? singleOcc.groupCapacity : totalChairs;
-                                const extraNeeded = isAllVacantSel ? Math.max(0, partyPax - effectiveGroupCap) : 0;
-                                const needsExtraChairs = isAllVacantSel && extraNeeded > 0;
+                                const extraNeeded = isAllVacantSel
+                                    ? Math.max(0, partyPax - effectiveGroupCap)
+                                    : isSharedOverCap && singleOcc
+                                    ? Math.max(0, partyPax - singleOcc.spareSeats)
+                                    : 0;
+                                const needsExtraChairs = (isAllVacantSel || isSharedOverCap) && extraNeeded > 0;
                                 const singleIsBooth = isSingleSel && singleOcc && singleOcc.groupTableIds.length === 1 && getTableShape(selectedTables[0].id) === "booth";
                                 const canConfirmUnified =
                                     selectedTables.length > 0 &&
                                     !isReadOnly &&
                                     !isPaused &&
                                     allSelectedAvailable &&
-                                    (isAllVacantSel ? true : isSingleSel ? effectiveSingleAvail >= partyPax : fits);
+                                    (isAllVacantSel ? true : isSingleSel ? !singleOcc?.isBenchFull : fits);
                                 const hasOtherVacantForJoin = vacantTables.some(t => !modalSelectedTableIds.includes(t.id));
                                 return (
                             <div className="pt-3.5 mt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2.5 flex-wrap">
@@ -3960,7 +4017,7 @@ export default function DineTableGrid({
                                     >
                                         Cancel
                                     </button>
-                                    {needsExtraChairs && !hasLockedBase && hasOtherVacantForJoin && (
+                                    {needsExtraChairs && !isSharedOverCap && !hasLockedBase && hasOtherVacantForJoin && (
                                         <button
                                             type="button"
                                             disabled={isReadOnly || isPaused || isSubmittingSeating}
@@ -4133,14 +4190,14 @@ export default function DineTableGrid({
                 return (
                 <ModalPortal>
                     <div
-                        className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-[#151B35]/55 dark:bg-black/80 backdrop-blur-sm transition-all animate-in fade-in duration-200"
+                        className="fixed inset-0 z-[99999] flex items-stretch justify-end p-2 sm:p-3 bg-[#151B35]/20 dark:bg-black/35 transition-all animate-in fade-in duration-150"
                         onClick={() => {
                             setAssigningTargetTable(null);
                             setAssignModalSearch("");
                         }}
                     >
                         <div
-                            className="bg-white dark:bg-slate-900 rounded-3xl border border-[#E6E4F8] dark:border-slate-800 max-w-lg w-full p-0 shadow-[0_24px_60px_-12px_rgba(21,27,53,0.25)] flex flex-col max-h-[86vh] animate-in zoom-in-95 duration-200 overflow-hidden"
+                            className="bg-white dark:bg-slate-900 rounded-2xl border border-[#E6E4F8] dark:border-slate-700/80 max-w-[390px] w-full h-full max-h-[calc(100dvh-1.5rem)] p-0 shadow-[0_20px_50px_-12px_rgba(21,27,53,0.22)] flex flex-col animate-in slide-in-from-right duration-200 overflow-hidden"
                             onClick={(e) => e.stopPropagation()}
                         >
                             {/* Minimal Header (Paper View style) */}
@@ -4632,6 +4689,114 @@ export default function DineTableGrid({
                     </ModalPortal>
                 );
             })()}
+
+            {/* Token Details Modal (fullscreen-safe for Paper View Eye button) */}
+            <TokenDetailModal
+                token={paperDetailToken}
+                onClose={() => setPaperDetailToken(null)}
+                onRecall={
+                    paperDetailToken && !isReadOnly && !isPaused
+                        ? () => {
+                              const found =
+                                  skippedTokens.find(
+                                      (t) =>
+                                          (paperDetailToken.id && t.id === paperDetailToken.id) ||
+                                          t.token_number === paperDetailToken.token_number
+                                  ) ?? null;
+                              setPaperDetailToken(null);
+                              if (found) {
+                                  openSelectTableForToken(found);
+                              } else {
+                                  onRecall(paperDetailToken.token_number);
+                              }
+                          }
+                        : undefined
+                }
+                onRemove={
+                    paperDetailToken && !isReadOnly && !isPaused
+                        ? () => {
+                              const targetId =
+                                  paperDetailToken.id ||
+                                  waitingTokens.find((w) => w.token_number === paperDetailToken.token_number)?.id;
+                              if (targetId) {
+                                  setPaperTokenToRemove({ id: targetId, number: paperDetailToken.token_number });
+                              }
+                          }
+                        : undefined
+                }
+                onUndo={
+                    paperDetailToken && !isReadOnly && !isPaused
+                        ? async () => {
+                              const targetId =
+                                  paperDetailToken.id ||
+                                  removedTokens.find((d) => d.token_number === paperDetailToken.token_number)?.id;
+                              if (!targetId) return;
+                              try {
+                                  await api.undoRemoveToken(targetId);
+                                  toast.success(`Restored Party #${prefix}${paperDetailToken.token_number} back to queue`);
+                                  setPaperDetailToken(null);
+                                  onUpdate();
+                              } catch (err: unknown) {
+                                  toast.error(err instanceof ApiError ? err.detail : "Failed to restore token");
+                              }
+                          }
+                        : undefined
+                }
+                isDineMode
+                tables={enhancedTables}
+                onUpdatePaymentStatus={handleUpdatePaymentStatus}
+            />
+
+            {/* Remove Token Confirmation Modal (fullscreen-safe) */}
+            {paperTokenToRemove && (
+                <ModalPortal>
+                    <div
+                        className="fixed inset-0 z-[100002] flex items-center justify-center p-4 bg-[#151B35]/65 dark:bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+                        onClick={() => { if (!isRemovingPaperToken) setPaperTokenToRemove(null); }}
+                    >
+                        <div
+                            role="dialog"
+                            aria-modal="true"
+                            className="bg-white dark:bg-slate-900 rounded-2xl border border-[#E6E4F8] dark:border-slate-700 max-w-sm w-full p-5 shadow-2xl space-y-4"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <h3 className="text-base font-extrabold text-[#151B35] dark:text-white">
+                                Remove #{prefix}{paperTokenToRemove.number}?
+                            </h3>
+                            <div className="flex items-center justify-end gap-2">
+                                <button
+                                    type="button"
+                                    disabled={isRemovingPaperToken}
+                                    onClick={() => setPaperTokenToRemove(null)}
+                                    className="px-3.5 py-2 rounded-xl text-xs font-bold text-[#71809F] hover:bg-[#F0EEFF] dark:hover:bg-slate-800 cursor-pointer disabled:opacity-45"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={isRemovingPaperToken}
+                                    onClick={async () => {
+                                        setIsRemovingPaperToken(true);
+                                        try {
+                                            await api.removeToken(paperTokenToRemove.id);
+                                            toast.success(`Token #${prefix}${paperTokenToRemove.number} removed`);
+                                            setPaperTokenToRemove(null);
+                                            onUpdate();
+                                        } catch (err: unknown) {
+                                            toast.error(err instanceof ApiError ? err.detail : "Failed to remove token");
+                                        } finally {
+                                            setIsRemovingPaperToken(false);
+                                        }
+                                    }}
+                                    className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                >
+                                    {isRemovingPaperToken ? <><Loader2 size={13} className="animate-spin" /> Removing...</> : "Remove"}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </ModalPortal>
+            )}
 
             {/* ========================================================================= */}
             {/* DRAGGABLE CORNER-SNAPPING FLOATING ACTIONS (Walk-In & 2D/3D View Switcher) */}

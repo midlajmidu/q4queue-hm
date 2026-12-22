@@ -2066,6 +2066,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                         waitingTokens={effectiveWaitingTokens}
                                                         branchSlug={orgSlug ?? ""}
                                                         skippedTokens={effectiveSkippedTokens}
+                                                        removedTokens={effectiveDeletedTokens}
                                                         onRecall={handleRecallFlow}
                                                         sharedLayout={state?.floor_layout !== undefined ? state.floor_layout : initialQueue?.floor_layout}
                                                         canEditLayout={canConfigureQueue && isTodaySession && isActive && state?.is_past_session !== true && (!state?.session_id || state.session_id === sessionId)}
