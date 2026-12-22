@@ -218,6 +218,7 @@ const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBr
     };
 
     return (
+        <>
         <div
             onClick={handleCardClick}
             className={`relative flex min-w-0 cursor-pointer flex-col rounded-2xl border border-slate-200 bg-white shadow-xs transition-[border-color,box-shadow] duration-200 hover:border-indigo-300 hover:shadow-md focus-within:border-indigo-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-indigo-700 dark:focus-within:border-indigo-700 ${showMenu ? "z-20" : ""}`}
@@ -362,8 +363,9 @@ const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBr
                     <ArrowRight aria-hidden="true" className="size-3.5" />
                 </Link>
             </div>
+        </div>
 
-            {/* ── Modals ── */}
+            {/* ── Modals (rendered outside clickable card to prevent click-through navigation) ── */}
             <ConfirmModal
                 isOpen={showDeleteConfirm}
                 title="Delete Queue"
@@ -484,7 +486,7 @@ const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBr
                     </ModalPortal>
                 )}
             </AnimatePresence>
-        </div>
+        </>
     );
 });
 

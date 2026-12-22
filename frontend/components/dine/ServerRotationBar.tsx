@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect } from "react";
 import { EnhancedTableConfig, resolveTableStatus } from "@/types/dine";
 import { ServingToken } from "@/types/api";
 import ModalPortal from "@/components/ui/ModalPortal";
+import { FloorRef, getFloorAbbreviation, resolveFloorFullName } from "./floorLabels";
 import {
   Layers,
   Plus,
@@ -15,6 +16,7 @@ export interface ServerRotationBarProps {
   tableTokensMap?: Map<number, ServingToken[]>;
   availableSections: string[];
   sectionLabels?: Record<string, string>;
+  floors?: FloorRef[];
   selectedSection: string;
   onSelectSection: (section: string) => void;
   onAddSection?: (name: string) => void;
@@ -29,6 +31,7 @@ export default function ServerRotationBar({
   tableTokensMap,
   availableSections = [],
   sectionLabels,
+  floors = [],
   selectedSection = "all",
   onSelectSection,
   onAddSection,
@@ -49,30 +52,50 @@ export default function ServerRotationBar({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [showAddSectionModal]);
 
-  // 1. Calculate section counts (total tables and available tables)
+  const normalizeSectionKey = (s?: string | null) =>
+    (s && s.trim() ? s.trim() : "Main Dining").toLowerCase();
+
+  // Case-insensitive lookup map for sectionLabels
+  const sectionLabelsLower = useMemo(() => {
+    const map = new Map<string, string>();
+    if (sectionLabels) {
+      for (const [k, v] of Object.entries(sectionLabels)) {
+        map.set(normalizeSectionKey(k), v);
+      }
+    }
+    return map;
+  }, [sectionLabels]);
+
+  // 1. Calculate section counts (normalized case-insensitive keys)
   const sectionStats = useMemo(() => {
     const stats: Record<string, { total: number; available: number; occupied: number }> = {
       all: { total: tables.length, available: 0, occupied: 0 },
     };
 
     for (const sec of availableSections) {
-      stats[sec] = { total: 0, available: 0, occupied: 0 };
+      const key = normalizeSectionKey(sec);
+      if (!stats[key]) stats[key] = { total: 0, available: 0, occupied: 0 };
     }
 
     for (const t of tables) {
       const tokens = tableTokensMap?.get(t.id) || [];
-      const isVacant = resolveTableStatus(t, tokens) === "available";
+      const isVacant =
+        tableTokensMap === undefined
+          ? (t.status ?? "available") === "available"
+          : (tokens.length === 0 && (t.seatedPax ?? 0) > 0)
+            ? false
+            : resolveTableStatus(t, tokens) === "available";
 
       if (isVacant) stats.all.available++;
       else stats.all.occupied++;
 
-      const secName = t.section ? t.section.trim() : "Main Dining";
-      if (!stats[secName]) {
-        stats[secName] = { total: 0, available: 0, occupied: 0 };
+      const secKey = normalizeSectionKey(t.section);
+      if (!stats[secKey]) {
+        stats[secKey] = { total: 0, available: 0, occupied: 0 };
       }
-      stats[secName].total++;
-      if (isVacant) stats[secName].available++;
-      else stats[secName].occupied++;
+      stats[secKey].total++;
+      if (isVacant) stats[secKey].available++;
+      else stats[secKey].occupied++;
     }
 
     return stats;
@@ -80,14 +103,14 @@ export default function ServerRotationBar({
 
   const handleCreateSection = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newSectionName.trim()) return;
+    if (isReadOnly || !newSectionName.trim()) return;
     onAddSection?.(newSectionName.trim());
     setNewSectionName("");
     setShowAddSectionModal(false);
   };
 
   return (
-    <div className="flex flex-col gap-2.5 mb-4">
+    <div className="flex flex-col gap-2 mb-3">
       {/* ========================================================================= */}
       {/* 1. SECTION TABS                                                           */}
       {/* ========================================================================= */}
@@ -97,10 +120,10 @@ export default function ServerRotationBar({
           <button
             type="button"
             onClick={() => onSelectSection("all")}
-            className={`h-8 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 border select-none ${
+            className={`h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 border select-none ${
               selectedSection === "all"
-                ? "bg-indigo-600 text-white border-indigo-600 shadow-sm shadow-indigo-500/25"
-                : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200/90 dark:border-slate-800 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-slate-700"
+                ? "bg-[#513BFA] text-white border-[#513BFA] shadow-xs"
+                : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-slate-800 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-slate-700"
             }`}
           >
             <span>All Sections</span>
@@ -117,22 +140,27 @@ export default function ServerRotationBar({
 
           {/* Individual Section Buttons */}
           {availableSections.map((sec) => {
-            const isSelected = selectedSection.toLowerCase() === sec.toLowerCase();
-            const count = sectionStats[sec]?.total || tables.filter((t) => t.section === sec).length;
-            const avail = sectionStats[sec]?.available ?? 0;
+            const secKey = normalizeSectionKey(sec);
+            const isSelected = normalizeSectionKey(selectedSection) === secKey && selectedSection !== "all";
+            const count = sectionStats[secKey]?.total ?? 0;
+            const avail = sectionStats[secKey]?.available ?? 0;
+            const resolvedLabel = sectionLabels?.[sec] ?? sectionLabelsLower.get(secKey);
+            const fullName = resolveFloorFullName(resolvedLabel || sec, floors);
+            const shortLabel = getFloorAbbreviation(resolvedLabel || sec, floors);
 
             return (
               <div key={sec} className="relative group/zone shrink-0">
                 <button
                   type="button"
+                  title={fullName}
                   onClick={() => onSelectSection(sec)}
-                  className={`h-8 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 border select-none ${
+                  className={`h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 border select-none ${
                     isSelected
-                      ? "bg-indigo-600 text-white border-indigo-600 shadow-sm shadow-indigo-500/25"
-                      : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200/90 dark:border-slate-800 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-slate-700"
+                      ? "bg-[#513BFA] text-white border-[#513BFA] shadow-xs"
+                      : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-slate-800 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-slate-700"
                   }`}
                 >
-                  <span>{sectionLabels?.[sec] ?? sec}</span>
+                  <span>{shortLabel}</span>
                   <span
                     className={`text-[10px] font-black px-1.5 py-0.2 rounded-full ${
                       isSelected
@@ -151,15 +179,17 @@ export default function ServerRotationBar({
                     />
                   )}
                 </button>
-                {onDeleteSection && !isReadOnly && sec !== "Main Dining" && count === 0 && (
+                {onDeleteSection && !isReadOnly && availableSections.length > 1 && secKey !== "main dining" && count === 0 && (
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onDeleteSection(sec);
+                      if (window.confirm(`Remove empty zone "${fullName}"?`)) {
+                        onDeleteSection(sec);
+                      }
                     }}
-                    title={`Remove empty zone "${sec}"`}
-                    className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-slate-200 dark:bg-slate-700 hover:bg-rose-500 hover:text-white text-slate-600 dark:text-slate-300 text-[11px] font-black flex items-center justify-center opacity-0 group-hover/zone:opacity-100 transition-opacity shadow-xs cursor-pointer z-10"
+                    title={`Remove empty zone "${fullName}"`}
+                    className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-slate-200 dark:bg-slate-700 hover:bg-rose-500 hover:text-white text-slate-600 dark:text-slate-300 text-[11px] font-black flex items-center justify-center opacity-75 sm:opacity-0 sm:group-hover/zone:opacity-100 transition-opacity shadow-xs cursor-pointer z-10"
                   >
                     ×
                   </button>
@@ -231,7 +261,7 @@ export default function ServerRotationBar({
                   </button>
                   <button
                     type="submit"
-                    disabled={!newSectionName.trim()}
+                    disabled={isReadOnly || !newSectionName.trim()}
                     className="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white shadow-xs transition-all cursor-pointer"
                   >
                     Add Zone

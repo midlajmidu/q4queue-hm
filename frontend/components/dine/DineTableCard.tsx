@@ -5,10 +5,13 @@ import {
   EnhancedTableConfig,
   TableLifecycleStatus,
   SmartSeatingMatch,
+  LINGERING_THRESHOLD_MINS,
   resolveTableStatus,
   TABLE_STATUS_METADATA,
 } from "@/types/dine";
 import { ServingToken } from "@/types/api";
+import { FloorRef, getFloorAbbreviation, resolveFloorFullName } from "./floorLabels";
+import { assignGroupColors, getTokenKey, getTokenPax, PARTY_GROUP_COLORS } from "./hooks/use3DTableState";
 import {
   Clock,
   Check,
@@ -36,15 +39,26 @@ export interface DineTableCardProps {
   elapsedMins?: number;
   isLoading?: boolean;
   isReadOnly?: boolean;
+  isPaused?: boolean;
+  canEditLayout?: boolean;
+  groupTableIds?: number[];
+  floors?: FloorRef[];
+  tableShape?: "square" | "round" | "booth" | "banquet";
+  extraChairs?: number;
+  isBenchFull?: boolean;
+  onToggleBenchFull?: (tableId: number) => void;
   onSeatMatch?: (tableId: number, waitingTokenId: string) => void;
   onSeatWalkIn?: (tableId: number) => void;
   onSeatParty?: (tableId: number) => void;
   onAssignParty?: (tableId: number) => void;
+  onGiveBill?: (tableId: number) => void;
   onAdvanceStatus?: (tableId: number, nextStatus: TableLifecycleStatus) => void;
   onFreeTable?: (tableId: number, tableName: string) => void;
   onJoinTable?: (token: ServingToken, tableId: number, tableName: string) => void;
   onOpenCapacityEdit?: (table: EnhancedTableConfig, e: React.MouseEvent, focusField?: "name" | "capacity" | "section") => void;
   onUpdatePaymentStatus?: (tokenId: string, nextStatus: "pending" | "unpaid" | "paid") => void | Promise<void>;
+  onOpenPaymentPicker?: (tableId: number, tableName: string, tokens: ServingToken[]) => void;
+  sectionDisplayName?: string;
 }
 
 export default function DineTableCard({
@@ -55,15 +69,26 @@ export default function DineTableCard({
   elapsedMins = 0,
   isLoading = false,
   isReadOnly = false,
+  isPaused = false,
+  canEditLayout = true,
+  groupTableIds,
+  floors = [],
+  tableShape,
+  extraChairs = 0,
+  isBenchFull = false,
+  onToggleBenchFull,
   onSeatMatch,
   onSeatWalkIn,
   onSeatParty,
   onAssignParty,
+  onGiveBill,
   onAdvanceStatus,
   onFreeTable,
   onJoinTable,
   onOpenCapacityEdit,
   onUpdatePaymentStatus,
+  onOpenPaymentPicker,
+  sectionDisplayName,
 }: DineTableCardProps) {
   // 1. Resolve Effective Table Lifecycle Status
   const status: TableLifecycleStatus = resolveTableStatus(table, tokens);
@@ -72,201 +97,243 @@ export default function DineTableCard({
   // 2. Occupancy & Seating Computations
   const isOccupied = tokens.length > 0;
   const primaryToken = tokens[0] || null;
-  const seatedPax = tokens.reduce((sum, t) => sum + (t.pax_count || 1), 0);
-  const spareSeats = Math.max(0, table.capacity - seatedPax);
+  const seatedPax = table.seatedPax !== undefined ? table.seatedPax : tokens.reduce((sum, t) => sum + getTokenPax(t), 0);
+  const spareSeats = isBenchFull ? 0 : (table.spareSeats !== undefined ? table.spareSeats : Math.max(0, table.capacity - seatedPax));
+  const effectiveTableCapacity = Math.max(table.capacity, seatedPax + spareSeats);
   const isShared = tokens.length > 1;
-  const isPartiallyOccupied = seatedPax > 0 && spareSeats > 0;
+  const isPartiallyOccupied = !isBenchFull && seatedPax > 0 && spareSeats > 0;
+  const isBoothTable = (tableShape ?? table.shape) === "booth";
 
-  // Joined/Merged Table info
-  const mergedTables = table.mergedWithTableIds || [];
-  const isMerged = mergedTables.length > 0;
+  // Joined/Merged Table info (derived from groupTableIds or mergedWithTableIds)
+  const mergedPeers = groupTableIds && groupTableIds.length > 1
+    ? groupTableIds.filter((id) => id !== table.id)
+    : (table.mergedWithTableIds || []);
+  const isMerged = isOccupied && mergedPeers.length > 0;
 
-  // 3. Dining Timer Thresholds
-  const isLingering = isOccupied && elapsedMins >= 75;
+  // 3. Dining Timer Thresholds (shared constant with 3D View)
+  const isLingering = isOccupied && elapsedMins >= LINGERING_THRESHOLD_MINS;
 
   const tableName = table.name || `Table ${table.id}`;
-  const isUnpaid = primaryToken?.payment_status === "unpaid" || tokens.some(t => t.payment_status === "unpaid");
+  const isUnpaid = tokens.some((t) => t.payment_status === "unpaid");
+  const unbilledTokens = tokens.filter((t) => !t.payment_status || t.payment_status === "pending");
+  const hasUnbilled = unbilledTokens.length > 0;
+  const isAllPaid = tokens.length > 0 && tokens.every((t) => t.payment_status === "paid");
+  const hasAnyBilledOrPaid = tokens.some((t) => t.payment_status === "unpaid" || t.payment_status === "paid");
+  const isPrimaryPaid = primaryToken?.payment_status === "paid";
+  const isPrimaryUnpaid = primaryToken?.payment_status === "unpaid";
+  const canEdit = canEditLayout && !isReadOnly;
+  const seatDisabled = isLoading || isReadOnly || isPaused;
+  const tokenColorMap = React.useMemo(() => assignGroupColors(tokens), [tokens]);
 
   return (
     <div
-      className={`group relative flex flex-col justify-between rounded-2xl p-4 transition-all duration-200 min-h-[225px] h-full border shadow-xs overflow-hidden ${status === "available"
-          ? "bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700/60"
+      className={`group relative flex flex-col justify-between rounded-xl p-3 transition-all duration-150 min-h-[150px] h-full border border-l-[3px] overflow-hidden ${status === "available"
+          ? "bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 border-l-emerald-500 hover:border-emerald-300/80 dark:hover:border-emerald-700/60"
           : status === "seated"
-            ? "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
+            ? isLingering
+              ? "bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 border-l-rose-400 hover:border-slate-300 dark:hover:border-slate-700"
+              : "bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 border-l-[#513BFA] hover:border-slate-300 dark:hover:border-slate-700"
             : status === "check_dropped"
-              ? isUnpaid
-                ? "bg-white dark:bg-slate-900 border-rose-300 dark:border-rose-800/80 shadow-[0_2px_12px_rgba(244,63,94,0.06)]"
-                : "bg-white dark:bg-slate-900 border-purple-300 dark:border-purple-800/80 shadow-[0_2px_12px_rgba(168,85,247,0.06)]"
+              ? !isAllPaid
+                ? "bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 border-l-rose-500 hover:border-rose-300/80 dark:hover:border-rose-800/60"
+                : "bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 border-l-purple-500 hover:border-purple-300/80 dark:hover:border-purple-800/60"
               : status === "held"
-                ? "bg-amber-50/30 dark:bg-amber-950/20 border-amber-300 dark:border-amber-800/70"
-                : "bg-slate-100/50 dark:bg-slate-800/40 border-slate-300 dark:border-slate-700"
+                ? "bg-amber-50/25 dark:bg-amber-950/15 border-amber-200/80 dark:border-amber-800/60 border-l-amber-400"
+                : "bg-slate-50/80 dark:bg-slate-800/40 border-slate-200/80 dark:border-slate-700 border-l-slate-400"
         }`}
     >
       {/* ========================================================================= */}
-      {/* 1. CARD HEADER (Unified 2-row layout with strict baseline)                */}
+      {/* 1. COMPACT CARD HEADER                                                    */}
       {/* ========================================================================= */}
       <div>
-        {/* Row A: Table Name + Capacity Pill on left; Status on right */}
-        <div className="flex items-center justify-between gap-1.5">
+        <div className="flex items-center justify-between gap-1.5 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
-            {/* Table Name (Interactive for rapid rename) */}
+            {/* Table Name (click to rename; edit icon reveals on hover) */}
             <button
               type="button"
               onClick={(e) => onOpenCapacityEdit?.(table, e, "name")}
-              disabled={isReadOnly}
-              title={isReadOnly ? undefined : "Click to edit table name"}
-              className="group/name inline-flex items-center gap-1 text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider truncate hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors cursor-pointer text-left shrink min-w-0"
+              disabled={!canEdit}
+              title={canEdit ? "Click to edit table name" : undefined}
+              className="group/name inline-flex items-center gap-1 text-[12.5px] font-bold text-slate-900 dark:text-white tracking-tight truncate hover:text-[#513BFA] dark:hover:text-indigo-400 transition-colors cursor-pointer disabled:cursor-default disabled:hover:text-slate-900 dark:disabled:hover:text-white text-left shrink min-w-0"
             >
               <span className="truncate">{tableName}</span>
-              {!isReadOnly && (
+              {canEdit && (
                 <Edit2
-                  size={10.5}
-                  className="opacity-40 group-hover/name:opacity-100 text-slate-400 group-hover/name:text-indigo-600 dark:group-hover/name:text-indigo-400 transition-all shrink-0"
+                  size={9.5}
+                  className="opacity-0 group-hover:opacity-60 group-hover/name:opacity-100 text-slate-400 group-hover/name:text-[#513BFA] transition-opacity shrink-0"
                 />
               )}
             </button>
 
-            {/* Capacity Pill (Interactive for rapid edit) */}
+            {/* Capacity (subtle inline tag, click to edit) */}
             <button
               type="button"
               onClick={(e) => onOpenCapacityEdit?.(table, e, "capacity")}
-              disabled={isReadOnly}
-              title="Edit chair capacity"
-              className="inline-flex items-center gap-1 text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0"
+              disabled={!canEdit}
+              title={canEdit ? "Edit chair capacity" : undefined}
+              className="inline-flex items-center gap-0.5 text-[10.5px] font-semibold px-1.5 py-0.2 rounded bg-slate-100/90 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-[#F0EEFF] hover:text-[#513BFA] dark:hover:bg-slate-700 disabled:cursor-default disabled:hover:bg-slate-100/90 disabled:hover:text-slate-500 transition-colors cursor-pointer shrink-0"
             >
               <span>{table.capacity}p</span>
-              {!isReadOnly && <Edit2 size={9.5} className="opacity-60" />}
             </button>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
-            {/* Status Indicator Pill */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Minimal Status Indicator */}
             {status === "available" && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                 <span>Ready</span>
               </span>
             )}
 
-
             {status === "check_dropped" && (
-              isUnpaid ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
-                  <CreditCard size={10.5} />
-                  <span>Settling</span>
+              !isAllPaid ? (
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-600 dark:text-rose-400">
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                  <span>{isUnpaid ? "Settling" : "Pending"}</span>
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 dark:bg-purple-950/70 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
-                  <CreditCard size={10.5} />
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-purple-600 dark:text-purple-400">
+                  <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
                   <span>Settling</span>
                 </span>
               )
             )}
 
             {status === "held" && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
-                <Clock size={11} />
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                <Clock size={10} />
                 <span>Held</span>
               </span>
             )}
 
             {status === "blocked" && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
-                <Lock size={10} />
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                <Lock size={9.5} />
                 <span>Blocked</span>
               </span>
             )}
           </div>
         </div>
 
-        {/* Row B: Section Tag + Optional Merged / Shared Badges (left) & Join Table Action (right) */}
-        <div className="flex items-center justify-between gap-1.5 min-w-0 mt-1.5 mb-2">
-          <div className="flex items-center gap-1.5 min-w-0">
+        {/* Subtle Meta Row: Floor Code + Optional Badges & Join */}
+        <div className="flex items-center justify-between gap-1.5 min-w-0 mt-0.5 mb-2">
+          <div className="flex items-center gap-1 min-w-0">
             <button
               type="button"
               onClick={(e) => onOpenCapacityEdit?.(table, e, "section")}
-              disabled={isReadOnly}
-              title="Click to edit table zone or chairs"
-              className="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-slate-100/70 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 border border-slate-200/50 dark:border-slate-700/50 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer truncate flex items-center gap-1"
+              disabled={!canEdit}
+              title={canEdit ? `${resolveFloorFullName(sectionDisplayName || table.section, floors)} — Click to edit table zone or chairs` : resolveFloorFullName(sectionDisplayName || table.section, floors)}
+              className="text-[10px] font-medium text-slate-400 dark:text-slate-500 hover:text-[#513BFA] dark:hover:text-slate-300 disabled:cursor-default transition-colors cursor-pointer truncate flex items-center gap-0.5"
             >
-              <span>{table.section || "Main Dining"}</span>
-              {!isReadOnly && <Edit2 size={8.5} className="opacity-50 shrink-0" />}
+              <span>{getFloorAbbreviation(sectionDisplayName || table.section, floors)}</span>
+              {canEdit && <Edit2 size={8} className="opacity-0 group-hover:opacity-60 shrink-0" />}
             </button>
 
             {isMerged && (
-              <span className="inline-flex items-center gap-1 text-[9.5px] font-bold px-1.5 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 shrink-0">
-                <Link2 size={10} /> +{mergedTables.join(", T")}
+              <span className="inline-flex items-center gap-0.5 text-[9.5px] font-semibold px-1.5 py-0.2 rounded bg-indigo-50/90 dark:bg-indigo-950/70 text-[#513BFA] dark:text-indigo-300 shrink-0">
+                <Link2 size={9} /> +{mergedPeers.map((id) => `T${id}`).join(", ")}
               </span>
             )}
 
             {isShared && (
-              <span className="inline-flex items-center gap-1 text-[9.5px] font-bold px-1.5 py-0.5 rounded-lg bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 shrink-0">
-                <Users size={10} /> {seatedPax}/{table.capacity}p
+              <span className="inline-flex items-center gap-0.5 text-[9.5px] font-semibold px-1.5 py-0.2 rounded bg-teal-50/90 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300 shrink-0">
+                {seatedPax}/{effectiveTableCapacity}p
+              </span>
+            )}
+            {isOccupied && extraChairs > 0 && (
+              <span
+                title={isBoothTable ? `${extraChairs} flex guest(s) on booth bench` : `${extraChairs} extra chair(s) added`}
+                className="inline-flex items-center gap-0.5 text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-amber-100/90 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 shrink-0"
+              >
+                {table.capacity}+{extraChairs}p
+              </span>
+            )}
+            {isOccupied && isBenchFull && (
+              <span className="inline-flex items-center gap-0.5 text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-amber-100/90 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 shrink-0">
+                <Lock size={8.5} /> Full
               </span>
             )}
           </div>
 
-          {/* Join/Merge Table action for seated table */}
-          {status === "seated" && primaryToken && onJoinTable && (
-            <button
-              type="button"
-              onClick={() => onJoinTable(primaryToken, table.id, tableName)}
-              disabled={isLoading || isReadOnly}
-              title="Join another vacant table to this party"
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-slate-100 hover:bg-indigo-50 dark:bg-slate-800 dark:hover:bg-indigo-950/60 text-slate-600 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 transition-colors border border-slate-200/60 dark:border-slate-700/60 cursor-pointer shrink-0"
-            >
-              <Link2 size={10.5} />
-              <span>Join</span>
-            </button>
-          )}
+          <div className="flex items-center gap-1 shrink-0">
+            {isOccupied && isBoothTable && onToggleBenchFull && (isPartiallyOccupied || isBenchFull) && !isReadOnly && (
+              <button
+                type="button"
+                onClick={() => onToggleBenchFull(table.id)}
+                disabled={isLoading || isReadOnly || isPaused}
+                title={isBenchFull ? "Reopen remaining bench seats for sharing" : "Mark booth full so no extra party is matched"}
+                className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                  isBenchFull
+                    ? "bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-950/80 dark:text-amber-300"
+                    : "text-slate-500 hover:text-amber-700 hover:bg-amber-50 dark:text-slate-400 dark:hover:bg-amber-950/60"
+                }`}
+              >
+                {isBenchFull ? <Unlock size={9} /> : <Lock size={9} />}
+                <span>{isBenchFull ? "Unlock" : "Full"}</span>
+              </button>
+            )}
+            {status === "seated" && !isShared && primaryToken && onJoinTable && (
+              <button
+                type="button"
+                onClick={() => onJoinTable(primaryToken, table.id, tableName)}
+                disabled={seatDisabled}
+                title="Join another vacant table to this party"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold text-slate-500 hover:text-[#513BFA] hover:bg-[#F0EEFF] dark:text-slate-400 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+              >
+                <Link2 size={10} />
+                <span>Join</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
       {/* ========================================================================= */}
-      {/* 2. CARD BODY (Vertically Centered with flex-1 flex flex-col justify-center)*/}
+      {/* 2. COMPACT CARD BODY                                                      */}
       {/* ========================================================================= */}
-      <div className="flex-1 flex flex-col justify-center my-1.5">
+      <div className="flex-1 flex flex-col justify-center my-0.5">
         {/* State A: Available Table */}
         {status === "available" && (
-          <div className="py-1">
+          <div className="py-0.5">
             {match ? (
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-full bg-emerald-100/90 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/70 flex items-center justify-center shrink-0 shadow-2xs">
-                    <Users size={16} strokeWidth={2.2} />
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                    <Users size={13} strokeWidth={2.2} />
                   </div>
                   <div className="flex flex-col min-w-0">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="font-mono font-black text-xs text-emerald-700 dark:text-emerald-400 shrink-0">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="font-mono font-bold text-[11.5px] text-emerald-600 dark:text-emerald-400 shrink-0">
                         #{prefix}{match.tokenNumber}
                       </span>
-                      <span className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate capitalize">
+                      <span className="font-semibold text-[11.5px] text-slate-800 dark:text-slate-100 truncate capitalize">
                         {match.customerName || "Guest"}
                       </span>
                     </div>
-                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 leading-tight">
+                    <span className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-tight">
                       {match.pax} Pax
                     </span>
                   </div>
                 </div>
 
-                <div className="shrink-0 flex items-center gap-1.5">
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                    Next in line
-                  </span>
-                </div>
+                <span className="shrink-0 text-[9.5px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50/80 dark:bg-emerald-950/50 px-1.5 py-0.5 rounded-md">
+                  Next in line
+                </span>
               </div>
             ) : (
-              <div className="flex flex-col items-center justify-center py-2 text-center">
-                <div className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500 mb-1">
-                  <Utensils size={15} />
+              <div className="flex items-center gap-2 py-1 text-slate-400 dark:text-slate-500">
+                <div className="w-7 h-7 rounded-lg bg-slate-50 dark:bg-slate-800/70 flex items-center justify-center shrink-0">
+                  <Utensils size={13} />
                 </div>
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Clean & Ready
-                </span>
-                <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                  Seats up to {table.capacity} guests
-                </span>
+                <div className="min-w-0">
+                  <span className="block text-[11.5px] font-semibold text-slate-600 dark:text-slate-300 leading-tight">
+                    Clean & Ready
+                  </span>
+                  <span className="block text-[10px] text-slate-400 dark:text-slate-500 leading-tight mt-0.5">
+                    Seats up to {table.capacity} guests
+                  </span>
+                </div>
               </div>
             )}
           </div>
@@ -274,48 +341,102 @@ export default function DineTableCard({
 
         {/* State B: Seated Table */}
         {status === "seated" && primaryToken && (
-          <div className="flex flex-col gap-1.5 py-1">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-full bg-indigo-100/90 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 border border-indigo-200/80 dark:border-indigo-800/70 flex items-center justify-center shrink-0 shadow-2xs">
-                  <Users size={16} strokeWidth={2.2} />
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-mono font-black text-xs text-indigo-600 dark:text-indigo-400 shrink-0">
-                      #{prefix}{primaryToken.token_number}
-                    </span>
-                    <span className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate capitalize">
-                      {primaryToken.customer_name || "Guest"}
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 leading-tight">
-                    {seatedPax} Pax
+          <div className="flex flex-col gap-1 py-0.5">
+            {isShared ? (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[9.5px] font-bold text-[#513BFA] dark:text-indigo-300 uppercase tracking-wider">
+                    Shared ({tokens.length} · {seatedPax}/{effectiveTableCapacity}p)
                   </span>
+                  {isPartiallyOccupied && (
+                    <span className="text-teal-600 dark:text-teal-400 font-semibold text-[10px] shrink-0">
+                      +{spareSeats} left
+                    </span>
+                  )}
+                </div>
+                <div className="space-y-0.5 max-h-[60px] overflow-y-auto pr-0.5">
+                  {tokens.map((tok) => {
+                    const partyColor = tokenColorMap[getTokenKey(tok)] || PARTY_GROUP_COLORS[0];
+                    return (
+                    <div
+                      key={tok.id || tok.token_number}
+                      className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded-md bg-slate-50/90 dark:bg-slate-800/60 text-[10.5px]"
+                    >
+                      <div className="flex items-center gap-1 min-w-0">
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: partyColor }}
+                          aria-hidden="true"
+                        />
+                        <span className="font-mono font-bold text-[#513BFA] dark:text-indigo-400 shrink-0">
+                          #{prefix}{tok.token_number}
+                        </span>
+                        <span className="font-semibold text-slate-700 dark:text-slate-100 truncate">
+                          {tok.customer_name || "Guest"}
+                        </span>
+                        <span className="text-slate-400 shrink-0">
+                          · {getTokenPax(tok)}p
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[9px] font-semibold shrink-0 ${
+                          tok.payment_status === "paid"
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : tok.payment_status === "unpaid"
+                              ? "text-rose-600 dark:text-rose-400"
+                              : "text-amber-600 dark:text-amber-400"
+                        }`}
+                      >
+                        {tok.payment_status === "paid" ? "Paid" : tok.payment_status === "unpaid" ? "Unpaid" : "No bill"}
+                      </span>
+                    </div>
+                    );
+                  })}
                 </div>
               </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-full bg-[#F0EEFF] dark:bg-indigo-950/70 text-[#513BFA] dark:text-indigo-400 flex items-center justify-center shrink-0">
+                    <Users size={13} strokeWidth={2.2} />
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="font-mono font-bold text-[11.5px] text-[#513BFA] dark:text-indigo-400 shrink-0">
+                        #{prefix}{primaryToken.token_number}
+                      </span>
+                      <span className="font-semibold text-[11.5px] text-slate-800 dark:text-slate-100 truncate capitalize">
+                        {primaryToken.customer_name || "Guest"}
+                      </span>
+                    </div>
+                    <span className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-tight">
+                      {seatedPax} Pax
+                    </span>
+                  </div>
+                </div>
 
-              {isPartiallyOccupied && !isShared && (
-                <span className="text-teal-600 dark:text-teal-400 font-bold text-[10.5px] shrink-0">
-                  +{spareSeats} left
-                </span>
-              )}
-            </div>
+                {isPartiallyOccupied && (
+                  <span className="text-teal-600 dark:text-teal-400 font-semibold text-[10px] shrink-0">
+                    +{spareSeats} left
+                  </span>
+                )}
+              </div>
+            )}
 
             {table.serverName && (
-              <div className="text-[10px] text-slate-400 dark:text-slate-500 pl-0.5">
+              <div className="text-[9.5px] text-slate-400 dark:text-slate-500 pl-0.5">
                 Server: {table.serverName}
               </div>
             )}
 
             {isLingering && (
               <div
-                title={`Seated for ${elapsedMins}m (${Math.max(1, elapsedMins - 75)}m past the 75m target)`}
-                className="mt-1.5 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-50/80 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 w-fit"
+                title={`Seated for ${elapsedMins}m (${Math.max(1, elapsedMins - LINGERING_THRESHOLD_MINS)}m past the ${LINGERING_THRESHOLD_MINS}m target)`}
+                className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50/90 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 w-fit"
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
-                <span className="text-[11px] font-bold tracking-tight">
-                  {Math.max(1, elapsedMins - 75)}m past time limit
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+                <span className="text-[10px] font-semibold tracking-tight">
+                  {Math.max(1, elapsedMins - LINGERING_THRESHOLD_MINS)}m past time limit
                 </span>
               </div>
             )}
@@ -324,62 +445,139 @@ export default function DineTableCard({
 
         {/* State C: Check Dropped (Bill Presented) */}
         {status === "check_dropped" && (
-          <div className="flex flex-col gap-1.5 py-1">
+          <div className="flex flex-col gap-1 py-0.5">
             {primaryToken ? (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-2xs ${isUnpaid
-                          ? "bg-rose-100/90 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400 border border-rose-200/80 dark:border-rose-800/70"
-                          : "bg-purple-100/90 dark:bg-purple-950/80 text-purple-600 dark:text-purple-400 border border-purple-200/80 dark:border-purple-800/70"
-                        }`}
-                    >
-                      <Users size={16} strokeWidth={2.2} />
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className={`font-mono font-black text-xs shrink-0 ${isUnpaid
-                              ? "text-rose-600 dark:text-rose-400"
-                              : "text-purple-600 dark:text-purple-400"
-                            }`}
-                        >
-                          #{prefix}{primaryToken.token_number}
-                        </span>
-                        <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate capitalize">
-                          {primaryToken.customer_name || "Guest"}
-                        </span>
-                      </div>
-                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 leading-tight">
-                        {seatedPax} Pax
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="shrink-0 text-right">
-                    {isUnpaid ? (
-                      <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-rose-600 dark:text-rose-400">
-                        <Receipt size={11.5} />
-                        <span>Pending</span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400">
-                        <Check size={11.5} strokeWidth={2.5} />
-                        <span>Bill paid</span>
+              isShared ? (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[9.5px] font-bold text-purple-700 dark:text-purple-300 uppercase tracking-wider">
+                      Shared ({tokens.filter(t => t.payment_status === "paid").length}/{tokens.length} Paid)
+                    </span>
+                    {isPartiallyOccupied && (
+                      <span className="text-teal-600 dark:text-teal-400 font-semibold text-[10px] shrink-0">
+                        +{spareSeats} left
                       </span>
                     )}
                   </div>
-                </div>
-
-                {table.serverName && (
-                  <div className="text-[10px] text-slate-400 dark:text-slate-500 pl-0.5">
-                    Server: {table.serverName}
+                  <div className="space-y-0.5 max-h-[60px] overflow-y-auto pr-0.5">
+                    {tokens.map((tok) => {
+                      const partyColor = tokenColorMap[getTokenKey(tok)] || PARTY_GROUP_COLORS[0];
+                      return (
+                      <div
+                        key={tok.id || tok.token_number}
+                        className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded-md bg-slate-50/90 dark:bg-slate-800/60 text-[10.5px]"
+                      >
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: partyColor }}
+                            aria-hidden="true"
+                          />
+                          <span className="font-mono font-bold text-[#513BFA] dark:text-indigo-400 shrink-0">
+                            #{prefix}{tok.token_number}
+                          </span>
+                          <span className="font-semibold text-slate-700 dark:text-slate-100 truncate">
+                            {tok.customer_name || "Guest"}
+                          </span>
+                          <span className="text-slate-400 shrink-0">
+                            · {getTokenPax(tok)}p
+                          </span>
+                        </div>
+                        <span
+                          className={`text-[9px] font-semibold shrink-0 ${
+                            tok.payment_status === "paid"
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : tok.payment_status === "unpaid"
+                                ? "text-rose-600 dark:text-rose-400"
+                                : "text-amber-600 dark:text-amber-400"
+                          }`}
+                        >
+                          {tok.payment_status === "paid" ? "Bill paid" : tok.payment_status === "unpaid" ? "Unpaid" : "No bill"}
+                        </span>
+                      </div>
+                      );
+                    })}
                   </div>
-                )}
-              </>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div
+                        className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                          isPrimaryUnpaid
+                            ? "bg-rose-50 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400"
+                            : isPrimaryPaid
+                              ? "bg-purple-50 dark:bg-purple-950/70 text-purple-600 dark:text-purple-400"
+                              : "bg-amber-50 dark:bg-amber-950/70 text-amber-600 dark:text-amber-400"
+                        }`}
+                      >
+                        <Users size={13} strokeWidth={2.2} />
+                      </div>
+                      <div className="flex flex-col min-w-0">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span
+                            className={`font-mono font-bold text-[11.5px] shrink-0 ${
+                              isPrimaryUnpaid
+                                ? "text-rose-600 dark:text-rose-400"
+                                : isPrimaryPaid
+                                  ? "text-purple-600 dark:text-purple-400"
+                                  : "text-amber-600 dark:text-amber-400"
+                            }`}
+                          >
+                            #{prefix}{primaryToken.token_number}
+                          </span>
+                          <span className="font-semibold text-[11.5px] text-slate-800 dark:text-slate-100 truncate capitalize">
+                            {primaryToken.customer_name || "Guest"}
+                          </span>
+                        </div>
+                        <span className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-tight">
+                          {seatedPax} Pax
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="shrink-0 text-right">
+                      {isPrimaryPaid ? (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                          <Check size={10.5} strokeWidth={2.5} />
+                          <span>Bill paid</span>
+                        </span>
+                      ) : isPrimaryUnpaid ? (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-400">
+                          <Receipt size={10.5} />
+                          <span>Unpaid</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                          <Clock size={10.5} />
+                          <span>No bill</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {isLingering && (
+                    <div
+                      title={`Seated for ${elapsedMins}m (${Math.max(1, elapsedMins - LINGERING_THRESHOLD_MINS)}m past the ${LINGERING_THRESHOLD_MINS}m target)`}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50/90 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 w-fit"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+                      <span className="text-[10px] font-semibold tracking-tight">
+                        {Math.max(1, elapsedMins - LINGERING_THRESHOLD_MINS)}m past time limit
+                      </span>
+                    </div>
+                  )}
+
+                  {table.serverName && (
+                    <div className="text-[9.5px] text-slate-400 dark:text-slate-500 pl-0.5">
+                      Server: {table.serverName}
+                    </div>
+                  )}
+                </>
+              )
             ) : (
-              <div className="py-2 text-center text-xs text-slate-400 font-medium">
+              <div className="py-1.5 text-center text-[11px] text-slate-400 font-medium">
                 Settling
               </div>
             )}
@@ -388,11 +586,11 @@ export default function DineTableCard({
 
         {/* State E: Held */}
         {status === "held" && (
-          <div className="py-2.5 px-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 text-center">
-            <span className="text-xs font-bold text-amber-800 dark:text-amber-300 block">
+          <div className="py-1.5 px-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/30 text-center">
+            <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 block">
               Paged Party Hold
             </span>
-            <span className="text-[10px] text-amber-700/90 dark:text-amber-400/90 font-medium">
+            <span className="text-[9.5px] text-amber-700/80 dark:text-amber-400/80">
               Held for arriving party (5m grace window)
             </span>
           </div>
@@ -400,16 +598,16 @@ export default function DineTableCard({
 
         {/* State F: Blocked */}
         {status === "blocked" && (
-          <div className="py-2.5 text-center text-xs text-slate-500 dark:text-slate-400 font-medium">
+          <div className="py-1.5 text-center text-[11px] text-slate-500 dark:text-slate-400 font-medium">
             Table blocked or reserved for private event
           </div>
         )}
       </div>
 
       {/* ========================================================================= */}
-      {/* 3. CARD FOOTER ACTIONS (Pinned to bottom, compact symmetric 40px baseline) */}
+      {/* 3. COMPACT CARD FOOTER ACTIONS (Symmetric 32px baseline)                  */}
       {/* ========================================================================= */}
-      <div className="mt-auto pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center gap-1.5 px-0.5">
+      <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center gap-1.5">
         {/* Actions for Available Table */}
         {status === "available" && (
           <div className="flex items-center gap-1.5 w-full">
@@ -418,10 +616,10 @@ export default function DineTableCard({
                 <button
                   type="button"
                   onClick={() => onSeatMatch?.(table.id, match.waitingTokenId)}
-                  disabled={isLoading || isReadOnly}
-                  className="flex-1 h-[40px] min-h-[40px] py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
+                  disabled={seatDisabled}
+                  className="flex-1 h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-[11.5px] flex items-center justify-center gap-1 transition-all cursor-pointer truncate"
                 >
-                  <Check size={14} strokeWidth={2.5} className="shrink-0" />
+                  <Check size={13} strokeWidth={2.5} className="shrink-0" />
                   <span className="truncate">
                     Seat #{prefix}{match.tokenNumber} ({match.pax}p)
                   </span>
@@ -431,11 +629,11 @@ export default function DineTableCard({
                   <button
                     type="button"
                     onClick={() => onAssignParty ? onAssignParty(table.id) : onSeatParty?.(table.id)}
-                    disabled={isLoading || isReadOnly}
+                    disabled={seatDisabled}
                     title="Browse waitlist to seat a different party"
-                    className="shrink-0 w-[40px] h-[40px] rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
+                    className="shrink-0 w-8 h-8 rounded-lg bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed border border-slate-200/70 dark:border-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
                   >
-                    <ClipboardList size={14} />
+                    <ClipboardList size={13} />
                   </button>
                 )}
               </>
@@ -444,10 +642,10 @@ export default function DineTableCard({
                 <button
                   type="button"
                   onClick={() => onAssignParty ? onAssignParty(table.id) : onSeatParty ? onSeatParty(table.id) : onSeatWalkIn?.(table.id)}
-                  disabled={isLoading || isReadOnly}
-                  className="flex-1 h-[40px] min-h-[40px] py-1.5 px-3 rounded-xl bg-transparent hover:bg-slate-50 dark:hover:bg-slate-800/60 active:scale-[0.98] text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer truncate"
+                  disabled={seatDisabled}
+                  className="flex-1 h-8 px-2.5 rounded-lg bg-slate-50/70 dark:bg-slate-800/50 hover:bg-[#F0EEFF] dark:hover:bg-slate-800 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 hover:text-[#513BFA] border border-slate-200/80 dark:border-slate-700 hover:border-[#C7BFFA] font-semibold text-[11.5px] flex items-center justify-center gap-1.5 transition-all cursor-pointer truncate"
                 >
-                  <Users size={14} className="shrink-0 text-indigo-600 dark:text-indigo-400" />
+                  <Users size={12.5} className="shrink-0 text-[#513BFA] dark:text-indigo-400" />
                   <span className="truncate">Assign Customer</span>
                 </button>
 
@@ -455,11 +653,11 @@ export default function DineTableCard({
                   <button
                     type="button"
                     onClick={() => onSeatWalkIn(table.id)}
-                    disabled={isLoading || isReadOnly}
+                    disabled={seatDisabled}
                     title="Seat Walk-in without Waitlist"
-                    className="shrink-0 w-[40px] h-[40px] rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
+                    className="shrink-0 w-8 h-8 rounded-lg bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed border border-slate-200/70 dark:border-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
                   >
-                    <UserPlus size={14} />
+                    <UserPlus size={13} />
                   </button>
                 )}
               </>
@@ -467,107 +665,147 @@ export default function DineTableCard({
           </div>
         )}
 
-        {/* Actions for Seated Table (Clean symmetric layout) */}
+        {/* Actions for Seated Table (Give Bill first before Mark Paid & Free Table) */}
         {status === "seated" && (
           <div className="flex items-center gap-1.5 w-full">
-            {primaryToken && primaryToken.payment_status === "unpaid" ? (
+            <button
+              type="button"
+              onClick={() => (onGiveBill ? onGiveBill(table.id) : onAdvanceStatus?.(table.id, "check_dropped"))}
+              disabled={isLoading || isReadOnly || !hasUnbilled}
+              title="Mark bill given / guest settling payment"
+              className="flex-1 h-8 px-2.5 rounded-lg bg-[#513BFA] hover:bg-[#432EE0] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-[11.5px] flex items-center justify-center gap-1.5 transition-all cursor-pointer truncate"
+            >
+              <Receipt size={12.5} className="shrink-0" />
+              <span className="truncate">
+                {isShared && hasAnyBilledOrPaid && hasUnbilled
+                  ? `Give Bill (${unbilledTokens.length})`
+                  : "Give Bill"}
+              </span>
+            </button>
+
+            {isShared && hasAnyBilledOrPaid && onOpenPaymentPicker && (
               <button
                 type="button"
-                onClick={() => onUpdatePaymentStatus?.(primaryToken.id, "paid")}
+                onClick={() => onOpenPaymentPicker(table.id, tableName, tokens)}
                 disabled={isLoading || isReadOnly}
-                title="Mark table payment as settled"
-                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
+                title="Manage payment status for billed parties"
+                className="shrink-0 h-8 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-[10.5px] flex items-center justify-center gap-1 transition-all cursor-pointer"
               >
-                <CreditCard size={14} className="shrink-0" />
-                <span className="truncate">Mark Paid</span>
-              </button>
-            ) : primaryToken && primaryToken.payment_status === "paid" ? (
-              <button
-                type="button"
-                onClick={() => onUpdatePaymentStatus?.(primaryToken.id, "unpaid")}
-                disabled={isLoading || isReadOnly}
-                title="Payment settled — click to revert to Unpaid if needed"
-                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 active:scale-[0.98] text-emerald-700 dark:text-emerald-300 font-bold text-xs border border-emerald-200 dark:border-emerald-800 flex items-center justify-center gap-1.5 transition-all cursor-pointer truncate"
-              >
-                <Check size={14} strokeWidth={2.5} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <span className="truncate">Paid</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onAdvanceStatus?.(table.id, "check_dropped")}
-                disabled={isLoading || isReadOnly}
-                title="Mark bill given / guest settling payment"
-                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-3 rounded-xl bg-purple-600 hover:bg-purple-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
-              >
-                <Receipt size={14} className="shrink-0" />
-                <span className="truncate">Give Bill</span>
+                <CreditCard size={11.5} />
+                <span>{tokens.filter((t) => t.payment_status === "paid").length}/{tokens.length}</span>
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => onFreeTable?.(table.id, tableName)}
-              disabled={isLoading || isReadOnly}
-              title={isMerged ? "Clear joined tables and mark available" : "Clear table and mark available"}
-              className="shrink-0 w-[40px] h-[40px] rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 active:scale-[0.98] text-slate-700 dark:text-slate-300 flex items-center justify-center transition-all cursor-pointer border border-slate-200/60 dark:border-slate-700/60"
-            >
-              <LogOut size={14} />
-            </button>
+            {isPartiallyOccupied && onAssignParty && (
+              <button
+                type="button"
+                onClick={() => onAssignParty(table.id)}
+                disabled={seatDisabled}
+                title={`Seat another party in the ${spareSeats} remaining open seats`}
+                className="shrink-0 h-8 px-2 rounded-lg bg-teal-600 hover:bg-teal-700 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-[10.5px] flex items-center justify-center gap-1 transition-all cursor-pointer"
+              >
+                <UserPlus size={12} />
+                <span>+{spareSeats}p</span>
+              </button>
+            )}
           </div>
         )}
 
         {/* Actions for Check Dropped Table */}
         {status === "check_dropped" && (
           <div className="flex items-center gap-1.5 w-full">
-            {primaryToken && primaryToken.payment_status === "paid" ? (
+            {isShared && hasUnbilled ? (
+              <button
+                type="button"
+                onClick={() => (onGiveBill ? onGiveBill(table.id) : onAdvanceStatus?.(table.id, "check_dropped"))}
+                disabled={isLoading || isReadOnly}
+                title="Drop bill for remaining unbilled parties"
+                className="flex-1 h-8 px-2.5 rounded-lg bg-[#513BFA] hover:bg-[#432EE0] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-[11.5px] flex items-center justify-center gap-1.5 transition-all cursor-pointer truncate"
+              >
+                <Receipt size={12.5} className="shrink-0" />
+                <span className="truncate">Give Bill ({unbilledTokens.length})</span>
+              </button>
+            ) : isShared && onOpenPaymentPicker && !isAllPaid ? (
+              <button
+                type="button"
+                onClick={() => onOpenPaymentPicker(table.id, tableName, tokens)}
+                disabled={isLoading || isReadOnly}
+                title="Select which party has paid the bill"
+                className="flex-1 h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-[11.5px] flex items-center justify-center gap-1.5 transition-all cursor-pointer truncate"
+              >
+                <CreditCard size={12.5} className="shrink-0" />
+                <span className="truncate">Mark Paid ({tokens.filter(t => t.payment_status === "paid").length}/{tokens.length})</span>
+              </button>
+            ) : isAllPaid ? (
               <button
                 type="button"
                 onClick={() => onFreeTable ? onFreeTable(table.id, tableName) : onAdvanceStatus?.(table.id, "available")}
                 disabled={isLoading || isReadOnly}
-                title="Guests departed — clear table and mark available"
-                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
+                title={isShared ? "Select departing party or clear table" : "Guests departed — clear table and mark available"}
+                className="flex-1 h-8 px-2.5 rounded-lg bg-[#151B35] hover:bg-slate-800 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 font-semibold text-[11.5px] flex items-center justify-center gap-1.5 transition-all cursor-pointer truncate"
               >
-                <LogOut size={14} className="shrink-0" />
+                <LogOut size={12.5} className="shrink-0" />
                 <span className="truncate">{isMerged ? "Clear Joined" : "Clear Table"}</span>
               </button>
             ) : (
               <button
                 type="button"
-                onClick={() =>
-                  onUpdatePaymentStatus?.(
-                    primaryToken ? primaryToken.id : "",
-                    "paid"
-                  )
-                }
-                disabled={isLoading || isReadOnly || !primaryToken}
+                onClick={() => {
+                  if (primaryToken?.id) {
+                    onUpdatePaymentStatus?.(primaryToken.id, "paid");
+                  }
+                }}
+                disabled={isLoading || isReadOnly || !primaryToken?.id}
                 title="Mark bill as paid"
-                className="flex-1 h-[40px] min-h-[40px] py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
+                className="flex-1 h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-[11.5px] flex items-center justify-center gap-1.5 transition-all cursor-pointer truncate"
               >
-                <CreditCard size={14} className="shrink-0" />
+                <CreditCard size={12.5} className="shrink-0" />
                 <span className="truncate">Mark Paid</span>
               </button>
             )}
 
-            {primaryToken && primaryToken.payment_status === "paid" ? (
+            {isPartiallyOccupied && onAssignParty && (
+              <button
+                type="button"
+                onClick={() => onAssignParty(table.id)}
+                disabled={seatDisabled}
+                title={`Seat another party in the ${spareSeats} remaining open seats`}
+                className="shrink-0 h-8 px-2 rounded-lg bg-teal-600 hover:bg-teal-700 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-[10.5px] flex items-center justify-center gap-1 transition-all cursor-pointer"
+              >
+                <UserPlus size={12} />
+                <span>+{spareSeats}p</span>
+              </button>
+            )}
+
+            {isShared && onOpenPaymentPicker && isAllPaid ? (
+              <button
+                type="button"
+                onClick={() => onOpenPaymentPicker(table.id, tableName, tokens)}
+                disabled={isLoading || isReadOnly}
+                title="Manage per-party payment status"
+                className="shrink-0 w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 disabled:opacity-50 disabled:cursor-not-allowed text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800 flex items-center justify-center transition-all cursor-pointer"
+              >
+                <Check size={13} strokeWidth={2.5} />
+              </button>
+            ) : !isShared && primaryToken?.id && isPrimaryPaid ? (
               <button
                 type="button"
                 onClick={() => onUpdatePaymentStatus?.(primaryToken.id, "unpaid")}
                 disabled={isLoading || isReadOnly}
                 title="Payment settled — click to revert to Unpaid if needed"
-                className="shrink-0 w-[40px] h-[40px] rounded-xl bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center transition-all cursor-pointer"
+                className="shrink-0 w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 disabled:opacity-50 disabled:cursor-not-allowed text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800 flex items-center justify-center transition-all cursor-pointer"
               >
-                <Check size={14} strokeWidth={2.5} />
+                <Check size={13} strokeWidth={2.5} />
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => onFreeTable ? onFreeTable(table.id, tableName) : onAdvanceStatus?.(table.id, "available")}
                 disabled={isLoading || isReadOnly}
-                title="Clear table and mark available"
-                className="shrink-0 w-[40px] h-[40px] rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 active:scale-[0.98] text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 flex items-center justify-center transition-all cursor-pointer"
+                title={isAllPaid ? "Clear table and mark available" : "Bill must be paid before freeing table"}
+                className="shrink-0 w-8 h-8 rounded-lg bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 flex items-center justify-center transition-all cursor-pointer"
               >
-                <LogOut size={14} />
+                <LogOut size={13} />
               </button>
             )}
           </div>
@@ -578,11 +816,19 @@ export default function DineTableCard({
           <div className="flex items-center gap-1.5 w-full">
             <button
               type="button"
-              onClick={() => onAdvanceStatus?.(table.id, "seated")}
-              disabled={isLoading || isReadOnly}
-              className="flex-1 h-[40px] min-h-[40px] py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer truncate"
+              onClick={() => {
+                if (table.heldForTokenId && onSeatMatch) {
+                  onSeatMatch(table.id, table.heldForTokenId);
+                } else if (onAssignParty) {
+                  onAssignParty(table.id);
+                } else {
+                  onSeatParty?.(table.id);
+                }
+              }}
+              disabled={seatDisabled}
+              className="flex-1 h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-[11.5px] flex items-center justify-center gap-1 transition-all cursor-pointer truncate"
             >
-              <Check size={14} strokeWidth={2.5} className="shrink-0" />
+              <Check size={13} strokeWidth={2.5} className="shrink-0" />
               <span className="truncate">Confirm Arrival</span>
             </button>
             <button
@@ -590,9 +836,9 @@ export default function DineTableCard({
               onClick={() => onAdvanceStatus?.(table.id, "available")}
               disabled={isLoading || isReadOnly}
               title="Release held table back to available"
-              className="shrink-0 w-[40px] h-[40px] rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center transition-all cursor-pointer"
+              className="shrink-0 w-8 h-8 rounded-lg bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed border border-slate-200/70 dark:border-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-all cursor-pointer"
             >
-              <X size={15} />
+              <X size={13} />
             </button>
           </div>
         )}
@@ -603,9 +849,9 @@ export default function DineTableCard({
             type="button"
             onClick={() => onAdvanceStatus?.(table.id, "available")}
             disabled={isLoading || isReadOnly}
-            className="w-full h-[40px] min-h-[40px] py-1.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 active:scale-[0.98] text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 border border-slate-200/80 dark:border-slate-700 transition-all cursor-pointer shadow-2xs"
+            className="w-full h-8 px-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 font-semibold text-[11.5px] flex items-center justify-center gap-1.5 border border-slate-200/80 dark:border-slate-700 transition-all cursor-pointer"
           >
-            <Unlock size={14} className="shrink-0" />
+            <Unlock size={12.5} className="shrink-0" />
             <span>Unblock Table</span>
           </button>
         )}

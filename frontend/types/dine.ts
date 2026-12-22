@@ -1,7 +1,7 @@
 import { TableConfig, ServingToken, WaitingToken } from "./api";
 
 /**
- * 6-Stage Restaurant Table Lifecycle
+ * 5-Stage Restaurant Table Lifecycle
  */
 export type TableLifecycleStatus =
   | "available"     // Clean, reset, ready to seat guests
@@ -9,6 +9,9 @@ export type TableLifecycleStatus =
   | "seated"        // Actively dining
   | "check_dropped" // Bill presented or payment in progress, departing shortly
   | "blocked";      // Out of order, maintenance, or reserved for event
+
+export const EXTENDED_THRESHOLD_MINS = 45;
+export const LINGERING_THRESHOLD_MINS = 60;
 
 /**
  * Extended Table Configuration with lifecycle and server state
@@ -22,6 +25,8 @@ export interface EnhancedTableConfig extends TableConfig {
   heldForTokenId?: string;       // Waiting token ID this table is held for
   mergedWithTableIds?: number[]; // Tables joined to this primary table
   shape?: "square" | "round" | "booth" | "banquet";
+  seatedPax?: number;            // Active dining covers currently seated at this table
+  spareSeats?: number;           // Remaining open chairs available for table sharing
 }
 
 /**
@@ -59,6 +64,7 @@ export interface QuickWalkInPayload {
   notes?: string;
   preferences?: string[];
   immediateTableId?: number | null;
+  immediateTableIds?: number[];
 }
 
 /**
@@ -172,23 +178,36 @@ export function resolveTableStatus(
 ): TableLifecycleStatus {
   const enhanced = table as EnhancedTableConfig;
 
-  // 1. If actively serving guests
+  // 1. If actively serving guests (or marked occupied via pre-joined group stats)
   if (activeTokensAtTable.length > 0) {
-    if (
-      enhanced.status === "check_dropped" ||
-      activeTokensAtTable.some((t) => t.payment_status === "unpaid" || t.payment_status === "paid")
-    ) {
+    const allBilled = activeTokensAtTable.every(
+      (t) => t.payment_status === "unpaid" || t.payment_status === "paid"
+    );
+    if (allBilled) {
       return "check_dropped";
     }
     return "seated";
   }
 
+  // 1b. Pre-joined sibling tables with no direct entry in raw tableTokensMap
+  if (
+    (enhanced.seatedPax ?? 0) > 0 &&
+    (enhanced.status === "seated" || enhanced.status === "check_dropped")
+  ) {
+    return enhanced.status;
+  }
+
   // 2. If table was held, verify if hold time is still active
   if (enhanced.status === "held") {
     if (enhanced.heldUntil) {
-      const isStillHeld = new Date(enhanced.heldUntil).getTime() > Date.now();
-      if (!isStillHeld) {
+      const expiresAt = Date.parse(enhanced.heldUntil);
+      if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) {
         return "available"; // Grace hold has elapsed
+      }
+    } else if (enhanced.statusChangedAt) {
+      const startedAt = Date.parse(enhanced.statusChangedAt);
+      if (Number.isFinite(startedAt) && Date.now() - startedAt >= 5 * 60 * 1000) {
+        return "available";
       }
     }
     return "held";

@@ -446,6 +446,8 @@ async def set_session_paused(
     session.is_paused = is_paused
     if queue and queue.token_session_id == session.id:
         queue.is_paused = is_paused
+        if not is_paused:
+            queue.announcement = ""
     await db.commit()
     await db.refresh(session)
     return session

@@ -12,13 +12,16 @@ import {
  * Extracts the party size (PAX) from a waiting token
  */
 export function getWaitingTokenPax(token: WaitingToken): number {
-  if (token.pax_count && token.pax_count > 0) return token.pax_count;
+  if (token.pax_count && Number.isFinite(token.pax_count) && token.pax_count > 0) {
+    return Math.floor(token.pax_count);
+  }
   const cd = token.custom_data;
   if (cd && typeof cd === "object") {
-    const val = cd.pax ?? cd.pax_count ?? cd.no_of_pax ?? cd.number_of_pax;
-    if (val !== undefined && val !== null) {
-      const parsed = parseInt(String(val), 10);
-      if (!isNaN(parsed) && parsed > 0) return parsed;
+    for (const val of [cd.pax, cd.pax_count, cd.no_of_pax, cd.number_of_pax, cd.group_size, cd.party_size, cd.guests]) {
+      if (val !== undefined && val !== null) {
+        const parsed = parseInt(String(val), 10);
+        if (!isNaN(parsed) && parsed > 0) return parsed;
+      }
     }
   }
   return 1;
@@ -29,7 +32,9 @@ export function getWaitingTokenPax(token: WaitingToken): number {
  */
 export function getElapsedWaitMinutes(createdAt?: string | null): number {
   if (!createdAt) return 0;
-  const diffMs = Date.now() - new Date(createdAt).getTime();
+  const ts = new Date(createdAt).getTime();
+  if (!Number.isFinite(ts)) return 0;
+  const diffMs = Date.now() - ts;
   return Math.max(0, Math.floor(diffMs / 60000));
 }
 
@@ -54,10 +59,11 @@ export function useSmartSeatingMatcher(
   waitingTokens: WaitingToken[] = [],
   tableTokensMap?: Map<number, ServingToken[]>
 ): UseSmartSeatingMatcherResult {
-  // 1. Identify which tables are available/ready to seat
+  // 1. Identify which tables are available/ready to seat (respecting pre-joined occupancy)
   const availableTables = useMemo(() => {
     return tables.filter((tbl) => {
       const tokens = tableTokensMap?.get(tbl.id) || [];
+      if (tokens.length === 0 && (tbl.seatedPax ?? 0) > 0) return false;
       const status = resolveTableStatus(tbl, tokens);
       return status === "available";
     });
@@ -165,9 +171,13 @@ export function useSmartSeatingMatcher(
       );
 
       if (largerParties.length > 0) {
+        const displayName = table.name?.trim()
+          ? (/^table\s/i.test(table.name.trim()) ? table.name.trim() : `Table ${table.name.trim()}`)
+          : `Table ${table.id}`;
+        const partyLabel = largerParties.length === 1 ? "party is" : "parties are";
         return {
           isHighWaste: true,
-          reason: `Seating ${partySize} guests at Table ${table.name || table.id} (${table.capacity}p) wastes ${wastedSeats} seats while ${largerParties.length} larger party is waiting.`,
+          reason: `Seating ${partySize} guests at ${displayName} (${table.capacity}p) wastes ${wastedSeats} seats while ${largerParties.length} larger ${partyLabel} waiting.`,
           largerWaitingParties: largerParties.length,
         };
       }

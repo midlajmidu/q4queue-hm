@@ -61,7 +61,7 @@ export function EditOrgModal({ org, onClose, onSaved }: { org: OrgDetail; onClos
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6" role="dialog" aria-modal="true">
             <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm transition-opacity" onClick={onClose} />
-            <div className="relative w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl shadow-black/60 flex flex-col max-h-[90vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div className="relative w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl shadow-black/60 flex flex-col max-h-[calc(100dvh-2rem)] sm:max-h-[90dvh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
                 {/* Header */}
                 <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 shrink-0">
                     <div>
@@ -80,7 +80,7 @@ export function EditOrgModal({ org, onClose, onSaved }: { org: OrgDetail; onClos
                 </div>
 
                 {error && (
-                    <div className="px-6 pt-4">
+                    <div className="px-6 pt-4 shrink-0">
                         <div role="alert" className="bg-red-500/10 text-red-400 text-xs font-medium p-3 rounded-xl border border-red-500/20">
                             {error}
                         </div>
@@ -88,7 +88,7 @@ export function EditOrgModal({ org, onClose, onSaved }: { org: OrgDetail; onClos
                 )}
 
                 {/* Form Body (Scrollable) */}
-                <form id="edit-org-form" onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto" noValidate>
+                <form id="edit-org-form" onSubmit={handleSubmit} className="flex-1 min-h-0 p-6 space-y-4 overflow-y-auto" noValidate>
                     {/* Basic Info Grid */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
@@ -530,7 +530,7 @@ export function CreateOrgModal({ onClose, onCreated }: { onClose: () => void; on
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6" role="dialog" aria-modal="true">
             <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm transition-opacity" onClick={onClose} />
-            <div className="relative w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl shadow-black/60 flex flex-col max-h-[90vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div className="relative w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl shadow-black/60 flex flex-col max-h-[calc(100dvh-2rem)] sm:max-h-[90dvh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
                 {/* Header */}
                 <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 shrink-0">
                     <div>
@@ -549,7 +549,7 @@ export function CreateOrgModal({ onClose, onCreated }: { onClose: () => void; on
                 </div>
 
                 {submitError && (
-                    <div className="px-6 pt-4">
+                    <div className="px-6 pt-4 shrink-0">
                         <div role="alert" className="bg-red-500/10 text-red-400 text-xs font-medium p-3 rounded-xl border border-red-500/20">
                             {submitError}
                         </div>
@@ -557,7 +557,7 @@ export function CreateOrgModal({ onClose, onCreated }: { onClose: () => void; on
                 )}
 
                 {/* Form Body (Scrollable) */}
-                <form id="create-org-form" onSubmit={handleCreate} className="p-6 space-y-4 overflow-y-auto" noValidate>
+                <form id="create-org-form" onSubmit={handleCreate} className="flex-1 min-h-0 p-6 space-y-4 overflow-y-auto" noValidate>
                     {/* Basic Info */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>

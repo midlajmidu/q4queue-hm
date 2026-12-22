@@ -326,7 +326,10 @@ async def set_queue_paused(
     org_id: uuid.UUID,
     is_paused: bool,
 ) -> Queue:
-    return await update_queue(db, queue_id=queue_id, org_id=org_id, is_paused=is_paused)
+    updates: dict[str, object] = {"is_paused": is_paused}
+    if not is_paused:
+        updates["announcement"] = ""
+    return await update_queue(db, queue_id=queue_id, org_id=org_id, **updates)
 
 async def set_queue_announcement(
     db: AsyncSession,

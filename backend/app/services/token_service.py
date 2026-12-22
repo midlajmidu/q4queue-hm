@@ -1324,10 +1324,14 @@ async def serve_specific_token(
                 )
             )
         elif line_number is not None and queue.table_config:
-            # Validate shared table capacity if other guests are already dining at this table
-            target_table = next((t for t in queue.table_config if t.get("id") == line_number), None)
+            # Validate shared/joined table capacity if other guests are already dining at this table or joined group
+            table_by_id = {
+                t.get("id"): t
+                for t in queue.table_config
+                if isinstance(t, dict) and t.get("id") is not None
+            }
+            target_table = table_by_id.get(line_number)
             if target_table:
-                table_capacity = target_table.get("capacity", 0)
                 occ_result = await db.execute(
                     select(Token).where(
                         Token.queue_id == queue_id,
@@ -1336,18 +1340,71 @@ async def serve_specific_token(
                         Token.status == TokenStatus.serving,
                     )
                 )
-                active_on_table = [
-                    t for t in occ_result.scalars().all()
-                    if (t.assigned_line == line_number or line_number in (getattr(t, "shared_lines", []) or []))
-                    and line_number not in (getattr(t, "completed_lines", []) or [])
+                all_serving = occ_result.scalars().all()
+
+                def _active_lines(tok: Token) -> set[int]:
+                    comp = set(getattr(tok, "completed_lines", []) or [])
+                    lines: set[int] = set()
+                    if tok.assigned_line is not None and tok.assigned_line not in comp:
+                        lines.add(tok.assigned_line)
+                    for sl in getattr(tok, "shared_lines", []) or []:
+                        if sl not in comp:
+                            lines.add(sl)
+                    return lines
+
+                # Resolve connected table group (pre-joined config + active shared_lines)
+                group_ids: set[int] = {line_number}
+                changed = True
+                while changed:
+                    changed = False
+                    # 1) Pre-joined tables via joinedWith / joinedGroupId on table_config
+                    for tid, tbl in table_by_id.items():
+                        joined_with = set(tbl.get("joinedWith") or [])
+                        gid = tbl.get("joinedGroupId")
+                        if tid in group_ids:
+                            for jid in joined_with:
+                                if jid in table_by_id and jid not in group_ids:
+                                    group_ids.add(jid)
+                                    changed = True
+                            if gid:
+                                for other_id, other_tbl in table_by_id.items():
+                                    if other_tbl.get("joinedGroupId") == gid and other_id not in group_ids:
+                                        group_ids.add(other_id)
+                                        changed = True
+                        elif any(jid in group_ids for jid in joined_with):
+                            group_ids.add(tid)
+                            changed = True
+                    # 2) Dynamically joined tables via active serving tokens spanning multiple tables
+                    for tok in all_serving:
+                        t_lines = _active_lines(tok)
+                        if t_lines & group_ids:
+                            for lid in t_lines:
+                                if lid in table_by_id and lid not in group_ids:
+                                    group_ids.add(lid)
+                                    changed = True
+
+                group_capacity = sum(
+                    int(table_by_id[gid].get("capacity", 0) or 0)
+                    for gid in group_ids
+                    if gid in table_by_id
+                )
+                active_in_group = [
+                    tok for tok in all_serving
+                    if _active_lines(tok) & group_ids
                 ]
-                current_pax = sum(getattr(t, "pax_count", 1) or 1 for t in active_on_table)
+                current_pax = sum(getattr(tok, "pax_count", 1) or 1 for tok in active_in_group)
                 token_pax = getattr(specific_token, "pax_count", 1) or 1
-                if current_pax > 0 and table_capacity > 0 and (current_pax + token_pax > table_capacity):
-                    table_name = target_table.get("name") or f"Table {line_number}"
-                    remaining = max(0, table_capacity - current_pax)
+                if current_pax > 0 and group_capacity > 0 and (current_pax + token_pax > group_capacity):
+                    if len(group_ids) > 1:
+                        table_name = " + ".join(
+                            table_by_id[gid].get("name") or f"T{gid}"
+                            for gid in sorted(group_ids)
+                        )
+                    else:
+                        table_name = target_table.get("name") or f"Table {line_number}"
+                    remaining = max(0, group_capacity - current_pax)
                     raise ValueError(
-                        f"{table_name} has {table_capacity} chairs with {current_pax} guests already seated. "
+                        f"{table_name} has {group_capacity} chairs with {current_pax} guests already seated. "
                         f"Only {remaining} chair(s) available for party of {token_pax}."
                     )
 

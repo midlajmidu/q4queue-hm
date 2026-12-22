@@ -12,13 +12,19 @@ export default function SuperAdminProtectedLayout({ children }: { children: Reac
     const { logout } = useAuth();
     const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+    const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
     return (
         <SuperAdminRoute>
             <div className="min-h-screen bg-slate-950 flex flex-col lg:flex-row">
-                <Sidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} />
+                <Sidebar
+                    isOpen={isSidebarOpen}
+                    onClose={() => setIsSidebarOpen(false)}
+                    collapsed={isSidebarCollapsed}
+                    onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
+                />
 
-                <div className="flex-1 flex flex-col min-w-0 lg:pl-64 w-full">
+                <div className={`flex-1 flex flex-col min-w-0 w-full transition-[padding] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] ${isSidebarCollapsed ? "lg:pl-[72px]" : "lg:pl-64"}`}>
                     {/* Mobile Header */}
                     <header className="lg:hidden bg-slate-900 border-b border-slate-800 h-16 flex items-center justify-between px-4 sticky top-0 z-30">
                         <div className="flex items-center gap-3">

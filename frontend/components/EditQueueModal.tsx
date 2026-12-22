@@ -1,11 +1,13 @@
 "use client";
 
 import { createEmptyFloor, reconcileTables, readLegacyFloorLayout } from "./dine/hooks/useFloorLayout";
+import { generateFloorId, getFloorAbbreviation, resolveFloorFullName } from "./dine/floorLabels";
+import ModalPortal from "./ui/ModalPortal";
 import React, { useState, useRef, useEffect } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { QueueResponse, TableConfig } from "@/types/api";
 import { useBranch } from "@/context/BranchContext";
-import { Clock, CheckCircle2, AlertCircle, Utensils, Trash2, PlusCircle, X, Users, Layers, Building2, Coffee, Sparkles, ChevronRight } from "lucide-react";
+import { Clock, AlertCircle, Utensils, Trash2, PlusCircle, X, Users, Building2, Check, ChevronDown, ArrowRightLeft } from "lucide-react";
 
 interface Props {
     isOpen: boolean;
@@ -28,13 +30,16 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
     const [appointmentEnabled, setAppointmentEnabled] = useState(false);
     const [tables, setTables] = useState<TableConfig[]>([]);
 
-    // Multi-floor state for Dine-in queue
+    // Multi-floor & simplified table setup state for Dine-in queue
     const [floorsSetup, setFloorsSetup] = useState<Array<{ id: string; name: string }>>([
         { id: "ground", name: "Ground Floor (Down)" },
     ]);
     const [activeSetupFloorId, setActiveSetupFloorId] = useState<string>("ground");
     const [isAddingFloor, setIsAddingFloor] = useState(false);
     const [newFloorInputName, setNewFloorInputName] = useState("");
+    const [tableCountInput, setTableCountInput] = useState<string>("4");
+    const [defaultCapacityInput, setDefaultCapacityInput] = useState<string>("4");
+    const [showCustomTableList, setShowCustomTableList] = useState(true);
 
     const isDineQueue = Boolean(
         (queue?.table_config && queue.table_config.length > 0) ||
@@ -45,9 +50,17 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const inputRef = useRef<HTMLInputElement>(null);
+    const initializedSessionRef = useRef<string | null>(null);
 
     useEffect(() => {
-        if (isOpen && queue) {
+        if (!isOpen) {
+            initializedSessionRef.current = null;
+            setIsAddingFloor(false);
+            setNewFloorInputName("");
+            return;
+        }
+        if (queue && initializedSessionRef.current !== queue.id) {
+            initializedSessionRef.current = queue.id;
             setName(queue.name || "");
             setPrefix(queue.prefix || (queue.table_config?.length ? "T" : "A"));
             setStartingSequence(queue.starting_sequence || 1);
@@ -55,7 +68,6 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
             setCloseTime(queue.close_time || "");
             setAppointmentEnabled(!!queue.appointment_enabled);
             if (queue.table_config && queue.table_config.length > 0) {
-                // Discover floors from localStorage or from existing table sections
                 const saved = queue.floor_layout ?? readLegacyFloorLayout(queue.id);
                 const detectedFloors = saved?.floors.map(({ id, name }) => ({ id, name })) ?? [];
                 const rawSections = Array.from(new Set(queue.table_config.map(t => t.section).filter(Boolean))) as string[];
@@ -64,7 +76,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                         if (!detectedFloors.some(f => f.id === sec)) {
                             detectedFloors.push({
                                 id: sec,
-                                name: sec === "ground" ? "Ground Floor (Down)" : sec === "floor_2" ? "First Floor (Up)" : sec,
+                                name: resolveFloorFullName(sec, saved?.floors ?? []),
                             });
                         }
                     });
@@ -73,7 +85,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                 } else if (rawSections.length > 1) {
                     const built = rawSections.map(sec => ({
                         id: sec,
-                        name: sec === "ground" ? "Ground Floor (Down)" : sec === "floor_2" ? "First Floor (Up)" : sec,
+                        name: resolveFloorFullName(sec, []),
                     }));
                     setFloorsSetup(built);
                     setActiveSetupFloorId(built[0].id);
@@ -82,10 +94,14 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                     setActiveSetupFloorId("ground");
                 }
 
-                setTables(queue.table_config.map(t => ({
+                const initialTables = queue.table_config.map(t => ({
                     ...t,
                     section: t.section || "ground",
-                })));
+                }));
+                setTables(initialTables);
+                setTableCountInput(String(initialTables.length));
+                const firstCap = initialTables[0]?.capacity;
+                setDefaultCapacityInput(String(firstCap && firstCap >= 1 ? firstCap : 4));
             } else if (queue.queue_type === "zone" || (queue.max_capacity && queue.max_capacity > 0)) {
                 setQueueType("zone");
                 setMaxCapacity(queue.max_capacity || 15);
@@ -118,7 +134,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
         const nextNum = floorsSetup.length + 1;
         const defaultNames = ["First Floor (Up)", "Second Floor (Up)", "Outdoor Terrace", "Rooftop Lounge"];
         const floorName = (customName || newFloorInputName).trim() || defaultNames[nextNum - 2] || `Floor ${nextNum}`;
-        const newId = `floor_${Date.now()}`;
+        const newId = generateFloorId(floorName, floorsSetup.map(f => f.id));
 
         setFloorsSetup(prev => [...prev, { id: newId, name: floorName }]);
         setActiveSetupFloorId(newId);
@@ -152,44 +168,97 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
         }
     };
 
-    const quickSplitFloors = (counts: number[]) => {
-        let targetFloors = [...floorsSetup];
-        if (targetFloors.length < 2) {
-            const newFloorId = "floor_2";
-            targetFloors = [
-                { id: "ground", name: "Ground Floor (Down)" },
-                { id: newFloorId, name: "First Floor (Up)" },
-            ];
-            setFloorsSetup(targetFloors);
-            setActiveSetupFloorId("ground");
-        }
-
-        const totalNeeded = counts.reduce((a, b) => a + b, 0);
-        setTables(prev => {
-            let pool = [...prev];
-            if (pool.length < totalNeeded) {
-                const diff = totalNeeded - pool.length;
-                for (let i = 0; i < diff; i++) {
-                    const nid = Math.max(0, ...pool.map(table => table.id)) + 1;
-                    pool.push({ id: nid, name: `Table ${nid}`, capacity: 4, section: "ground" });
-                }
-            } else if (pool.length > totalNeeded) {
-                pool = pool.slice(0, totalNeeded);
+    const handleSetTotalTables = (targetCount: number) => {
+        const target = Math.min(50, Math.max(1, targetCount));
+        const defaultCap = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
+        if (target === tables.length) return;
+        if (target > tables.length) {
+            const addedCount = target - tables.length;
+            const added: TableConfig[] = [];
+            let maxId = Math.max(0, ...tables.map(t => t.id));
+            const fallbackFloor =
+                activeSetupFloorId && activeSetupFloorId !== "all"
+                    ? activeSetupFloorId
+                    : floorsSetup[0]?.id || "ground";
+            for (let i = 0; i < addedCount; i++) {
+                maxId += 1;
+                added.push({
+                    id: maxId,
+                    name: `Table ${tables.length + i + 1}`,
+                    capacity: defaultCap,
+                    section: floorsSetup.length > 1 && activeSetupFloorId === "all"
+                        ? (floorsSetup[i % floorsSetup.length]?.id || fallbackFloor)
+                        : fallbackFloor,
+                    shape: defaultCap <= 2 ? "round" : defaultCap >= 6 ? "booth" : "square",
+                });
             }
+            setTables(prev => [...prev, ...added]);
+        } else {
+            setTables(prev => prev.slice(0, target));
+        }
+    };
 
-            let startIdx = 0;
-            const updated: TableConfig[] = [];
-            targetFloors.forEach((fl, flIdx) => {
-                const targetC = counts[flIdx] || 0;
-                for (let i = 0; i < targetC && startIdx < pool.length; i++, startIdx++) {
-                    updated.push({
-                        ...pool[startIdx],
-                        section: fl.id,
+    const handleSetFloorTableCount = (floorId: string, count: number) => {
+        const targetCount = Math.max(0, count);
+        if (floorsSetup.length <= 1) return;
+
+        if (floorsSetup.length === 2) {
+            const otherFloor = floorsSetup.find(f => f.id !== floorId);
+            if (!otherFloor) return;
+            const boundedTarget = Math.min(tables.length, targetCount);
+            setTables(prev => {
+                let assignedToThis = 0;
+                return prev.map((t) => {
+                    if (assignedToThis < boundedTarget) {
+                        assignedToThis++;
+                        return { ...t, section: floorId };
+                    }
+                    return { ...t, section: otherFloor.id };
+                });
+            });
+        } else {
+            setTables(prev => {
+                const currentFloorTables = prev.filter(t => (t.section || floorsSetup[0].id) === floorId);
+                if (currentFloorTables.length === targetCount) return prev;
+
+                if (targetCount > currentFloorTables.length) {
+                    let needed = targetCount - currentFloorTables.length;
+                    return prev.map(t => {
+                        if (needed > 0 && (t.section || floorsSetup[0].id) !== floorId) {
+                            needed--;
+                            return { ...t, section: floorId };
+                        }
+                        return t;
                     });
                 }
+                let excess = currentFloorTables.length - targetCount;
+                const otherFloor = floorsSetup.find(f => f.id !== floorId) || floorsSetup[0];
+                return prev.map(t => {
+                    if (excess > 0 && (t.section || floorsSetup[0].id) === floorId) {
+                        excess--;
+                        return { ...t, section: otherFloor.id };
+                    }
+                    return t;
+                });
             });
-            return updated;
+        }
+    };
+
+    const splitEvenlyAcrossFloors = () => {
+        if (floorsSetup.length <= 1 || tables.length === 0) return;
+        const perFloor = Math.floor(tables.length / floorsSetup.length);
+        const remainder = tables.length % floorsSetup.length;
+
+        const dist: string[] = [];
+        floorsSetup.forEach((fl, idx) => {
+            const floorCount = perFloor + (idx < remainder ? 1 : 0);
+            for (let i = 0; i < floorCount; i++) dist.push(fl.id);
         });
+
+        setTables(prev => prev.map((t, idx) => ({
+            ...t,
+            section: dist[idx] || floorsSetup[0].id,
+        })));
     };
 
     const moveTableToFloor = (index: number, targetFloorId: string) => {
@@ -205,10 +274,25 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
             setError("Maximum 50 tables allowed for now.");
             return;
         }
-        setTables(prev => [
-            ...prev,
-            { id: Math.max(0, ...prev.map(table => table.id)) + 1, name: `Table ${prev.length + 1}`, capacity: 4, section: activeSetupFloorId }
-        ]);
+        const defaultCap = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
+        const targetFloorId = activeSetupFloorId === "all"
+            ? (floorsSetup[0]?.id || "ground")
+            : activeSetupFloorId;
+        setTables(prev => {
+            const nextId = Math.max(0, ...prev.map(table => table.id)) + 1;
+            const next: TableConfig[] = [
+                ...prev,
+                {
+                    id: nextId,
+                    name: `Table ${prev.length + 1}`,
+                    capacity: defaultCap,
+                    section: targetFloorId,
+                    shape: defaultCap <= 2 ? "round" : defaultCap >= 6 ? "booth" : "square",
+                },
+            ];
+            setTableCountInput(String(next.length));
+            return next;
+        });
     };
 
     const updateTable = (index: number, updates: Partial<TableConfig>) => {
@@ -226,6 +310,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
         }
         setTables(prev => {
             const filtered = prev.filter((_, i) => i !== index);
+            setTableCountInput(String(filtered.length));
             return filtered;
         });
     };
@@ -250,8 +335,8 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                 const formattedTables = tables.map((t, idx) => ({
                     ...t,
                     name: t.name.trim() || `Table ${idx + 1}`,
-                    capacity: Number(t.capacity) || 4,
-                    section: t.section || "ground",
+                    capacity: Math.min(50, Math.max(1, Number(t.capacity) || 4)),
+                    section: t.section || floorsSetup[0]?.id || "ground",
                 }));
                 payload.table_config = formattedTables;
                 payload.service_lines = formattedTables.length;
@@ -282,7 +367,11 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
     if (!isOpen || !queue) return null;
 
     return (
-        <div className="fixed inset-0 z-[100] overflow-hidden">
+        <ModalPortal>
+        <div
+            className="fixed inset-0 z-[100] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+        >
             {/* Backdrop */}
             <div 
                 className="fixed inset-0 bg-slate-900/50 dark:bg-black/70 backdrop-blur-xs transition-opacity duration-300 animate-in fade-in" 
@@ -408,57 +497,221 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                     {/* Queue Mode / Table Setup */}
                     {isDineQueue ? (
                         <div className="space-y-4">
-                            <div>
-                                <div className="flex items-center justify-between mb-2">
-                                    <label className="text-[10px] font-black text-slate-500 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                                        <Utensils className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                                        Table Floor & Area Setup
-                                    </label>
-                                    <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-full border border-indigo-200/60 dark:border-indigo-900/40">
-                                        {floorsSetup.length} {floorsSetup.length === 1 ? "Floor" : "Floors"} · {tables.length} Tables · {tables.reduce((acc, t) => acc + (Number(t.capacity) || 0), 0)} Seats
+                            {/* ── Simple Table Count & Default Capacity Setup (matching New Queue) ── */}
+                            <div className="bg-white dark:bg-slate-800/80 rounded-2xl border border-slate-200/90 dark:border-white/10 p-3.5 space-y-3 shadow-2xs">
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                        <div className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                                            <Utensils className="w-3.5 h-3.5" />
+                                        </div>
+                                        <div>
+                                            <h4 className="text-xs font-bold text-slate-900 dark:text-white tracking-tight">
+                                                Tables Setup
+                                            </h4>
+                                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                Adjust table count, default seats, and customize any table below.
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <span className="text-xs font-bold px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/40 shadow-xs shrink-0">
+                                        {tables.length} Tables · {tables.reduce((acc, t) => acc + (Number(t.capacity) || 0), 0)} Seats
                                     </span>
                                 </div>
 
-                                {/* Floor Overview Cards */}
-                                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 mb-3">
-                                    {floorsSetup.map((fl, fIdx) => {
-                                        const count = tables.filter(t => (t.section || "ground") === fl.id).length;
-                                        const isActive = activeSetupFloorId === fl.id;
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div>
+                                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                                            No. of Tables
+                                        </label>
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            max={50}
+                                            value={tableCountInput}
+                                            onChange={(e) => {
+                                                const raw = e.target.value;
+                                                setTableCountInput(raw);
+                                                const parsed = parseInt(raw, 10);
+                                                if (!isNaN(parsed) && parsed >= 1 && parsed <= 50) {
+                                                    handleSetTotalTables(parsed);
+                                                }
+                                            }}
+                                            onBlur={() => {
+                                                const parsed = Math.min(50, Math.max(1, parseInt(tableCountInput, 10) || tables.length || 1));
+                                                setTableCountInput(String(parsed));
+                                                handleSetTotalTables(parsed);
+                                            }}
+                                            placeholder="e.g. 10"
+                                            className="w-full rounded-xl border border-slate-200 dark:border-white/10 shadow-xs bg-slate-50/70 dark:bg-slate-900 px-3.5 py-2 text-sm font-bold text-slate-900 dark:text-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 focus:outline-none transition-all"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <div className="flex items-center justify-between mb-1">
+                                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                                Default Table Capacity (Pax)
+                                            </label>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const cap = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
+                                                    setDefaultCapacityInput(String(cap));
+                                                    setTables((prev) =>
+                                                        prev.map((t) => ({
+                                                            ...t,
+                                                            capacity: cap,
+                                                            shape: (cap <= 2 ? "round" : cap >= 6 ? "booth" : "square") as TableConfig["shape"],
+                                                        }))
+                                                    );
+                                                }}
+                                                className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                                            >
+                                                Apply to all
+                                            </button>
+                                        </div>
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            max={50}
+                                            value={defaultCapacityInput}
+                                            onChange={(e) => setDefaultCapacityInput(e.target.value)}
+                                            onBlur={() => {
+                                                const cap = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
+                                                setDefaultCapacityInput(String(cap));
+                                            }}
+                                            placeholder="e.g. 4"
+                                            className="w-full rounded-xl border border-slate-200 dark:border-white/10 shadow-xs bg-slate-50/70 dark:bg-slate-900 px-3.5 py-2 text-sm font-bold text-slate-900 dark:text-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 focus:outline-none transition-all"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* ── Dining Floors & Areas ── */}
+                            <div className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200/90 dark:border-white/10 p-3.5 space-y-3">
+                                <div className="flex items-center justify-between">
+                                    <div>
+                                        <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                                            <Building2 className="w-3.5 h-3.5 text-indigo-500" />
+                                            Dining Floors & Areas
+                                        </span>
+                                        <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                            Distribute your {tables.length} tables across restaurant sections
+                                        </p>
+                                    </div>
+                                    {!isAddingFloor && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsAddingFloor(true)}
+                                            disabled={floorsSetup.length >= 5}
+                                            className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                        >
+                                            <PlusCircle className="w-3.5 h-3.5" />
+                                            Add Area
+                                        </button>
+                                    )}
+                                </div>
+
+                                {/* Add Floor Input Bar */}
+                                {isAddingFloor && (
+                                    <div className="flex items-center gap-2 p-2 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-900/50 animate-in fade-in">
+                                        <Building2 className="w-4 h-4 text-indigo-500 shrink-0 ml-1" />
+                                        <input
+                                            type="text"
+                                            value={newFloorInputName}
+                                            onChange={(e) => setNewFloorInputName(e.target.value)}
+                                            placeholder="e.g. First Floor (Up), Terrace, Rooftop..."
+                                            className="flex-1 text-xs font-semibold bg-transparent text-slate-900 dark:text-white focus:outline-none placeholder:text-slate-400"
+                                            autoFocus
+                                            onKeyDown={(e) => {
+                                                if (e.key === "Enter") {
+                                                    e.preventDefault();
+                                                    addFloorSetup();
+                                                } else if (e.key === "Escape") {
+                                                    setIsAddingFloor(false);
+                                                    setNewFloorInputName("");
+                                                }
+                                            }}
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => addFloorSetup()}
+                                            className="px-2.5 py-1 text-xs font-bold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer"
+                                        >
+                                            Add
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsAddingFloor(false);
+                                                setNewFloorInputName("");
+                                            }}
+                                            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+                                        >
+                                            <X className="w-3.5 h-3.5" />
+                                        </button>
+                                    </div>
+                                )}
+
+                                {/* Floor Chips Grid */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    {floorsSetup.map((fl, flIdx) => {
+                                        const floorTables = tables.filter(t => (t.section || floorsSetup[0]?.id || "ground") === fl.id);
+                                        const isSelected = activeSetupFloorId === fl.id;
                                         return (
                                             <div
                                                 key={fl.id}
                                                 onClick={() => setActiveSetupFloorId(fl.id)}
-                                                className={`p-2.5 rounded-xl border transition-all cursor-pointer relative ${
-                                                    isActive
-                                                        ? "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-950 dark:text-indigo-200 ring-1 ring-indigo-500/30"
-                                                        : "border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-slate-800/50 hover:border-slate-300 dark:hover:border-white/20 text-slate-700 dark:text-slate-300"
+                                                className={`p-2.5 rounded-xl border bg-white dark:bg-slate-900/90 flex items-center justify-between gap-2 shadow-xs transition-all cursor-pointer ${
+                                                    isSelected
+                                                        ? "border-indigo-400 dark:border-indigo-600 ring-2 ring-indigo-500/10"
+                                                        : "border-slate-200 dark:border-white/5 hover:border-slate-300"
                                                 }`}
                                             >
-                                                <div className="flex items-center justify-between">
-                                                    <span className="text-xs font-bold truncate flex items-center gap-1.5">
-                                                        <Layers className="w-3.5 h-3.5 text-indigo-500" />
-                                                        {fl.name}
-                                                    </span>
+                                                <div className="min-w-0 flex items-center gap-2">
+                                                    <div className="w-6 h-6 rounded-md flex items-center justify-center text-[11px] font-bold shrink-0 bg-indigo-500/10 text-indigo-700 dark:text-indigo-400">
+                                                        {flIdx + 1}
+                                                    </div>
+                                                    <div className="truncate">
+                                                        <div className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                                                            <span className="truncate">{fl.name}</span>
+                                                            <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/50 shrink-0">
+                                                                {getFloorAbbreviation(fl.name, floorsSetup)}
+                                                            </span>
+                                                        </div>
+                                                        <div className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
+                                                            {floorTables.reduce((a, b) => a + (Number(b.capacity) || 0), 0)} Seats
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                                    {floorsSetup.length > 1 ? (
+                                                        <div className="flex items-center gap-1 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 rounded-lg border border-slate-200 dark:border-white/10">
+                                                            <input
+                                                                type="number"
+                                                                min={0}
+                                                                max={tables.length}
+                                                                value={floorTables.length}
+                                                                onChange={(e) => handleSetFloorTableCount(fl.id, parseInt(e.target.value, 10) || 0)}
+                                                                className="w-10 text-center text-xs font-bold bg-transparent text-slate-900 dark:text-white focus:outline-none"
+                                                            />
+                                                            <span className="text-[10px] text-slate-400 font-bold">tables</span>
+                                                        </div>
+                                                    ) : (
+                                                        <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border border-indigo-500/20">
+                                                            {floorTables.length} tables
+                                                        </span>
+                                                    )}
+
                                                     {floorsSetup.length > 1 && (
                                                         <button
                                                             type="button"
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                removeFloorSetup(fl.id);
-                                                            }}
-                                                            className="text-slate-400 hover:text-rose-500 p-0.5 rounded cursor-pointer"
+                                                            onClick={() => removeFloorSetup(fl.id)}
+                                                            className="p-1 rounded text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
                                                             title="Remove Floor"
                                                         >
-                                                            <X className="w-3 h-3" />
+                                                            <Trash2 className="w-3.5 h-3.5" />
                                                         </button>
-                                                    )}
-                                                </div>
-                                                <div className="flex items-center justify-between mt-1 text-[11px]">
-                                                    <span className="text-slate-500 dark:text-slate-400 font-medium">{count} tables</span>
-                                                    {isActive && (
-                                                        <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
-                                                            ● Active
-                                                        </span>
                                                     )}
                                                 </div>
                                             </div>
@@ -466,209 +719,208 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                                     })}
                                 </div>
 
-                                {/* Quick Split Action Buttons */}
-                                <div className="p-3 bg-gradient-to-r from-indigo-500/10 via-indigo-500/5 to-transparent dark:from-indigo-950/40 rounded-xl border border-indigo-200/60 dark:border-indigo-900/40 mb-3 space-y-2">
-                                    <div className="flex items-center justify-between">
-                                        <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-300 flex items-center gap-1.5">
-                                            <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
-                                            Quick Table Split Presets
+                                {/* Split Evenly Helper when 2+ floors exist */}
+                                {floorsSetup.length > 1 && (
+                                    <div className="flex items-center justify-between pt-1 border-t border-slate-200/70 dark:border-white/5">
+                                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                            Total: {tables.length} tables across {floorsSetup.length} floors
                                         </span>
-                                        <span className="text-[10px] text-slate-500 dark:text-slate-400">Instant distribution</span>
+                                        <button
+                                            type="button"
+                                            onClick={splitEvenlyAcrossFloors}
+                                            className="px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 border border-indigo-200/60 dark:border-indigo-800/40 transition-all cursor-pointer flex items-center gap-1"
+                                        >
+                                            <ArrowRightLeft className="w-3 h-3" />
+                                            Split Evenly
+                                        </button>
                                     </div>
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <button
-                                            type="button"
-                                            onClick={() => quickSplitFloors([8, 12])}
-                                            className="px-2.5 py-1 text-xs font-bold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 transition-all shadow-xs cursor-pointer flex items-center gap-1"
-                                        >
-                                            <span>⚡ 8 Down / 12 Up (20 Tables)</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => quickSplitFloors([10, 10])}
-                                            className="px-2.5 py-1 text-xs font-bold rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10 hover:border-indigo-400 transition-all cursor-pointer"
-                                        >
-                                            10 / 10 Even Split
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                const half = Math.ceil(tables.length / 2);
-                                                quickSplitFloors([half, Math.max(0, tables.length - half)]);
-                                            }}
-                                            className="px-2.5 py-1 text-xs font-bold rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10 hover:border-indigo-400 transition-all cursor-pointer"
-                                        >
-                                            Split Current 50/50
-                                        </button>
+                                )}
+                            </div>
+
+                            {/* ── Live Summary Card ── */}
+                            <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200/90 dark:border-white/10 shadow-2xs flex items-center justify-between">
+                                <div className="flex items-center gap-3">
+                                    <div className="w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                    </div>
+                                    <div>
+                                        <span className="text-xs font-bold text-slate-900 dark:text-white block">
+                                            Live Summary
+                                        </span>
+                                        <span className="text-[11px] text-slate-500 dark:text-slate-400 block font-normal">
+                                            Based on current inputs
+                                        </span>
                                     </div>
                                 </div>
-
-                                {/* Add New Floor / Area Control */}
-                                <div className="mb-3">
-                                    {isAddingFloor ? (
-                                        <div className="flex items-center gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 animate-in fade-in">
-                                            <input
-                                                type="text"
-                                                value={newFloorInputName}
-                                                onChange={(e) => setNewFloorInputName(e.target.value)}
-                                                placeholder="e.g. First Floor (Up), Terrace, VIP Room"
-                                                className="flex-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1 text-xs text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500"
-                                                autoFocus
-                                                onKeyDown={(e) => {
-                                                    if (e.key === "Enter") {
-                                                        e.preventDefault();
-                                                        addFloorSetup();
-                                                    }
-                                                }}
-                                            />
-                                            <button
-                                                type="button"
-                                                onClick={() => addFloorSetup()}
-                                                className="px-3 py-1 bg-indigo-600 text-white font-bold text-xs rounded-lg hover:bg-indigo-700 transition-colors"
-                                            >
-                                                Add
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setIsAddingFloor(false);
-                                                    setNewFloorInputName("");
-                                                }}
-                                                className="p-1 text-slate-400 hover:text-slate-600 rounded"
-                                            >
-                                                <X className="w-3.5 h-3.5" />
-                                            </button>
-                                        </div>
-                                    ) : (
-                                        <button
-                                            type="button"
-                                            onClick={() => setIsAddingFloor(true)}
-                                            disabled={floorsSetup.length >= 5}
-                                            className="w-full py-1.5 px-3 rounded-xl border border-dashed border-indigo-300 dark:border-indigo-900/60 text-indigo-700 dark:text-indigo-400 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/30 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
-                                        >
-                                            <PlusCircle className="w-3.5 h-3.5" />
-                                            + Add New Floor / Area (Max 5)
-                                        </button>
-                                    )}
+                                <div className="text-right">
+                                    <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                                        {tables.length} Tables · {tables.reduce((acc, t) => acc + (Number(t.capacity) || 0), 0)} Seats
+                                    </span>
                                 </div>
                             </div>
 
-                            {/* Floor Filter Tabs */}
-                            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none border-b border-slate-200 dark:border-white/10">
+                            {/* ── Configure Custom Table Names & Booths ── */}
+                            <div className="rounded-2xl border border-slate-200 dark:border-white/10 overflow-hidden bg-white dark:bg-slate-900/60">
                                 <button
                                     type="button"
-                                    onClick={() => setActiveSetupFloorId("all")}
-                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold shrink-0 transition-all ${
-                                        activeSetupFloorId === "all"
-                                            ? "bg-slate-900 dark:bg-white text-white dark:text-slate-900"
-                                            : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                    }`}
+                                    onClick={() => setShowCustomTableList(prev => !prev)}
+                                    className="w-full flex items-center justify-between p-3.5 bg-slate-50/70 dark:bg-slate-800/50 hover:bg-slate-100/70 dark:hover:bg-slate-800/80 transition-colors cursor-pointer text-left"
                                 >
-                                    All Tables ({tables.length})
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                                            Configure Custom Table Names & Booths
+                                        </span>
+                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                                            {tables.length} tables
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 font-medium">
+                                        <span>{showCustomTableList ? "Hide individual tables" : "Edit individual tables"}</span>
+                                        <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${showCustomTableList ? "rotate-180" : ""}`} />
+                                    </div>
                                 </button>
-                                {floorsSetup.map(fl => {
-                                    const count = tables.filter(t => (t.section || "ground") === fl.id).length;
-                                    const isSel = activeSetupFloorId === fl.id;
-                                    return (
-                                        <button
-                                            key={fl.id}
-                                            type="button"
-                                            onClick={() => setActiveSetupFloorId(fl.id)}
-                                            className={`px-3 py-1.5 rounded-lg text-xs font-bold shrink-0 transition-all flex items-center gap-1.5 ${
-                                                isSel
-                                                    ? "bg-indigo-600 text-white font-black shadow-xs"
-                                                    : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                            }`}
-                                        >
-                                            <span>{fl.name}</span>
-                                            <span className={`text-[10px] px-1 rounded-full ${isSel ? "bg-white/20 text-white" : "bg-slate-200 dark:bg-slate-700"}`}>
-                                                {count}
-                                            </span>
-                                        </button>
-                                    );
-                                })}
-                            </div>
 
-                            {/* Tables list filtered by active floor */}
-                            <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1 rounded-xl border border-slate-200 dark:border-white/10 p-2 bg-slate-50/50 dark:bg-slate-800/40">
-                                {tables
-                                    .map((tbl, originalIdx) => ({ tbl, originalIdx }))
-                                    .filter(({ tbl }) => activeSetupFloorId === "all" || (tbl.section || "ground") === activeSetupFloorId)
-                                    .map(({ tbl, originalIdx }) => (
-                                        <div key={originalIdx} className="flex flex-col sm:flex-row sm:items-center gap-2 bg-white dark:bg-slate-800 p-2 sm:p-2.5 rounded-xl border border-slate-200 dark:border-white/10">
-                                            <div className="flex items-center gap-2 flex-1 min-w-0">
-                                                <div className="w-6 h-6 rounded bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 flex items-center justify-center text-[11px] font-black shrink-0">
-                                                    T{originalIdx + 1}
-                                                </div>
-                                                <input
-                                                    type="text"
-                                                    value={tbl.name}
-                                                    onChange={(e) => updateTable(originalIdx, { name: e.target.value })}
-                                                    placeholder={`Table ${originalIdx + 1}`}
-                                                    className="flex-1 min-w-[70px] px-2 py-1 text-xs font-semibold rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500"
-                                                />
-
-                                                {/* Floor Assignment Dropdown */}
-                                                {floorsSetup.length > 1 && (
-                                                    <select
-                                                        value={tbl.section || "ground"}
-                                                        onChange={(e) => moveTableToFloor(originalIdx, e.target.value)}
-                                                        className="text-[11px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded px-1.5 py-1 border border-transparent hover:border-indigo-400 focus:outline-none cursor-pointer max-w-[120px] truncate"
-                                                        title="Assign to Floor"
-                                                    >
-                                                        {floorsSetup.map(fl => (
-                                                            <option key={fl.id} value={fl.id}>
-                                                                {fl.name}
-                                                            </option>
-                                                        ))}
-                                                    </select>
-                                                )}
-                                            </div>
-
-                                            <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-white/5">
-                                                <div className="flex items-center gap-1">
-                                                    <span className="text-[10px] text-slate-400 font-bold">Pax:</span>
-                                                    <div className="flex items-center gap-0.5">
-                                                        {[2, 4, 6, 8, 10].map(cap => (
-                                                            <button
-                                                                key={cap}
-                                                                type="button"
-                                                                onClick={() => updateTable(originalIdx, { capacity: cap })}
-                                                                className={`px-1.5 py-0.5 text-[11px] font-bold rounded transition-colors ${
-                                                                    tbl.capacity === cap
-                                                                        ? "bg-indigo-600 text-white font-black"
-                                                                        : "bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200"
-                                                                }`}
-                                                            >
-                                                                {cap}
-                                                            </button>
-                                                        ))}
-                                                    </div>
-                                                </div>
+                                {showCustomTableList && (
+                                    <div className="p-3 space-y-2.5 border-t border-slate-200 dark:border-white/10 animate-in fade-in duration-200">
+                                        {/* Floor Filter Tabs when multiple floors */}
+                                        {floorsSetup.length > 1 && (
+                                            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none border-b border-slate-200 dark:border-white/10">
                                                 <button
                                                     type="button"
-                                                    onClick={() => removeTable(originalIdx)}
-                                                    className="p-1 text-slate-400 hover:text-rose-500 transition-colors"
-                                                    title="Delete Table"
+                                                    onClick={() => setActiveSetupFloorId("all")}
+                                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 transition-all cursor-pointer ${
+                                                        activeSetupFloorId === "all"
+                                                            ? "bg-slate-900 dark:bg-white text-white dark:text-slate-900"
+                                                            : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                                    }`}
                                                 >
-                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                    All Tables ({tables.length})
                                                 </button>
+                                                {floorsSetup.map(fl => {
+                                                    const count = tables.filter(t => (t.section || floorsSetup[0]?.id || "ground") === fl.id).length;
+                                                    const isSel = activeSetupFloorId === fl.id;
+                                                    return (
+                                                        <button
+                                                            key={fl.id}
+                                                            type="button"
+                                                            onClick={() => setActiveSetupFloorId(fl.id)}
+                                                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 transition-all flex items-center gap-1.5 cursor-pointer ${
+                                                                isSel
+                                                                    ? "bg-indigo-600 text-white font-black shadow-xs"
+                                                                    : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                                            }`}
+                                                        >
+                                                            <span>{fl.name}</span>
+                                                            <span className={`text-[10px] px-1 rounded-full ${isSel ? "bg-white/20 text-white" : "bg-slate-200 dark:bg-slate-700"}`}>
+                                                                {count}
+                                                            </span>
+                                                        </button>
+                                                    );
+                                                })}
                                             </div>
-                                        </div>
-                                    ))}
-                            </div>
+                                        )}
 
-                            <button
-                                type="button"
-                                onClick={addTable}
-                                disabled={tables.length >= 50}
-                                className="w-full py-2 text-xs font-bold text-indigo-700 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 rounded-lg border border-indigo-200 dark:border-indigo-900/40 flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                            >
-                                <PlusCircle className="w-3.5 h-3.5" />
-                                {tables.length >= 50
-                                    ? "Maximum 50 Tables Reached"
-                                    : `Add Table to ${floorsSetup.find(f => f.id === activeSetupFloorId)?.name || "Floor"} (${tables.length}/50)`}
-                            </button>
+                                        <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
+                                            {tables
+                                                .map((tbl, originalIdx) => ({ tbl, originalIdx }))
+                                                .filter(({ tbl }) => activeSetupFloorId === "all" || (tbl.section || floorsSetup[0]?.id || "ground") === activeSetupFloorId)
+                                                .map(({ tbl, originalIdx }) => (
+                                                    <div key={tbl.id ?? originalIdx} className="flex flex-col sm:flex-row sm:items-center gap-2 bg-slate-50/60 dark:bg-slate-800/80 p-2 sm:p-2.5 rounded-xl border border-slate-200/80 dark:border-white/10 shadow-2xs">
+                                                        <div className="flex items-center gap-2 flex-1 min-w-0">
+                                                            <div className="w-6 h-6 rounded-md bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 flex items-center justify-center text-[11px] font-black shrink-0">
+                                                                T{tbl.id}
+                                                            </div>
+                                                            <input
+                                                                type="text"
+                                                                value={tbl.name}
+                                                                onChange={(e) => updateTable(originalIdx, { name: e.target.value })}
+                                                                placeholder={`Table ${tbl.id}`}
+                                                                className="flex-1 min-w-[70px] px-2 py-1 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500"
+                                                            />
+
+                                                            {floorsSetup.length > 1 && (
+                                                                <select
+                                                                    value={tbl.section || floorsSetup[0]?.id || "ground"}
+                                                                    onChange={(e) => moveTableToFloor(originalIdx, e.target.value)}
+                                                                    className="text-[10.5px] font-bold bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-1.5 py-1 rounded-md border border-slate-200 dark:border-white/10 hover:border-indigo-400 focus:outline-none cursor-pointer max-w-[120px] truncate"
+                                                                    title="Floor"
+                                                                >
+                                                                    {floorsSetup.map(fl => (
+                                                                        <option key={fl.id} value={fl.id}>
+                                                                            {fl.name}
+                                                                        </option>
+                                                                    ))}
+                                                                </select>
+                                                            )}
+                                                        </div>
+
+                                                        <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-white/5">
+                                                            <select
+                                                                value={tbl.shape === "banquet" ? "square" : (tbl.shape || "square")}
+                                                                onChange={(e) => updateTable(originalIdx, { shape: e.target.value as TableConfig["shape"] })}
+                                                                title="Table / Booth Style"
+                                                                className="text-[10.5px] font-semibold bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-1.5 py-1 rounded-md border border-slate-200 dark:border-white/10 focus:outline-none focus:border-indigo-500 cursor-pointer"
+                                                            >
+                                                                <option value="square">Standard</option>
+                                                                <option value="round">Round</option>
+                                                                <option value="booth">Booth</option>
+                                                            </select>
+
+                                                            <div className="flex items-center gap-1">
+                                                                <label className="text-[10px] text-slate-400 uppercase font-bold shrink-0">Pax:</label>
+                                                                <input
+                                                                    type="number"
+                                                                    min={1}
+                                                                    max={50}
+                                                                    value={tbl.capacity || ""}
+                                                                    onChange={(e) => {
+                                                                        const raw = e.target.value;
+                                                                        if (raw === "") {
+                                                                            updateTable(originalIdx, { capacity: 0 });
+                                                                            return;
+                                                                        }
+                                                                        const parsed = parseInt(raw, 10);
+                                                                        if (!isNaN(parsed)) {
+                                                                            updateTable(originalIdx, { capacity: Math.min(50, Math.max(0, parsed)) });
+                                                                        }
+                                                                    }}
+                                                                    onBlur={() => {
+                                                                        if (!tbl.capacity || tbl.capacity < 1) {
+                                                                            updateTable(originalIdx, { capacity: 1 });
+                                                                        }
+                                                                    }}
+                                                                    placeholder="4"
+                                                                    className="w-14 px-2 py-1 text-center text-xs font-bold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500 tabular-nums"
+                                                                />
+                                                            </div>
+
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => removeTable(originalIdx)}
+                                                                className="p-1 rounded text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                                                                title="Delete Table"
+                                                            >
+                                                                <Trash2 className="w-3.5 h-3.5" />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={addTable}
+                                            disabled={tables.length >= 50}
+                                            className="w-full py-2 px-3 text-xs font-bold text-indigo-700 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 rounded-xl border border-indigo-200/80 dark:border-indigo-900/40 flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                                        >
+                                            <PlusCircle className="w-3.5 h-3.5" />
+                                            {tables.length >= 50
+                                                ? "Maximum 50 Tables Reached"
+                                                : `+ Add Table to ${floorsSetup.find(f => f.id === (activeSetupFloorId === "all" ? floorsSetup[0]?.id : activeSetupFloorId))?.name || "Floor"} (${tables.length}/50)`}
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     ) : (
                         <div>
@@ -832,6 +1084,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                 </div>
             </div>
         </div>
+        </ModalPortal>
     );
 }
 

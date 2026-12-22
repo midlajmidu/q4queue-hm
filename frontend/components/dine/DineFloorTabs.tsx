@@ -13,6 +13,7 @@ import {
   Minimize2,
 } from "lucide-react";
 import { FloorLayout, FloorTheme } from "./hooks/useFloorLayout";
+import { getFloorAbbreviation, resolveFloorFullName } from "./floorLabels";
 
 interface Props {
   floors: FloorLayout[];
@@ -87,7 +88,9 @@ export default function DineFloorTabs({
               }`}
             >
               <span className="opacity-70">{THEME_ICONS[floor.theme]}</span>
-              <span className="truncate max-w-[90px] sm:max-w-none">{floor.name}</span>
+              <span className="truncate max-w-[110px] sm:max-w-none" title={resolveFloorFullName(floor.name, floors)}>
+                {resolveFloorFullName(floor.name, floors)} ({getFloorAbbreviation(floor.name, floors)})
+              </span>
               <span className={`text-[9px] px-1 py-0.5 rounded font-mono ${
                 isActive
                   ? "bg-white/20 text-white"
@@ -161,15 +164,16 @@ export default function DineFloorTabs({
           <button
             type="button"
             onClick={onToggleEditor}
-            className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 rounded-md text-[10px] sm:text-[11px] font-semibold transition-colors cursor-pointer ${
+            disabled={isSaving}
+            className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 rounded-md text-[10px] sm:text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
               isEditorMode
                 ? "bg-white/10 text-zinc-200 hover:bg-white/15"
                 : "bg-white/10 text-slate-300 hover:bg-white/20 hover:text-white"
             }`}
           >
             <Settings2 size={11} />
-            <span className="hidden sm:inline">{isEditorMode ? "Done" : "Edit layout"}</span>
-            <span className="sm:hidden">{isEditorMode ? "Done" : "Edit"}</span>
+            <span className="hidden sm:inline">{isEditorMode ? (isSaving ? "Saving…" : "Done") : "Edit layout"}</span>
+            <span className="sm:hidden">{isEditorMode ? (isSaving ? "…" : "Done") : "Edit"}</span>
           </button>
         )}
       </div>

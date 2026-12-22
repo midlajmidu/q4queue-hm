@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { FloorLayout, FloorTable, DecorationItem, WallSegment } from "./hooks/useFloorLayout";
 import { TableConfig } from "@/types/api";
 import { getTableDimensions } from "./tableDimensions";
@@ -73,10 +73,9 @@ const TABLE_SHAPES: Array<{
   label: string;
   icon: React.ReactNode;
 }> = [
-  { shape: "square", label: "Square", icon: <Square size={12} /> },
-  { shape: "round", label: "Round", icon: <Circle size={12} /> },
+  { shape: "square", label: "Standard", icon: <Square size={12} /> },
   { shape: "booth", label: "Booth", icon: <Minus size={12} /> },
-  { shape: "banquet", label: "Banquet", icon: <Move size={12} /> },
+  { shape: "round", label: "Round", icon: <Circle size={12} /> },
 ];
 
 const THEME_OPTIONS = [
@@ -123,7 +122,11 @@ export default function DineFloorEditor({
     onSelectTable?.(id);
   };
 
-  const [selectedWallIndex, setSelectedWallIndex] = useState<number | null>(null);
+  const [wallSelection, setWallSelection] = useState<{ floorId: string; index: number } | null>(null);
+  const selectedWallIndex = wallSelection?.floorId === floor.id ? wallSelection.index : null;
+  const setSelectedWallIndex = (index: number | null) => {
+    setWallSelection(index === null ? null : { floorId: floor.id, index });
+  };
   const [activeTab, setActiveTab] = useState<"tables" | "walls" | "decor" | "room">("tables");
   const [isMinimized, setIsMinimized] = useState(false);
 
@@ -134,6 +137,10 @@ export default function DineFloorEditor({
   const [newTableCapacity, setNewTableCapacity] = useState(4);
   const [newTableShape, setNewTableShape] = useState<FloorTable["shape"]>("square");
   const [newTableFloorId, setNewTableFloorId] = useState(floor.id);
+
+  useEffect(() => {
+    setNewTableFloorId(floor.id);
+  }, [floor.id]);
 
   // Delete confirmation state
   const [confirmDeleteTableId, setConfirmDeleteTableId] = useState<number | null>(null);
@@ -482,14 +489,14 @@ export default function DineFloorEditor({
                       <label className="text-xs text-zinc-400 font-semibold block mb-1">
                         Table Shape
                       </label>
-                      <div className="grid grid-cols-2 gap-1">
+                      <div className="grid grid-cols-3 gap-1">
                         {TABLE_SHAPES.map(({ shape, label, icon }) => (
                           <button
                             key={shape}
                             type="button"
                             onClick={() => setNewTableShape(shape)}
                             className={`flex items-center justify-center gap-1 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                              newTableShape === shape
+                              newTableShape === shape || (shape === "square" && newTableShape === "banquet")
                                 ? "bg-indigo-600 text-white font-semibold shadow-xs"
                                 : "bg-white/10 hover:bg-white/15 text-zinc-300"
                             }`}
@@ -685,8 +692,8 @@ export default function DineFloorEditor({
                         {/* Range Slider */}
                         <input
                           type="range"
-                          min="0.8"
-                          max="7.0"
+                          min="0.6"
+                          max="10.0"
                           step="0.1"
                           value={currentW}
                           onChange={(e) =>
@@ -758,8 +765,8 @@ export default function DineFloorEditor({
                           {/* Range Slider */}
                           <input
                             type="range"
-                            min="0.8"
-                            max="5.0"
+                            min="0.6"
+                            max="8.0"
                             step="0.1"
                             value={currentD}
                             onChange={(e) =>
@@ -837,7 +844,7 @@ export default function DineFloorEditor({
                             onClick={() => handleApplyPresetDimensions(selectedTable.id, 4.0, 1.55)}
                             className="py-1 px-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 text-zinc-300 font-semibold cursor-pointer text-center"
                           >
-                            Banquet (4.0×1.55m)
+                            Large (4.0×1.55m)
                           </button>
                         </div>
                       </div>
@@ -848,14 +855,14 @@ export default function DineFloorEditor({
                 {/* Shape Selector */}
                 <div>
                   <div className="text-xs text-zinc-400 font-semibold mb-1">Table Shape</div>
-                  <div className="grid grid-cols-2 gap-1">
+                  <div className="grid grid-cols-3 gap-1">
                     {TABLE_SHAPES.map(({ shape, label, icon }) => (
                       <button
                         key={shape}
                         type="button"
                         onClick={() => handleShapeChange(selectedTable.id, shape)}
                         className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                          selectedTable.shape === shape
+                          selectedTable.shape === shape || (shape === "square" && selectedTable.shape === "banquet")
                             ? "bg-indigo-600 text-white font-semibold shadow-xs"
                             : "bg-white/10 hover:bg-white/15 text-zinc-300"
                         }`}
@@ -1022,7 +1029,12 @@ export default function DineFloorEditor({
                             onClick={(e) => {
                               e.stopPropagation();
                               onRemoveWall(i);
-                              if (selectedWallIndex === i) setSelectedWallIndex(null);
+                              setWallSelection((prev) => {
+                                if (!prev || prev.floorId !== floor.id) return prev;
+                                if (prev.index === i) return null;
+                                if (prev.index > i) return { floorId: prev.floorId, index: prev.index - 1 };
+                                return prev;
+                              });
                             }}
                             className="text-slate-600 hover:text-red-400 transition-colors p-1 cursor-pointer"
                           >
@@ -1103,8 +1115,14 @@ export default function DineFloorEditor({
                       type="button"
                       onClick={() => {
                         const hasDoor = !!selectedWall.door;
+                        const wLen = Math.hypot(
+                          selectedWall.to[0] - selectedWall.from[0],
+                          selectedWall.to[1] - selectedWall.from[1]
+                        );
+                        const doorWidth = Math.max(0.6, Math.min(2.0, Math.round(wLen * 0.6 * 10) / 10));
+                        const at = Math.max(0, Math.round(((wLen - doorWidth) / 2) * 10) / 10);
                         onUpdateWall(selectedWallIndex, {
-                          door: hasDoor ? undefined : { at: 1.5, width: 2.0 },
+                          door: hasDoor ? undefined : { at, width: doorWidth },
                         });
                       }}
                       className={`text-xs font-bold px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
@@ -1312,9 +1330,11 @@ export default function DineFloorEditor({
                       min={10}
                       max={80}
                       value={floor.room_width}
-                      onChange={(e) =>
-                        onUpdateFloorMeta({ room_width: Math.max(8, Number(e.target.value)) })
-                      }
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        if (!Number.isFinite(n)) return;
+                        onUpdateFloorMeta({ room_width: Math.max(10, Math.min(80, n)) });
+                      }}
                       className="flex-1 min-w-0 bg-black/40 border border-white/10 rounded px-1.5 py-1 text-xs text-center text-white focus:outline-none"
                     />
                     <button
@@ -1345,9 +1365,11 @@ export default function DineFloorEditor({
                       min={10}
                       max={80}
                       value={floor.room_depth}
-                      onChange={(e) =>
-                        onUpdateFloorMeta({ room_depth: Math.max(8, Number(e.target.value)) })
-                      }
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        if (!Number.isFinite(n)) return;
+                        onUpdateFloorMeta({ room_depth: Math.max(10, Math.min(80, n)) });
+                      }}
                       className="flex-1 min-w-0 bg-black/40 border border-white/10 rounded px-1.5 py-1 text-xs text-center text-white focus:outline-none"
                     />
                     <button

@@ -25,6 +25,7 @@ export interface DineFloatingViewToggleProps {
   prefix?: string;
 
   isReadOnly?: boolean;
+  isPaused?: boolean;
 }
 
 export default function DineFloatingViewToggle({
@@ -38,6 +39,7 @@ export default function DineFloatingViewToggle({
   onPageNextParty,
   prefix = "",
   isReadOnly = false,
+  isPaused = false,
 }: DineFloatingViewToggleProps) {
   const [corner, setCorner] = useState<SnapCorner>("bottom-right");
   const [hoveredBtn, setHoveredBtn] = useState<"walkin" | "view" | null>(null);
@@ -81,8 +83,12 @@ export default function DineFloatingViewToggle({
         return;
       }
 
+      if (document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"]')) {
+        return;
+      }
+
       if (e.key === "w" || e.key === "W") {
-        if (!e.ctrlKey && !e.metaKey && !e.altKey && !isReadOnly && onToggleWalkIn) {
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && !isReadOnly && !isPaused && onToggleWalkIn) {
           e.preventDefault();
           onToggleWalkIn();
         }
@@ -96,7 +102,7 @@ export default function DineFloatingViewToggle({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onToggleWalkIn, isViewToggleVisible, handleToggleViewAction, isReadOnly]);
+  }, [onToggleWalkIn, isViewToggleVisible, handleToggleViewAction, isReadOnly, isPaused]);
 
   const isRightSide = corner.endsWith("-right");
 
@@ -227,8 +233,9 @@ export default function DineFloatingViewToggle({
             <button
               type="button"
               id="dine-floating-walkin-btn"
+              disabled={isReadOnly || isPaused}
               onClick={(e) => {
-                if (isDragActionRef.current || isDragging || isReadOnly) {
+                if (isDragActionRef.current || isDragging || isReadOnly || isPaused) {
                   e.preventDefault();
                   e.stopPropagation();
                   return;
@@ -237,7 +244,7 @@ export default function DineFloatingViewToggle({
               }}
               onMouseEnter={() => setHoveredBtn("walkin")}
               onMouseLeave={() => setHoveredBtn(null)}
-              className={`w-11 h-11 rounded-full flex items-center justify-center transition-all cursor-grab active:cursor-grabbing focus:outline-none focus:ring-2 focus:ring-indigo-400 ${
+              className={`w-11 h-11 rounded-full flex items-center justify-center transition-all cursor-grab active:cursor-grabbing disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-indigo-400 ${
                 isWalkInOpen
                   ? "bg-gradient-to-b from-indigo-600 to-indigo-700 text-white ring-2 ring-indigo-400/80 shadow-[0_4px_14px_0_rgba(79,70,229,0.35),0_1px_3px_0_rgba(15,23,42,0.12),inset_0_1px_0_0_rgba(255,255,255,0.2)] scale-105"
                   : "bg-gradient-to-b from-indigo-500 to-indigo-600 hover:from-indigo-400 hover:to-indigo-500 text-white border border-white/25 shadow-[0_4px_12px_0_rgba(79,70,229,0.3),0_1px_3px_0_rgba(15,23,42,0.1),inset_0_1px_0_0_rgba(255,255,255,0.3)] hover:shadow-[0_6px_18px_0_rgba(79,70,229,0.42),0_2px_4px_0_rgba(15,23,42,0.12),inset_0_1px_0_0_rgba(255,255,255,0.35)] hover:scale-105 active:scale-95 active:shadow-[0_2px_6px_0_rgba(79,70,229,0.25)]"

@@ -529,6 +529,8 @@ export interface TableConfig {
     shape?: "square" | "round" | "booth" | "banquet";
     width?: number;
     depth?: number;
+    joinedWith?: number[];
+    joinedGroupId?: string | null;
 }
 
 export interface QueueCreate {
