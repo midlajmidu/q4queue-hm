@@ -924,6 +924,7 @@ async def serve_specific_token(
     token_number: int,
     background_tasks: BackgroundTasks,
     line_number: int | None = Query(None),
+    allow_extra_chairs: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_branch_admin_or_staff()),
     queue: Queue = Depends(get_queue_for_org),
@@ -960,6 +961,7 @@ async def serve_specific_token(
             user_id=current_user.id,
             token_number=token_number,
             line_number=line_number,
+            allow_extra_chairs=allow_extra_chairs,
         )
         background_tasks.add_task(
             token_service.notify_queue_update,

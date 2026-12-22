@@ -1251,6 +1251,7 @@ async def serve_specific_token(
     user_id: uuid.UUID,
     token_number: int,
     line_number: int | None = None,
+    allow_extra_chairs: bool = False,
 ) -> NextResponse:
     now = datetime.now(timezone.utc)
 
@@ -1394,7 +1395,7 @@ async def serve_specific_token(
                 ]
                 current_pax = sum(getattr(tok, "pax_count", 1) or 1 for tok in active_in_group)
                 token_pax = getattr(specific_token, "pax_count", 1) or 1
-                if current_pax > 0 and group_capacity > 0 and (current_pax + token_pax > group_capacity):
+                if not allow_extra_chairs and current_pax > 0 and group_capacity > 0 and (current_pax + token_pax > group_capacity):
                     if len(group_ids) > 1:
                         table_name = " + ".join(
                             table_by_id[gid].get("name") or f"T{gid}"

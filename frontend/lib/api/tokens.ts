@@ -32,11 +32,21 @@ export const tokenApi = {
         });
     },
 
-    serveSpecificToken(queueId: string, tokenNumber: number, lineNumber?: number): Promise<NextResponse> {
-        let url = `/queues/${queueId}/serve/${tokenNumber}`;
+    serveSpecificToken(
+        queueId: string,
+        tokenNumber: number,
+        lineNumber?: number,
+        allowExtraChairs = false
+    ): Promise<NextResponse> {
+        const params = new URLSearchParams();
         if (lineNumber !== undefined) {
-            url += `?line_number=${lineNumber}`;
+            params.set("line_number", String(lineNumber));
         }
+        if (allowExtraChairs) {
+            params.set("allow_extra_chairs", "true");
+        }
+        const qs = params.toString();
+        const url = `/queues/${queueId}/serve/${tokenNumber}${qs ? `?${qs}` : ""}`;
         return request<NextResponse>(url, {
             method: "POST",
         });

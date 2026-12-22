@@ -1014,7 +1014,26 @@ export default function DineTableGrid({
                 return;
             }
             if (selectedIds.length === 1 && !occ.isVacant && partyPax > occ.spareSeats) {
-                toast.error(`${label} only has ${occ.spareSeats} spare seat${occ.spareSeats === 1 ? "" : "s"} available (needs ${partyPax}).`);
+                if (occ.isBenchFull) {
+                    toast.error(`${label} bench is marked Full and cannot seat additional guests.`);
+                    return;
+                }
+                const isGroup = occ.groupTableIds.length > 1;
+                const grpName = isGroup
+                    ? occ.groupTableIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
+                    : label;
+                const isBooth = !isGroup && getTableShape(selectedIds[0]) === "booth";
+                setExtraChairConfirm({
+                    token,
+                    tableIds: occ.groupTableIds,
+                    tableName: grpName,
+                    baseCapacity: occ.spareSeats,
+                    partyPax,
+                    isBooth,
+                    preJoinedGroup: isGroup
+                        ? preJoinedGroups.find((g) => g.tableIds.includes(selectedIds[0])) ?? null
+                        : null,
+                });
                 return;
             }
         }
@@ -1279,7 +1298,7 @@ export default function DineTableGrid({
             const override = tableStatusOverrides[id];
             if (override === "blocked" || override === "held") return true;
             if (isMultiJoinTarget) return !occ.isVacant;
-            return !occ.isVacant && occ.spareSeats < partyPax;
+            return !occ.isVacant && (occ.isBenchFull || (!allowExtraChairs && occ.spareSeats < partyPax));
         });
 
         if (blockingTarget != null) {
@@ -1288,14 +1307,35 @@ export default function DineTableGrid({
             const label = tbl?.name || `Table ${blockingTarget}`;
             if (tableStatusOverrides[blockingTarget] === "blocked") {
                 toast.error(`${label} is blocked and cannot seat guests.`);
+                return false;
             } else if (tableStatusOverrides[blockingTarget] === "held") {
                 toast.error(`${label} is currently on hold.`);
+                return false;
             } else if (isMultiJoinTarget) {
                 toast.error(`${label} is already occupied. Choose vacant tables for merged seating.`);
+                return false;
+            } else if (occ.isBenchFull) {
+                toast.error(`${label} bench is marked Full and cannot seat additional guests.`);
+                return false;
             } else {
-                toast.error(`${label} only has ${occ.spareSeats} spare seat${occ.spareSeats === 1 ? "" : "s"} left (needs ${partyPax}).`);
+                const isGroup = occ.groupTableIds.length > 1;
+                const grpName = isGroup
+                    ? occ.groupTableIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
+                    : label;
+                const isBooth = !isGroup && getTableShape(blockingTarget) === "booth";
+                setExtraChairConfirm({
+                    token,
+                    tableIds: occ.groupTableIds,
+                    tableName: grpName,
+                    baseCapacity: occ.spareSeats,
+                    partyPax,
+                    isBooth,
+                    preJoinedGroup: isGroup
+                        ? (preJoinedGroup ?? preJoinedGroups.find((g) => g.tableIds.includes(blockingTarget)) ?? null)
+                        : null,
+                });
+                return false;
             }
-            return false;
         }
 
         if (isMultiJoinTarget) {
@@ -1348,7 +1388,7 @@ export default function DineTableGrid({
         setSeatingTokenId(token.id);
         let servedPrimary = false;
         try {
-            await api.serveSpecificToken(queueId, token.token_number, primaryId);
+            await api.serveSpecificToken(queueId, token.token_number, primaryId, allowExtraChairs);
             servedPrimary = true;
             for (const extraId of targetIds.slice(1)) {
                 await api.shareToken(queueId, token.token_number, extraId);
@@ -1613,10 +1653,29 @@ export default function DineTableGrid({
             const targetTbl = tables.find(t => t.id === targetId);
             const occ = getTableOccupancy(targetId, targetTbl?.capacity ?? 0);
             const tblName = targetTbl?.name || `Table ${targetId}`;
-            if (!occ.isVacant && payload.pax > occ.spareSeats) {
-                const msg = `${tblName} only has ${occ.spareSeats} spare seat${occ.spareSeats === 1 ? "" : "s"} left (needs ${payload.pax}). Join neighboring tables first.`;
-                setWalkInError(msg);
-                toast.error(msg);
+            if (!occ.isVacant && payload.pax > occ.spareSeats && !allowExtraChairs) {
+                if (occ.isBenchFull) {
+                    const msg = `${tblName} bench is marked Full and cannot seat additional guests.`;
+                    setWalkInError(msg);
+                    toast.error(msg);
+                    return;
+                }
+                const isGroup = occ.groupTableIds.length > 1;
+                const grpName = isGroup
+                    ? occ.groupTableIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
+                    : tblName;
+                setExtraChairConfirm({
+                    token: null,
+                    walkInPayload: payload,
+                    tableIds: occ.groupTableIds,
+                    tableName: grpName,
+                    baseCapacity: occ.spareSeats,
+                    partyPax: payload.pax,
+                    isBooth: !isGroup && getTableShape(targetId) === "booth",
+                    preJoinedGroup: isGroup
+                        ? preJoinedGroups.find((g) => g.tableIds.includes(targetId)) ?? null
+                        : null,
+                });
                 return;
             }
             if (occ.isVacant && payload.pax > occ.groupCapacity && !allowExtraChairs) {
@@ -1687,7 +1746,7 @@ export default function DineTableGrid({
 
             if (requestedIds.length > 0) {
                 const primaryId = requestedIds[0];
-                await api.serveSpecificToken(queueId, res.token_number, primaryId);
+                await api.serveSpecificToken(queueId, res.token_number, primaryId, allowExtraChairs);
                 seatedPrimary = true;
                 setTableStatusOverrides(prev => {
                     const copy = { ...prev };
@@ -4238,13 +4297,17 @@ export default function DineTableGrid({
 
                                                 {/* Action Row */}
                                                 {(() => {
-                                                    if (!isFit && !isSharingTarget && canSeatTargetTable) {
+                                                    if (!isFit && canSeatTargetTable && !tableOcc.isBenchFull) {
                                                         const targetIsBooth = !targetPreJoinedGroup && getTableShape(liveTargetTable.id) === "booth";
-                                                        const targetIdsForConfirm = targetPreJoinedGroup ? targetPreJoinedGroup.tableIds : [liveTargetTable.id];
-                                                        const targetLabelForConfirm = targetPreJoinedGroup
-                                                            ? targetPreJoinedGroup.tableIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
+                                                        const targetIdsForConfirm = isSharingTarget
+                                                            ? tableOcc.groupTableIds
+                                                            : targetPreJoinedGroup
+                                                            ? targetPreJoinedGroup.tableIds
+                                                            : [liveTargetTable.id];
+                                                        const targetLabelForConfirm = targetIdsForConfirm.length > 1
+                                                            ? targetIdsForConfirm.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
                                                             : (liveTargetTable.name || `Table ${liveTargetTable.id}`);
-                                                        const hasOtherVacantTable = vacantTables.some((vt) => !targetIdsForConfirm.includes(vt.id));
+                                                        const hasOtherVacantTable = !isSharingTarget && vacantTables.some((vt) => !targetIdsForConfirm.includes(vt.id));
 
                                                         return (
                                                             <div className="flex items-center gap-2">
@@ -4258,11 +4321,15 @@ export default function DineTableGrid({
                                                                             baseCapacity: effectiveCapacity,
                                                                             partyPax: tokenPax,
                                                                             isBooth: targetIsBooth,
-                                                                            preJoinedGroup: targetPreJoinedGroup,
+                                                                            preJoinedGroup: isSharingTarget
+                                                                                ? (tableOcc.groupTableIds.length > 1
+                                                                                    ? preJoinedGroups.find((g) => g.tableIds.includes(liveTargetTable.id)) ?? null
+                                                                                    : null)
+                                                                                : targetPreJoinedGroup,
                                                                         });
                                                                     }}
                                                                     disabled={isBeingSeated || isReadOnly || isPaused}
-                                                                    className="flex-1 min-h-[36px] px-3 py-1.5 rounded-xl border border-[#D8DCEB] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-[#F7F8FC] dark:hover:bg-slate-700 text-[#151B35] dark:text-slate-100 font-bold text-xs flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45"
+                                                                    className="flex-1 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white font-bold text-xs flex items-center justify-center shadow-[0_3px_10px_rgba(16,185,129,0.22)] transition-colors cursor-pointer disabled:opacity-45"
                                                                 >
                                                                     {targetIsBooth
                                                                         ? `+${overCount} Flex`
@@ -4391,9 +4458,13 @@ export default function DineTableGrid({
             {extraChairConfirm && (() => {
                 const { token, walkInPayload, tableIds, tableName, baseCapacity, partyPax, isBooth, preJoinedGroup } = extraChairConfirm;
                 const extra = Math.max(1, partyPax - baseCapacity);
+                const isSharedExtra = tableIds.some((id) => {
+                    const tbl = tables.find((t) => t.id === id);
+                    return !getTableOccupancy(id, tbl?.capacity ?? 0).isVacant;
+                });
                 const anchorTbl = tables.find((t) => t.id === tableIds[0]);
                 const candidateVacant = vacantTables.filter((vt) => !tableIds.includes(vt.id));
-                const joinCombo = anchorTbl
+                const joinCombo = !isSharedExtra && anchorTbl
                     ? findSuggestedJoinCombo(
                           { ...anchorTbl, capacity: baseCapacity },
                           partyPax,
@@ -4401,13 +4472,13 @@ export default function DineTableGrid({
                           currentLayout?.floors ?? []
                       )
                     : null;
-                const joinComboIds = joinCombo
+                const joinComboIds = !isSharedExtra && joinCombo
                     ? Array.from(new Set([...tableIds, ...joinCombo.tableIds.slice(1)]))
                     : null;
                 const joinComboLabel = joinComboIds
                     ? joinComboIds.map((id) => tables.find((t) => t.id === id)?.name?.replace(/^table\s+/i, "T") || `T${id}`).join(" + ")
                     : "";
-                const recommendJoin = Boolean(joinComboIds && joinComboIds.length >= 2 && (extra >= 4 || extra > baseCapacity));
+                const recommendJoin = Boolean(!isSharedExtra && joinComboIds && joinComboIds.length >= 2 && (extra >= 4 || extra > baseCapacity));
                 const partyLabel = token
                     ? `Party #${prefix}${token.token_number}${token.customer_name ? ` (${token.customer_name})` : ""}`
                     : `Walk-in party${walkInPayload?.customerName ? ` (${walkInPayload.customerName})` : ""}`;
@@ -4475,24 +4546,12 @@ export default function DineTableGrid({
                                 className="bg-white dark:bg-slate-900 rounded-3xl border border-[#E6E4F8] dark:border-slate-700 max-w-md w-full p-6 shadow-[0_25px_50px_-12px_rgba(21,27,53,0.35)] animate-in zoom-in-95 duration-150"
                                 onClick={(e) => e.stopPropagation()}
                             >
-                                <div className="flex items-start justify-between gap-3 mb-4">
-                                    <div className="flex items-start gap-3">
-                                        <div className="w-10 h-10 rounded-2xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-                                            <Users size={20} />
-                                        </div>
-                                        <div>
-                                            <h3 id="extra-chair-title" className="text-base font-extrabold text-[#151B35] dark:text-white">
-                                                {isBooth
-                                                    ? `Tight Booth Seating — ${tableName}`
-                                                    : `Extra Chairs Required — ${tableName}`}
-                                            </h3>
-                                            <p className="text-xs text-[#71809F] dark:text-slate-400 mt-0.5 leading-relaxed">
-                                                {isBooth
-                                                    ? `${tableName} normally seats ${baseCapacity} — ${partyLabel} has ${partyPax} guests (tight / kids OK).`
-                                                    : `${tableName} has ${baseCapacity} seats, but ${partyLabel} has ${partyPax} guests.`}
-                                            </p>
-                                        </div>
-                                    </div>
+                                <div className="flex items-center justify-between gap-3 mb-5">
+                                    <h3 id="extra-chair-title" className="text-base font-extrabold text-[#151B35] dark:text-white">
+                                        {isBooth
+                                            ? `Tight Booth Seating — ${tableName}`
+                                            : `Extra Chairs Required — ${tableName}`}
+                                    </h3>
                                     <button
                                         type="button"
                                         aria-label="Close popup"
@@ -4502,17 +4561,6 @@ export default function DineTableGrid({
                                     >
                                         <X size={16} />
                                     </button>
-                                </div>
-
-                                <div className="mb-5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 px-4 py-3 space-y-1">
-                                    <p className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
-                                        {isBooth
-                                            ? `+${extra} flex guest${extra === 1 ? "" : "s"} on bench (${baseCapacity} → ${partyPax} seats)`
-                                            : `+${extra} extra chair${extra === 1 ? "" : "s"} will be added (${baseCapacity} → ${partyPax} seats)`}
-                                    </p>
-                                    <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                                        Automatically resets back to {baseCapacity} seats when this table is freed.
-                                    </p>
                                 </div>
 
                                 <div className="flex flex-col gap-2">
