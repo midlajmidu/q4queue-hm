@@ -4515,30 +4515,6 @@ export default function DineTableGrid({
             {extraChairConfirm && (() => {
                 const { token, walkInPayload, tableIds, tableName, baseCapacity, partyPax, isBooth, preJoinedGroup } = extraChairConfirm;
                 const extra = Math.max(1, partyPax - baseCapacity);
-                const isSharedExtra = tableIds.some((id) => {
-                    const tbl = tables.find((t) => t.id === id);
-                    return !getTableOccupancy(id, tbl?.capacity ?? 0).isVacant;
-                });
-                const anchorTbl = tables.find((t) => t.id === tableIds[0]);
-                const candidateVacant = vacantTables.filter((vt) => !tableIds.includes(vt.id));
-                const joinCombo = !isSharedExtra && anchorTbl
-                    ? findSuggestedJoinCombo(
-                          { ...anchorTbl, capacity: baseCapacity },
-                          partyPax,
-                          candidateVacant,
-                          currentLayout?.floors ?? []
-                      )
-                    : null;
-                const joinComboIds = !isSharedExtra && joinCombo
-                    ? Array.from(new Set([...tableIds, ...joinCombo.tableIds.slice(1)]))
-                    : null;
-                const joinComboLabel = joinComboIds
-                    ? joinComboIds.map((id) => tables.find((t) => t.id === id)?.name?.replace(/^table\s+/i, "T") || `T${id}`).join(" + ")
-                    : "";
-                const recommendJoin = Boolean(!isSharedExtra && joinComboIds && joinComboIds.length >= 2 && (extra >= 4 || extra > baseCapacity));
-                const partyLabel = token
-                    ? `Party #${prefix}${token.token_number}${token.customer_name ? ` (${token.customer_name})` : ""}`
-                    : `Walk-in party${walkInPayload?.customerName ? ` (${walkInPayload.customerName})` : ""}`;
 
                 const handleConfirmAddChairs = async () => {
                     if (isConfirmingExtraChairs) return;
@@ -4565,28 +4541,6 @@ export default function DineTableGrid({
                         }
                     } finally {
                         setIsConfirmingExtraChairs(false);
-                    }
-                };
-
-                const handleChooseJoinInstead = async () => {
-                    if (isConfirmingExtraChairs) return;
-                    setExtraChairConfirm(null);
-                    if (walkInPayload && joinComboIds && joinComboIds.length >= 2) {
-                        await handleQuickWalkInSubmit({ ...walkInPayload, immediateTableId: joinComboIds[0], immediateTableIds: joinComboIds }, false);
-                    } else if (token) {
-                        setAssigningTargetTable(null);
-                        setAssignModalSearch("");
-                        setIsWalkInModalOpen(false);
-                        setAssignTableToken(token);
-                        setModalSelectedTableIds(tableIds);
-                        setLockedBaseTableIds(tableIds);
-                        setModalTableFilter("vacant");
-                        setModalTableSearch("");
-                    } else if (tableIds[0] != null) {
-                        setIsWalkInModalOpen(false);
-                        setJoinTargetTable({ token: null, currentTableId: tableIds[0], currentTableName: tableName });
-                        const sortedNeighbors = getSortedNeighborCandidates(tableIds[0], vacantTables, currentLayout?.floors ?? []);
-                        setSelectedJoinTableId(sortedNeighbors[0]?.id ?? null);
                     }
                 };
 
@@ -4621,60 +4575,21 @@ export default function DineTableGrid({
                                 </div>
 
                                 <div className="flex flex-col gap-2">
-                                    {recommendJoin ? (
-                                        <>
-                                            <button
-                                                type="button"
-                                                disabled={isConfirmingExtraChairs}
-                                                onClick={() => void handleChooseJoinInstead()}
-                                                className="w-full py-2.5 px-4 rounded-xl bg-[#513BFA] hover:bg-[#432EE0] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
-                                            >
-                                                <Link2 size={14} />
-                                                <span>Join {joinComboLabel} (Recommended · {joinCombo?.totalCapacity}p)</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                disabled={isConfirmingExtraChairs}
-                                                onClick={() => void handleConfirmAddChairs()}
-                                                className="w-full py-2.5 px-4 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/50 text-amber-900 dark:text-amber-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                                            >
-                                                {isConfirmingExtraChairs ? (
-                                                    <><Loader2 size={13} className="animate-spin" /><span>Seating...</span></>
-                                                ) : (
-                                                    <span>{isBooth ? `Seat ${partyPax} on Booth Anyway` : `Add ${extra} Chair${extra === 1 ? "" : "s"} & Seat`}</span>
-                                                )}
-                                            </button>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <button
-                                                type="button"
-                                                disabled={isConfirmingExtraChairs}
-                                                onClick={() => void handleConfirmAddChairs()}
-                                                className="w-full py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
-                                            >
-                                                {isConfirmingExtraChairs ? (
-                                                    <><Loader2 size={13} className="animate-spin" /><span>Seating...</span></>
-                                                ) : (
-                                                    <>
-                                                        <Check size={14} strokeWidth={2.5} />
-                                                        <span>{isBooth ? `Seat ${partyPax} on Booth` : `Add ${extra} Chair${extra === 1 ? "" : "s"} & Seat`}</span>
-                                                    </>
-                                                )}
-                                            </button>
-                                            {joinComboIds && joinComboIds.length >= 2 && (
-                                                <button
-                                                    type="button"
-                                                    disabled={isConfirmingExtraChairs}
-                                                    onClick={() => void handleChooseJoinInstead()}
-                                                    className="w-full py-2.5 px-4 rounded-xl border border-[#DDD8FB] dark:border-[#513BFA]/40 bg-[#F0EEFF] hover:bg-[#E5E0FF] dark:bg-[#513BFA]/20 dark:hover:bg-[#513BFA]/30 text-[#513BFA] dark:text-[#C4B5FD] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                                                >
-                                                    <Link2 size={14} />
-                                                    <span>Join Neighboring Table ({joinComboLabel} · {joinCombo?.totalCapacity}p)</span>
-                                                </button>
-                                            )}
-                                        </>
-                                    )}
+                                    <button
+                                        type="button"
+                                        disabled={isConfirmingExtraChairs}
+                                        onClick={() => void handleConfirmAddChairs()}
+                                        className="w-full py-2.5 px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                                    >
+                                        {isConfirmingExtraChairs ? (
+                                            <><Loader2 size={13} className="animate-spin" /><span>Seating...</span></>
+                                        ) : (
+                                            <>
+                                                <Check size={14} strokeWidth={2.5} />
+                                                <span>{isBooth ? `Seat ${partyPax} on Booth` : `Add ${extra} Chair${extra === 1 ? "" : "s"} & Seat`}</span>
+                                            </>
+                                        )}
+                                    </button>
                                     <button
                                         type="button"
                                         disabled={isConfirmingExtraChairs}

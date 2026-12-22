@@ -1,12 +1,11 @@
 "use client";
 
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertCircle, Check, Link2, X } from "lucide-react";
+import { AlertCircle, Check, Link2, Lock, X } from "lucide-react";
 import { EnhancedTableConfig, QuickWalkInPayload, resolveTableStatus } from "@/types/dine";
 import ModalPortal from "@/components/ui/ModalPortal";
 import { getFloorAbbreviation, resolveFloorFullName } from "./floorLabels";
 import type { FloorLayout } from "./hooks/useFloorLayout";
-import { findSuggestedJoinCombo } from "./tableNeighbors";
 
 export interface QuickWalkInModalProps {
   isOpen: boolean;
@@ -55,6 +54,8 @@ function WalkInDialog({
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [tableChoice, setTableChoice] = useState(initialTableId);
+  const [isJoinMode, setIsJoinMode] = useState(false);
+  const [selectedJoinIds, setSelectedJoinIds] = useState<number[]>([]);
   const [validationError, setValidationError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -98,19 +99,42 @@ function WalkInDialog({
     return vacantTables.find((t) => t.id === initialTableId && t.capacity < pax) ?? null;
   }, [validPartySize, vacantTables, initialTableId, pax]);
 
-  const joinCombo = useMemo(() => {
-    if (!validPartySize || vacantTables.length < 2) return null;
-    const initialTbl = initialTableId ? vacantTables.find((t) => t.id === initialTableId) : undefined;
-    // Offer a join option when staff opened Walk-in on a smaller table OR no single table fits pax
-    if (initialTbl && initialTbl.capacity < pax) {
-      return findSuggestedJoinCombo(initialTbl, pax, vacantTables, floors);
-    }
-    if (fittingTables.length === 0) {
-      const largest = [...vacantTables].sort((a, b) => b.capacity - a.capacity)[0];
-      return largest ? findSuggestedJoinCombo(largest, pax, vacantTables, floors) : null;
-    }
-    return null;
-  }, [validPartySize, vacantTables, initialTableId, pax, floors, fittingTables.length]);
+  const validJoinIds = useMemo(
+    () => selectedJoinIds.filter((id) => vacantTables.some((t) => t.id === id)),
+    [selectedJoinIds, vacantTables]
+  );
+
+  const selectedJoinCapacity = useMemo(
+    () => validJoinIds.reduce((sum, id) => sum + (vacantTables.find((t) => t.id === id)?.capacity ?? 0), 0),
+    [validJoinIds, vacantTables]
+  );
+
+  const canOfferJoin = validPartySize && vacantTables.length >= 2 && (Boolean(initialSmallerVacant) || fittingTables.length === 0);
+
+  const lockedJoinId = initialSmallerVacant?.id ?? null;
+
+  const toggleJoinTable = (tableId: number) => {
+    if (tableId === lockedJoinId) return;
+    setValidationError(null);
+    onClearError?.();
+    setSelectedJoinIds((prev) =>
+      prev.includes(tableId) ? prev.filter((id) => id !== tableId) : [...prev, tableId]
+    );
+  };
+
+  const openJoinMode = () => {
+    setValidationError(null);
+    onClearError?.();
+    setSelectedJoinIds(lockedJoinId != null ? [lockedJoinId] : []);
+    setIsJoinMode(true);
+  };
+
+  const closeJoinMode = () => {
+    setIsJoinMode(false);
+    setSelectedJoinIds([]);
+    setValidationError(null);
+    onClearError?.();
+  };
 
   const selectedTable = tableChoice === null
     ? fittingTables[0]
@@ -183,10 +207,18 @@ function WalkInDialog({
         className="flex max-h-[calc(100dvh-1.5rem)] flex-col"
         onSubmit={event => {
           event.preventDefault();
+          if (isJoinMode) {
+            if (validJoinIds.length >= 2) {
+              submit(validJoinIds[0], validJoinIds);
+            } else {
+              setValidationError("Select at least 2 vacant tables to join.");
+            }
+            return;
+          }
           if (selectedTable) {
             submit(selectedTable.id);
           } else {
-            setValidationError("No single table fits this party. Click Join & Seat or Add to waitlist.");
+            setValidationError("No single table fits this party. Click Join or Add to waitlist.");
           }
         }}
       >
@@ -251,7 +283,74 @@ function WalkInDialog({
           </div>
 
           <fieldset disabled={isSubmitting}>
-            <legend className="float-left text-sm font-medium">Table</legend>
+            <legend className="float-left text-sm font-medium">{isJoinMode ? "Select tables to join" : "Table"}</legend>
+            {isJoinMode ? (
+              <>
+                <div className="mb-2 flex items-center justify-end gap-2 text-xs">
+                  {validJoinIds.length > 0 && (
+                    <span className="text-slate-600 dark:text-slate-400">
+                      {validJoinIds.length} selected ({selectedJoinCapacity} seats)
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={closeJoinMode}
+                    className="font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300 cursor-pointer"
+                  >
+                    Back
+                  </button>
+                </div>
+                {vacantTables.length >= 2 ? (
+                  <div className="clear-both grid gap-2 sm:grid-cols-2">
+                    {vacantTables.map((table) => {
+                      const isLocked = table.id === lockedJoinId;
+                      const isChecked = isLocked || validJoinIds.includes(table.id);
+                      return (
+                        <label
+                          key={table.id}
+                          className={`relative flex min-w-0 items-center gap-2 rounded-md border px-2.5 py-2 transition-colors ${
+                            isLocked ? "cursor-default" : "cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800"
+                          } ${
+                            isChecked
+                              ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/70"
+                              : "border-slate-200 dark:border-slate-700"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            disabled={isLocked}
+                            onChange={() => toggleJoinTable(table.id)}
+                            className="sr-only"
+                          />
+                          <span className={`grid size-4 shrink-0 place-items-center rounded border ${
+                            isChecked
+                              ? "border-indigo-600 bg-indigo-600 text-white"
+                              : "border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-900"
+                          }`}>
+                            {isLocked ? <Lock size={10} /> : isChecked ? <Check size={11} strokeWidth={3} /> : null}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium">{table.name || `Table ${table.id}`}</span>
+                            <span className="block truncate text-xs text-slate-600 dark:text-slate-400">
+                              {resolveFloorFullName(table.section, floors)} ({getFloorAbbreviation(table.section, floors)})
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-xs font-medium text-slate-600 dark:text-slate-400">
+                            {table.capacity} seats
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="clear-both rounded-md border border-slate-200 px-3 py-2 text-sm text-slate-600 dark:border-slate-700 dark:text-slate-400">
+                    At least 2 vacant tables are required to join.
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
             {validPartySize && (
               <p role="status" className="mb-2 text-right text-xs text-slate-600 dark:text-slate-400">
                 {fittingTables.length} {fittingTables.length === 1 ? "table fits" : "tables fit"}
@@ -263,17 +362,12 @@ function WalkInDialog({
                   <p className="text-xs font-bold text-amber-900 dark:text-amber-200">
                     {initialSmallerVacant.name || `Table ${initialSmallerVacant.id}`} has {initialSmallerVacant.capacity} seats (+{pax - initialSmallerVacant.capacity} extra needed)
                   </p>
-                  <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">
-                    {initialSmallerVacant.shape === "booth"
-                      ? `Seat ${pax} guests tightly on this booth, or join a neighbor below.`
-                      : `Seat with +${pax - initialSmallerVacant.capacity} extra chair${pax - initialSmallerVacant.capacity === 1 ? "" : "s"} (resets when freed), or join a neighbor below.`}
-                  </p>
                 </div>
                 <button
                   type="button"
                   disabled={isSubmitting}
                   onClick={() => submit(initialSmallerVacant.id)}
-                  className="shrink-0 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+                  className="shrink-0 rounded-md bg-[#10B981] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#059669] disabled:opacity-50 cursor-pointer"
                 >
                   {initialSmallerVacant.shape === "booth"
                     ? `Seat ${pax} Here`
@@ -281,32 +375,7 @@ function WalkInDialog({
                 </button>
               </div>
             )}
-            {joinCombo && (
-              <div className="clear-both mb-3 flex items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50/90 px-3 py-2.5 dark:border-indigo-800 dark:bg-indigo-950/50">
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
-                    <Link2 size={13} className="shrink-0" />
-                    <span>
-                      Join {joinCombo.tables.map((t) => t.name || `T${t.id}`).join(" + ")} ({joinCombo.totalCapacity} seats)
-                    </span>
-                  </p>
-                  <p className="text-[11px] text-indigo-700 dark:text-indigo-300 mt-0.5">
-                    {initialTableId && vacantTables.find((t) => t.id === initialTableId && t.capacity < pax)
-                      ? `Selected table is too small for ${pax} guests — join neighboring tables to seat immediately.`
-                      : `No single table fits ${pax} guests — combine neighboring tables to seat now.`}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={() => submit(joinCombo.tableIds[0], joinCombo.tableIds)}
-                  className="shrink-0 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
-                >
-                  {isSubmitting ? "Joining…" : "Join & Seat"}
-                </button>
-              </div>
-            )}
-            {fittingTables.length > 0 ? (
+            {fittingTables.length > 0 && (
               <>
                 {tableChoice !== null && !selectedTable && (
                   <p role="status" className="mb-2 clear-both text-xs text-amber-800 dark:text-amber-300">
@@ -337,11 +406,7 @@ function WalkInDialog({
                   })}
                 </div>
               </>
-            ) : validPartySize ? (
-              <p className="clear-both rounded-md border border-slate-200 px-3 py-2 text-sm text-slate-600 dark:border-slate-700 dark:text-slate-400">
-                No single table has {pax} seats. You can add extra chairs to a vacant table below, join tables, or add them to the waitlist.
-              </p>
-            ) : null}
+            )}
             {!initialSmallerVacant && smallerVacantTables.length > 0 && validPartySize && fittingTables.length === 0 && (
               <div className="clear-both mt-3 space-y-1.5">
                 <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
@@ -375,25 +440,49 @@ function WalkInDialog({
                 </div>
               </div>
             )}
+              </>
+            )}
           </fieldset>
         </div>
 
         <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-200 px-4 py-3 dark:border-slate-700 sm:px-5">
-          <button type="button" disabled={isSubmitting} onClick={() => submit(null)}
-            className={`min-h-10 rounded-md px-3 text-sm font-medium disabled:opacity-50 ${selectedTable
-              ? "border border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-              : "bg-indigo-600 text-white hover:bg-indigo-700"}`}>
-            {isSubmitting && !selectedTable ? "Saving…" : "Add to waitlist"}
-          </button>
-          {selectedTable && (
-            <button type="submit" disabled={isSubmitting}
-              className="min-h-10 min-w-0 truncate rounded-md bg-indigo-600 px-3 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
-              {isSubmitting
-                ? "Saving…"
-                : resolveTableStatus(selectedTable) !== "available"
-                  ? `Share ${selectedTable.name || `Table ${selectedTable.id}`}`
-                  : `Seat at ${selectedTable.name || `Table ${selectedTable.id}`}`}
-            </button>
+          {isJoinMode ? (
+            <>
+              <button type="button" disabled={isSubmitting} onClick={closeJoinMode}
+                className="min-h-10 rounded-md border border-slate-300 px-3 text-sm font-medium hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800 cursor-pointer">
+                Cancel
+              </button>
+              <button type="submit" disabled={isSubmitting || validJoinIds.length < 2}
+                className="min-h-10 rounded-md bg-[#10B981] px-4 text-sm font-medium text-white hover:bg-[#059669] disabled:opacity-50 cursor-pointer">
+                {isSubmitting ? "Saving…" : "Seat"}
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" disabled={isSubmitting} onClick={() => submit(null)}
+                className={`min-h-10 rounded-md px-3 text-sm font-medium disabled:opacity-50 cursor-pointer ${selectedTable || canOfferJoin
+                  ? "border border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                  : "bg-indigo-600 text-white hover:bg-indigo-700"}`}>
+                {isSubmitting && !selectedTable ? "Saving…" : "Add to waitlist"}
+              </button>
+              {canOfferJoin && (
+                <button type="button" disabled={isSubmitting} onClick={openJoinMode}
+                  className="min-h-10 inline-flex items-center gap-1.5 rounded-md bg-[#513BFA] px-4 text-sm font-medium text-white hover:bg-[#432EE0] disabled:opacity-50 cursor-pointer">
+                  <Link2 size={14} />
+                  <span>Join</span>
+                </button>
+              )}
+              {selectedTable && (
+                <button type="submit" disabled={isSubmitting}
+                  className="min-h-10 min-w-0 truncate rounded-md bg-indigo-600 px-3 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer">
+                  {isSubmitting
+                    ? "Saving…"
+                    : resolveTableStatus(selectedTable) !== "available"
+                      ? `Share ${selectedTable.name || `Table ${selectedTable.id}`}`
+                      : `Seat at ${selectedTable.name || `Table ${selectedTable.id}`}`}
+                </button>
+              )}
+            </>
           )}
         </footer>
       </form>
