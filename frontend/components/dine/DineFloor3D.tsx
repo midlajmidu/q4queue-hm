@@ -423,7 +423,13 @@ export default function DineFloor3D({
           <button
             type="button"
             aria-pressed={paperViewOpen}
-            onClick={() => setPaperViewOpen((prev) => !prev)}
+            onClick={() => {
+              setPaperViewOpen((prev) => {
+                const next = !prev;
+                if (next) setSelectedTableId(null);
+                return next;
+              });
+            }}
             className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
               paperViewOpen
                 ? "bg-indigo-600 text-white shadow-sm"
@@ -453,13 +459,14 @@ export default function DineFloor3D({
         </div>
       </div>}
       {saveError && <p role="alert" className="absolute top-16 left-3 z-40 rounded bg-rose-950 p-2 text-sm text-white">Layout could not be saved. Try again.</p>}
-      {isFullscreen && <p className="absolute top-20 right-3 z-30 rounded bg-slate-950/90 p-2 text-xs text-white">Press Esc to exit full screen</p>}
+      {isFullscreen && <p className={`absolute right-3 z-30 rounded bg-slate-950/90 p-2 text-xs text-white ${isEditorMode ? "top-24" : "top-20"}`}>Press Esc to exit full screen</p>}
 
       {/* ── 3D Canvas ──────────────────────────────────────────── */}
       <div className={`absolute inset-x-0 overflow-hidden ${isEditorMode ? "top-11 bottom-0 lg:group-has-[[data-floor-editor]]/floor-stage:right-[22rem]" : "top-20 bottom-10 sm:top-12"}`}>
         {activeFloor && (
           <DineFloorCanvas
             floors={layout.floors}
+            preJoinedGroups={preJoinedGroups}
             activeFloorId={activeFloor.id}
             onSwitchFloor={(id) => isEditorMode ? setActiveFloorId(id) : onSelectSection(id)}
             viewMode={isEditorMode ? viewMode : "avenue"}
@@ -477,6 +484,7 @@ export default function DineFloor3D({
             selectedTableId={selectedTableId}
             isEditorMode={isEditorMode}
             onTableClick={(id) => {
+              setPaperViewOpen(false);
               setSelectedTableId(id);
               const floor = floors.find((entry) => entry.tables.some((table) => table.id === id));
               if (isEditorMode && floor) setActiveFloorId(floor.id);
@@ -754,7 +762,13 @@ export default function DineFloor3D({
                     {paperTab === "removed" && (
                       <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center rounded-md bg-rose-50 dark:bg-rose-950/50 border border-rose-200/80 dark:border-rose-800/60 px-2 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-300">
-                          Removed
+                          {token.removed_by === "customer"
+                            ? "By Customer"
+                            : token.removed_by === "session_end"
+                            ? "Session End"
+                            : token.removed_by
+                            ? "By Admin"
+                            : "Removed"}
                         </span>
                         {!isReadOnly && onUndoRemoveToken && (
                           <button
@@ -811,6 +825,7 @@ export default function DineFloor3D({
             canEditLayout={canEdit}
             preJoinedGroup={selectedJoinedGroup}
             sectionName={floors.find((floor) => floor.tables.some((table) => table.id === selected.id))?.name}
+            floors={floors}
             tableShape={floors.flatMap((floor) => floor.tables).find((table) => table.id === selected.id)?.shape ?? selected.shape}
             onToggleBenchFull={onToggleBenchFull}
             onClose={handleHudClose}

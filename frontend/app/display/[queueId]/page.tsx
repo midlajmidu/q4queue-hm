@@ -89,6 +89,9 @@ export default function DisplayQueuePage({ params }: PageProps) {
 
     // Track previously seen serving token keys (null until initial snapshot arrives)
     const previousServingKeysRef = useRef<Set<string> | null>(null);
+    useEffect(() => {
+        previousServingKeysRef.current = null;
+    }, [queueId]);
 
     useEffect(() => {
         if (!isMounted) return;
@@ -274,7 +277,7 @@ export default function DisplayQueuePage({ params }: PageProps) {
                             queueType={state?.queue_type}
                             maxCapacity={state?.max_capacity}
                             tableConfig={state?.table_config}
-                            floorLayout={queueFloorLayout ?? state?.floor_layout}
+                            floorLayout={state?.floor_layout ?? queueFloorLayout}
                             servingPax={state?.serving_details?.pax_count}
                             branchType={state?.branch_type}
                             recentTokens={state?.recent_tokens}
@@ -330,7 +333,7 @@ export default function DisplayQueuePage({ params }: PageProps) {
                                 isActive={state?.is_active ?? false}
                                 theme={theme}
                                 tableConfig={state?.table_config}
-                                floorLayout={queueFloorLayout ?? state?.floor_layout}
+                                floorLayout={state?.floor_layout ?? queueFloorLayout}
                                 allServingTokens={allServingTokens}
                                 serving={serving}
                                 assignedLine={assignedLine}

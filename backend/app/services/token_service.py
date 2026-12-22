@@ -689,7 +689,8 @@ async def call_next(
             
             currently_serving_tokens = []
             for t in all_serving:
-                if t.assigned_line == line_number or line_number in getattr(t, "shared_lines", []):
+                completed = getattr(t, "completed_lines", None) or []
+                if (t.assigned_line == line_number or line_number in (getattr(t, "shared_lines", None) or [])) and line_number not in completed:
                     currently_serving_tokens.append(t)
         else:
             serving_query = select(Token).where(
@@ -900,7 +901,8 @@ async def clear_line(
     cleared_any = False
     cleared_tokens: list[Token] = []
     for t in tokens:
-        if t.assigned_line == line_number or line_number in getattr(t, "shared_lines", []):
+        completed = getattr(t, "completed_lines", None) or []
+        if (t.assigned_line == line_number or line_number in (getattr(t, "shared_lines", None) or [])) and line_number not in completed:
             is_fully_done = _mark_line_completed(t, line_number)
             if is_fully_done:
                 t.status = TokenStatus.done

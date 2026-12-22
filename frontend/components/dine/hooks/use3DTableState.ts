@@ -316,25 +316,28 @@ export function use3DTableState(
     const isLingering = !stats.isVacant && elapsedMins >= LINGERING_THRESHOLD_MINS;
     const isExtended = !stats.isVacant && elapsedMins >= EXTENDED_THRESHOLD_MINS && elapsedMins < LINGERING_THRESHOLD_MINS;
 
-    // Token's active tables (assigned + shared minus completed)
+    // Token's active tables (assigned + shared minus completed, excluding removed tables)
     const tokenTables: number[] = (() => {
       if (stats.groupTableIds.length > 1) return stats.groupTableIds;
       if (!primaryToken) return [tableId];
+      const knownTableIds = new Set(tables.map((t) => t.id));
+      knownTableIds.add(tableId);
       const completed = primaryToken.completed_lines ?? [];
       const list: number[] = [];
       if (
         primaryToken.assigned_line !== null &&
         primaryToken.assigned_line !== undefined &&
-        !completed.includes(primaryToken.assigned_line)
+        !completed.includes(primaryToken.assigned_line) &&
+        knownTableIds.has(primaryToken.assigned_line)
       ) {
         list.push(primaryToken.assigned_line);
       }
       for (const sl of primaryToken.shared_lines ?? []) {
-        if (!completed.includes(sl) && !list.includes(sl)) {
+        if (!completed.includes(sl) && !list.includes(sl) && knownTableIds.has(sl)) {
           list.push(sl);
         }
       }
-      return list;
+      return list.length > 0 ? list : [tableId];
     })();
 
     const isMerged = !stats.isVacant && tokenTables.length > 1;

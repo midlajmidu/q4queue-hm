@@ -76,6 +76,7 @@ function getActiveLines(token: any): Array<number | string> {
 export function NowServingDineTable({
     prefix,
     theme = "light",
+    isActive = true,
     tableConfig = [],
     floorLayout,
     allServingTokens = [],
@@ -89,7 +90,17 @@ export function NowServingDineTable({
     const isDark = theme === "dark";
     const floors = floorLayout?.floors ?? [];
 
-    const dineTokens = useMemo(() => {
+    const hasMultipleFloors = useMemo(() => {
+    if (floors.length > 1) return true;
+    const distinctSections = new Set(
+      (Array.isArray(tableConfig) ? tableConfig : [])
+        .map((t) => resolveFloorFullName(t.section, floors).toLowerCase())
+        .filter(Boolean)
+    );
+    return distinctSections.size > 1;
+  }, [floors, tableConfig]);
+
+  const dineTokens = useMemo(() => {
         const active =
             allServingTokens && allServingTokens.length > 0
                 ? allServingTokens.filter((t) => t && t.token_number && getActiveLines(t).length > 0)
@@ -99,7 +110,7 @@ export function NowServingDineTable({
                           id: "single",
                           token_number: serving,
                           assigned_line: assignedLine,
-                          served_at: new Date().toISOString(),
+                          served_at: "",
                           customer_name: customerName,
                           pax_count: servingPax ?? undefined,
                       } as ServingToken,
@@ -117,7 +128,7 @@ export function NowServingDineTable({
             });
         }
 
-        if (recentTokens && recentTokens.length > 0) {
+        if (isActive && recentTokens && recentTokens.length > 0) {
             return recentTokens
                 .filter((t: any) => t && t.assigned_line !== null && t.assigned_line !== undefined && t.status === "serving")
                 .map((t: any) => ({
@@ -143,7 +154,7 @@ export function NowServingDineTable({
         }
 
         return [];
-    }, [allServingTokens, serving, assignedLine, customerName, servingPax, recentTokens]);
+    }, [allServingTokens, serving, assignedLine, customerName, servingPax, recentTokens, isActive]);
 
     const getTableNo = (token: any): string => {
         const activeLines = getActiveLines(token);
@@ -204,19 +215,21 @@ export function NowServingDineTable({
                 >
                     <div className="col-span-3 px-2.5 py-2.5 truncate">Table No</div>
                     <div
-                        className={`col-span-4 px-2.5 py-2.5 border-l truncate ${
+                        className={`${hasMultipleFloors ? "col-span-4" : "col-span-7"} px-2.5 py-2.5 border-l truncate ${
                             isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
                         }`}
                     >
                         Assigned
                     </div>
-                    <div
-                        className={`col-span-3 px-2 py-2.5 border-l truncate ${
-                            isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
-                        }`}
-                    >
-                        Floor
-                    </div>
+                    {hasMultipleFloors && (
+                        <div
+                            className={`col-span-3 px-2 py-2.5 border-l truncate ${
+                                isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
+                            }`}
+                        >
+                            Floor
+                        </div>
+                    )}
                     <div
                         className={`col-span-2 px-2 py-2.5 border-l text-center ${
                             isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
@@ -262,19 +275,21 @@ export function NowServingDineTable({
                                         </span>
                                     </div>
                                     <div
-                                        className={`col-span-4 px-2.5 py-3 flex items-center font-extrabold uppercase truncate border-l ${
+                                        className={`${hasMultipleFloors ? "col-span-4" : "col-span-7"} px-2.5 py-3 flex items-center font-extrabold uppercase truncate border-l ${
                                             isDark ? "border-[#232A45] text-white" : "border-[#ECEEF7] text-[#151B35]"
                                         }`}
                                     >
                                         <span className="truncate">{getAssignedLabel(token)}</span>
                                     </div>
-                                    <div
-                                        className={`col-span-3 px-2 py-3 flex items-center font-semibold truncate border-l ${
-                                            isDark ? "border-[#232A45] text-slate-300" : "border-[#ECEEF7] text-[#151B35]"
-                                        }`}
-                                    >
-                                        <span className="truncate">{floorShort}</span>
-                                    </div>
+                                    {hasMultipleFloors && (
+                                        <div
+                                            className={`col-span-3 px-2 py-3 flex items-center font-semibold truncate border-l ${
+                                                isDark ? "border-[#232A45] text-slate-300" : "border-[#ECEEF7] text-[#151B35]"
+                                            }`}
+                                        >
+                                            <span className="truncate">{floorShort}</span>
+                                        </div>
+                                    )}
                                     <div
                                         className={`col-span-2 px-1.5 py-2.5 flex items-center justify-center border-l ${
                                             isDark ? "border-[#232A45]" : "border-[#ECEEF7]"
@@ -322,19 +337,21 @@ export function NowServingDineTable({
                     Table No
                 </div>
                 <div
-                    className={`col-span-5 px-6 lg:px-8 py-3.5 lg:py-4 flex items-center border-l ${
+                    className={`${hasMultipleFloors ? "col-span-5" : "col-span-8"} px-6 lg:px-8 py-3.5 lg:py-4 flex items-center border-l ${
                         isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
                     }`}
                 >
                     Table Assigned
                 </div>
-                <div
-                    className={`col-span-3 px-6 lg:px-7 py-3.5 lg:py-4 flex items-center border-l ${
-                        isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
-                    }`}
-                >
-                    Floor Name
-                </div>
+                {hasMultipleFloors && (
+                    <div
+                        className={`col-span-3 px-6 lg:px-7 py-3.5 lg:py-4 flex items-center border-l ${
+                            isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
+                        }`}
+                    >
+                        Floor Name
+                    </div>
+                )}
                 <div
                     className={`col-span-2 px-4 lg:px-6 py-3.5 lg:py-4 flex items-center justify-center border-l ${
                         isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
@@ -406,14 +423,18 @@ export function NowServingDineTable({
                                             : "bg-[#F0EEFF] text-[#151B35]"
                                     }`}
                                 >
-                                    <span className="font-[family-name:var(--font-display)] text-2xl lg:text-4xl xl:text-[2.5rem] font-extrabold tracking-tight tabular-nums truncate">
+                                    <span className={`font-[family-name:var(--font-display)] font-extrabold tracking-tight tabular-nums truncate ${
+                                        activeLines.length > 1
+                                            ? "text-lg lg:text-2xl xl:text-3xl"
+                                            : "text-2xl lg:text-4xl xl:text-[2.5rem]"
+                                    }`}>
                                         {tableNo}
                                     </span>
                                 </div>
 
                                 {/* 2. Table Assigned */}
                                 <div
-                                    className={`col-span-5 px-6 lg:px-8 py-4 flex items-center border-l ${
+                                    className={`${hasMultipleFloors ? "col-span-5" : "col-span-8"} px-6 lg:px-8 py-4 flex items-center border-l ${
                                         isDark
                                             ? "bg-[#12172B] border-[#232A45] text-white"
                                             : "bg-white border-[#ECEEF7] text-[#151B35]"
@@ -425,17 +446,19 @@ export function NowServingDineTable({
                                 </div>
 
                                 {/* 3. Floor Name */}
-                                <div
-                                    className={`col-span-3 px-6 lg:px-7 py-4 flex items-center border-l ${
-                                        isDark
-                                            ? "bg-[#12172B] border-[#232A45] text-slate-200"
-                                            : "bg-white border-[#ECEEF7] text-[#151B35]"
-                                    }`}
-                                >
-                                    <span className="text-lg lg:text-2xl xl:text-[1.6rem] font-bold tracking-tight truncate">
-                                        {floorText}
-                                    </span>
-                                </div>
+                                {hasMultipleFloors && (
+                                    <div
+                                        className={`col-span-3 px-6 lg:px-7 py-4 flex items-center border-l ${
+                                            isDark
+                                                ? "bg-[#12172B] border-[#232A45] text-slate-200"
+                                                : "bg-white border-[#ECEEF7] text-[#151B35]"
+                                        }`}
+                                    >
+                                        <span className="text-lg lg:text-2xl xl:text-[1.6rem] font-bold tracking-tight truncate">
+                                            {floorText}
+                                        </span>
+                                    </div>
+                                )}
 
                                 {/* 4. Pax */}
                                 <div

@@ -185,16 +185,12 @@ export function getJoinedChairSlots(
 
       const southCount = Math.ceil(renderTotal / 2);
       const northCount = Math.floor(renderTotal / 2);
-      const southSafeSpan = Math.max(0.2, southEnd - southStart);
-      const northSafeSpan = Math.max(0.2, northEnd - northStart);
 
-      if (southEnd <= southStart || northEnd <= northStart) {
+      if (southEnd - southStart <= 0.15 || northEnd - northStart <= 0.15) {
         // Ultra-tight tiny round sandwiched between huge booths: cluster straight on +Z / -Z
         angles.push(...placeOnArc(-0.35, 0.35, southCount));
         angles.push(...placeOnArc(Math.PI - 0.35, Math.PI + 0.35, northCount));
       } else {
-        void southSafeSpan;
-        void northSafeSpan;
         angles.push(...placeOnArc(southStart, southEnd, southCount));
         angles.push(...placeOnArc(northStart, northEnd, northCount));
       }
@@ -467,18 +463,18 @@ export function resolveFloorJoinedClusters(
     let centerZ = avgZ;
     if (axis === "x") {
       const minCX = totalLength / 2 + outerEndPad + 0.6;
-      const maxCX = Math.max(minCX, roomWidth - (totalLength / 2 + outerEndPad + 0.6));
-      centerX = Math.max(minCX, Math.min(maxCX, avgX));
+      const maxCX = roomWidth - minCX;
+      centerX = minCX > maxCX ? roomWidth / 2 : Math.max(minCX, Math.min(maxCX, avgX));
       const minCZ = maxPerpHalf + 0.8;
-      const maxCZ = Math.max(minCZ, roomDepth - (maxPerpHalf + 1.1));
-      centerZ = Math.max(minCZ, Math.min(maxCZ, avgZ));
+      const maxCZ = roomDepth - (maxPerpHalf + 1.1);
+      centerZ = minCZ > maxCZ ? roomDepth / 2 : Math.max(minCZ, Math.min(maxCZ, avgZ));
     } else {
       const minCX = maxPerpHalf + 0.8;
-      const maxCX = Math.max(minCX, roomWidth - (maxPerpHalf + 0.8));
-      centerX = Math.max(minCX, Math.min(maxCX, avgX));
+      const maxCX = roomWidth - minCX;
+      centerX = minCX > maxCX ? roomWidth / 2 : Math.max(minCX, Math.min(maxCX, avgX));
       const minCZ = totalLength / 2 + outerEndPad + 0.8;
-      const maxCZ = Math.max(minCZ, roomDepth - (totalLength / 2 + outerEndPad + 1.2));
-      centerZ = Math.max(minCZ, Math.min(maxCZ, avgZ));
+      const maxCZ = roomDepth - (totalLength / 2 + outerEndPad + 1.2);
+      centerZ = minCZ > maxCZ ? roomDepth / 2 : Math.max(minCZ, Math.min(maxCZ, avgZ));
     }
 
     const occs = ordered.map((t) => getOccupancy(t.id, t.capacity));

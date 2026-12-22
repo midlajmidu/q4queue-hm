@@ -77,6 +77,8 @@ interface Props {
     skippedTokens?: WaitingToken[];
     removedTokens?: WaitingToken[];
     onRecall: (tokenNumber: number) => void;
+    pendingSelectToken?: WaitingToken | null;
+    onPendingSelectTokenHandled?: () => void;
 }
 
 function getElapsedMinutes(isoString?: string | null): number {
@@ -173,6 +175,8 @@ export default function DineTableGrid({
     skippedTokens = [],
     removedTokens = [],
     onRecall,
+    pendingSelectToken,
+    onPendingSelectTokenHandled,
 }: Props) {
     const preferenceKey = `dine_floor_view_v2_${branchSlug}`;
     const [viewMode, setViewMode] = useState<"3d" | "2d" | "paper">("3d");
@@ -228,6 +232,12 @@ export default function DineTableGrid({
         setModalSelectedTableIds([]);
         setLockedBaseTableIds([]);
     };
+
+    useEffect(() => {
+        if (!pendingSelectToken) return;
+        openSelectTableForToken(pendingSelectToken);
+        onPendingSelectTokenHandled?.();
+    }, [pendingSelectToken, onPendingSelectTokenHandled]);
 
     // Target table for Assign Customer modal
     const [assigningTargetTable, setAssigningTargetTable] = useState<EnhancedTableConfig | null>(null);
@@ -400,7 +410,9 @@ export default function DineTableGrid({
         }
         return new Set();
     });
+    const loadedBenchQueueIdRef = useRef<string>(queueId);
     useEffect(() => {
+        loadedBenchQueueIdRef.current = queueId;
         if (typeof window !== "undefined" && queueId) {
             try {
                 const raw = localStorage.getItem(`dine_bench_full_${queueId}`);
@@ -545,7 +557,7 @@ export default function DineTableGrid({
 
     // Auto-clear bench-full locks whenever a booth/table becomes vacant (on free or WS refresh)
     useEffect(() => {
-        if (benchFullTableIds.size === 0) return;
+        if (loadedBenchQueueIdRef.current !== queueId || benchFullTableIds.size === 0) return;
         let changed = false;
         const next = new Set<number>();
         for (const id of benchFullTableIds) {
@@ -601,27 +613,25 @@ export default function DineTableGrid({
 
     const [selectedSection, setSelectedSection] = useState<string>("all");
 
-    // Available sections from tables, custom zones, and stored multi-floor layout
+    // Available sections from tables, custom zones, and stored multi-floor layout (case-insensitive dedup)
     const availableSections = useMemo(() => {
-        const set = new Set<string>();
-        for (const t of tables) {
-            if (t.section && t.section.trim()) {
-                set.add(t.section.trim());
-            }
-        }
-        for (const z of customZones) {
-            if (z && z.trim()) {
-                set.add(z.trim());
-            }
-        }
+        const seen = new Map<string, string>();
+        const add = (raw?: string | null) => {
+            const val = raw?.trim();
+            if (!val) return;
+            const key = val.toLowerCase();
+            if (!seen.has(key)) seen.set(key, val);
+        };
+        for (const t of tables) add(t.section);
+        for (const z of customZones) add(z);
         for (const floor of currentLayout?.floors ?? []) {
-            if (floor.id !== "ground") set.add(floor.id);
+            if (floor.id !== "ground") add(floor.id);
         }
         const hasUnassigned = tables.some((t) => !t.section || !t.section.trim());
-        if (set.size === 0 || hasUnassigned) {
-            set.add("Main Dining");
+        if (seen.size === 0 || hasUnassigned) {
+            add("Main Dining");
         }
-        return Array.from(set);
+        return Array.from(seen.values());
     }, [tables, customZones, currentLayout]);
 
     const section = availableSections.some((item) => item.toLowerCase() === selectedSection.toLowerCase())
@@ -1105,7 +1115,11 @@ export default function DineTableGrid({
         let seatedPrimary = false;
         try {
             if (selectedIds.length === 1) {
-                const ok = await handleSeatWaitingToken(token, selectedIds[0]);
+                const targetId = selectedIds[0];
+                const matchingPreGroup = preJoinedGroups.find(
+                    (g) => g.tableIds.includes(targetId) && g.tableIds.every((id) => vacantTables.some((vt) => vt.id === id))
+                ) ?? null;
+                const ok = await handleSeatWaitingToken(token, targetId, matchingPreGroup);
                 if (ok) {
                     closeSelectTableModal();
                 }
@@ -1506,7 +1520,9 @@ export default function DineTableGrid({
     };
 
     const handleUpdatePaymentStatus = async (tokenId: string, nextStatus: "pending" | "unpaid" | "paid") => {
-        if (isReadOnly || !tokenId) return;
+        if (isReadOnly || !tokenId) {
+            throw new Error("Cannot update payment status right now.");
+        }
         try {
             await api.updatePaymentStatus(tokenId, nextStatus);
             if (nextStatus === "pending") {
@@ -1542,6 +1558,7 @@ export default function DineTableGrid({
             onUpdate();
         } catch (err: any) {
             toast.error(err instanceof ApiError ? err.detail : (err?.message || "Failed to update payment status"));
+            throw err;
         }
     };
 
@@ -1614,7 +1631,7 @@ export default function DineTableGrid({
                             : (firstError ?? `Failed to give bill for ${name}`)
                     );
                 }
-            } else {
+            } else if (occ.tokens.length > 0 && occ.tokens.every((t) => t.payment_status === "unpaid" || t.payment_status === "paid")) {
                 setTableStatusOverrides(prev => {
                     const next = { ...prev };
                     for (const id of occ.groupTableIds) {
@@ -1827,8 +1844,9 @@ export default function DineTableGrid({
         const occ = getTableOccupancy(tbl.id, tbl.capacity);
         const tokens = occ.tokens;
         const isOccupied = tokens.length > 0;
-        const primaryToken = tokens[0] || null;
-        const elapsedMins = isOccupied ? getElapsedMinutes(primaryToken?.served_at) : 0;
+        const elapsedMins = isOccupied
+            ? tokens.reduce((max, t) => Math.max(max, getElapsedMinutes(t.served_at)), 0)
+            : 0;
         const match = matcher.getMatchForTable(tbl.id);
         const floorObj = currentLayout?.floors.find((f) => f.id === tbl.section || f.tables.some((ft) => ft.id === tbl.id));
 
@@ -1845,6 +1863,7 @@ export default function DineTableGrid({
                 isPaused={isPaused}
                 canEditLayout={canEditLayout}
                 groupTableIds={occ.groupTableIds}
+                groupCapacity={occ.groupCapacity}
                 floors={currentLayout?.floors ?? []}
                 tableShape={getTableShape(tbl.id)}
                 extraChairs={occ.extraChairs}
@@ -4521,8 +4540,8 @@ export default function DineTableGrid({
                     setIsConfirmingExtraChairs(true);
                     try {
                         if (walkInPayload) {
-                            setExtraChairConfirm(null);
                             await handleQuickWalkInSubmit(walkInPayload, true);
+                            setExtraChairConfirm(null);
                         } else if (token) {
                             const ok = await handleSeatWaitingToken(
                                 token,
@@ -4546,61 +4565,16 @@ export default function DineTableGrid({
 
                 return (
                     <ModalPortal>
-                        <div
-                            className="fixed inset-0 z-[100001] flex items-center justify-center p-4 bg-[#151B35]/65 dark:bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
-                            onClick={() => { if (!isConfirmingExtraChairs) setExtraChairConfirm(null); }}
-                        >
-                            <div
-                                role="dialog"
-                                aria-modal="true"
-                                aria-labelledby="extra-chair-title"
-                                className="bg-white dark:bg-slate-900 rounded-3xl border border-[#E6E4F8] dark:border-slate-700 max-w-md w-full p-6 shadow-[0_25px_50px_-12px_rgba(21,27,53,0.35)] animate-in zoom-in-95 duration-150"
-                                onClick={(e) => e.stopPropagation()}
-                            >
-                                <div className="flex items-center justify-between gap-3 mb-5">
-                                    <h3 id="extra-chair-title" className="text-base font-extrabold text-[#151B35] dark:text-white">
-                                        {isBooth
-                                            ? `Tight Booth Seating — ${tableName}`
-                                            : `Extra Chairs Required — ${tableName}`}
-                                    </h3>
-                                    <button
-                                        type="button"
-                                        aria-label="Close popup"
-                                        disabled={isConfirmingExtraChairs}
-                                        onClick={() => setExtraChairConfirm(null)}
-                                        className="text-[#71809F] hover:text-[#151B35] dark:text-slate-400 dark:hover:text-white p-1.5 rounded-xl hover:bg-[#F0EEFF] dark:hover:bg-slate-800 cursor-pointer disabled:opacity-45"
-                                    >
-                                        <X size={16} />
-                                    </button>
-                                </div>
-
-                                <div className="flex flex-col gap-2">
-                                    <button
-                                        type="button"
-                                        disabled={isConfirmingExtraChairs}
-                                        onClick={() => void handleConfirmAddChairs()}
-                                        className="w-full py-2.5 px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
-                                    >
-                                        {isConfirmingExtraChairs ? (
-                                            <><Loader2 size={13} className="animate-spin" /><span>Seating...</span></>
-                                        ) : (
-                                            <>
-                                                <Check size={14} strokeWidth={2.5} />
-                                                <span>{isBooth ? `Seat ${partyPax} on Booth` : `Add ${extra} Chair${extra === 1 ? "" : "s"} & Seat`}</span>
-                                            </>
-                                        )}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={isConfirmingExtraChairs}
-                                        onClick={() => setExtraChairConfirm(null)}
-                                        className="w-full py-1.5 text-xs font-semibold text-[#71809F] hover:text-[#151B35] dark:text-slate-400 dark:hover:text-white cursor-pointer disabled:opacity-50"
-                                    >
-                                        Cancel
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
+                        <ExtraChairNativeDialog
+                            isBooth={isBooth}
+                            tableName={tableName}
+                            partyPax={partyPax}
+                            extra={extra}
+                            isConfirming={isConfirmingExtraChairs}
+                            disabled={isReadOnly || isPaused || isConfirmingExtraChairs}
+                            onCancel={() => { if (!isConfirmingExtraChairs) setExtraChairConfirm(null); }}
+                            onConfirm={() => void handleConfirmAddChairs()}
+                        />
                     </ModalPortal>
                 );
             })()}
@@ -4658,8 +4632,9 @@ export default function DineTableGrid({
                         : undefined
                 }
                 isDineMode
+                readOnly={isReadOnly || isPaused}
                 tables={enhancedTables}
-                onUpdatePaymentStatus={handleUpdatePaymentStatus}
+                onUpdatePaymentStatus={isReadOnly || isPaused ? undefined : handleUpdatePaymentStatus}
             />
 
             {/* Remove Token Confirmation Modal (fullscreen-safe) */}
@@ -4733,5 +4708,98 @@ export default function DineTableGrid({
                 />
             </div>
         </div>
+    );
+}
+
+/**
+ * Native <dialog> opened via showModal() so Extra Chairs / Tight Booth confirmation
+ * always stacks ABOVE QuickWalkInModal (<dialog>.showModal() top layer) and fullscreen 3D.
+ */
+function ExtraChairNativeDialog({
+    isBooth,
+    tableName,
+    partyPax,
+    extra,
+    isConfirming,
+    disabled,
+    onCancel,
+    onConfirm,
+}: {
+    isBooth: boolean;
+    tableName: string;
+    partyPax: number;
+    extra: number;
+    isConfirming: boolean;
+    disabled: boolean;
+    onCancel: () => void;
+    onConfirm: () => void;
+}) {
+    const dialogRef = useRef<HTMLDialogElement>(null);
+    useEffect(() => {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        if (!dialog.open) {
+            dialog.showModal();
+        }
+        return () => {
+            if (dialog.open) dialog.close();
+        };
+    }, []);
+
+    return (
+        <dialog
+            ref={dialogRef}
+            aria-labelledby="extra-chair-title"
+            onCancel={(e) => {
+                e.preventDefault();
+                if (!isConfirming) onCancel();
+            }}
+            onClick={(e) => {
+                if (e.target === e.currentTarget && !isConfirming) onCancel();
+            }}
+            className="fixed inset-0 m-auto max-w-md w-[calc(100%-2rem)] rounded-3xl border border-[#E6E4F8] dark:border-slate-700 bg-white dark:bg-slate-900 p-6 shadow-[0_25px_50px_-12px_rgba(21,27,53,0.35)] backdrop:bg-[#151B35]/65 dark:backdrop:bg-black/80"
+        >
+            <div className="flex items-center justify-between gap-3 mb-5">
+                <h3 id="extra-chair-title" className="text-base font-extrabold text-[#151B35] dark:text-white">
+                    {isBooth
+                        ? `Tight Booth Seating — ${tableName}`
+                        : `Extra Chairs Required — ${tableName}`}
+                </h3>
+                <button
+                    type="button"
+                    aria-label="Close popup"
+                    disabled={isConfirming}
+                    onClick={onCancel}
+                    className="text-[#71809F] hover:text-[#151B35] dark:text-slate-400 dark:hover:text-white p-1.5 rounded-xl hover:bg-[#F0EEFF] dark:hover:bg-slate-800 cursor-pointer disabled:opacity-45"
+                >
+                    <X size={16} />
+                </button>
+            </div>
+            <div className="flex flex-col gap-2">
+                <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={onConfirm}
+                    className="w-full py-2.5 px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                    {isConfirming ? (
+                        <><Loader2 size={13} className="animate-spin" /><span>Seating...</span></>
+                    ) : (
+                        <>
+                            <Check size={14} strokeWidth={2.5} />
+                            <span>{isBooth ? `Seat ${partyPax} on Booth` : `Add ${extra} Chair${extra === 1 ? "" : "s"} & Seat`}</span>
+                        </>
+                    )}
+                </button>
+                <button
+                    type="button"
+                    disabled={isConfirming}
+                    onClick={onCancel}
+                    className="w-full py-1.5 text-xs font-semibold text-[#71809F] hover:text-[#151B35] dark:text-slate-400 dark:hover:text-white cursor-pointer disabled:opacity-50"
+                >
+                    Cancel
+                </button>
+            </div>
+        </dialog>
     );
 }

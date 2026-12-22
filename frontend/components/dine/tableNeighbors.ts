@@ -57,7 +57,13 @@ export function getSortedNeighborCandidates<T extends TableConfig>(
   const flatFloorTables = floors.flatMap((f) => f.tables.map((t) => ({ floorId: f.id, table: t })));
   const anchorEntry = flatFloorTables.find((entry) => entry.table.id === anchorId);
   const anchorCandidate = candidates.find((c) => c.id === anchorId);
-  const normalizeSec = (s?: string | null) => (s && s.trim() ? s.trim().toLowerCase() : "main dining");
+  const normalizeSec = (s?: string | null) => {
+    const cleaned = (s ?? "").trim().toLowerCase();
+    if (!cleaned || cleaned === "ground" || cleaned === "main dining" || cleaned === "ground floor") {
+      return "ground";
+    }
+    return cleaned;
+  };
 
   const results: Array<T & { isNeighbor: boolean; distance: number }> = [];
   for (const candidate of candidates) {
@@ -70,7 +76,12 @@ export function getSortedNeighborCandidates<T extends TableConfig>(
         isNeighbor: areTablesNeighbors(anchorEntry.table, candEntry.table),
         distance: tableCenterDistance(anchorEntry.table, candEntry.table),
       });
-    } else if (anchorCandidate && normalizeSec(anchorCandidate.section) !== normalizeSec(candidate.section)) {
+    } else if (floors.length > 0 && !anchorEntry) {
+      // Fail closed when anchor isn't found on any known floor to prevent cross-floor leakage
+      continue;
+    } else if (!anchorCandidate) {
+      continue;
+    } else if (normalizeSec(anchorCandidate.section) !== normalizeSec(candidate.section)) {
       continue;
     } else {
       results.push({
@@ -186,9 +197,20 @@ export function getPreJoinedGroups(
 
   // Prefer plainTables as authoritative for join metadata & capacity when provided
   const plainById = new Map(plainTables.map((t) => [t.id, t]));
+  const normalizeFallbackSec = (s?: string | null) => {
+    const cleaned = (s ?? "").trim().toLowerCase();
+    if (!cleaned || cleaned === "ground" || cleaned === "main dining" || cleaned === "ground floor") {
+      return "ground";
+    }
+    return cleaned;
+  };
   const hasFloors = floorByTableId.size > 0;
   const sameFloor = (idA: number, idB: number) => {
-    if (!hasFloors) return true;
+    if (!hasFloors) {
+      const secA = normalizeFallbackSec(plainById.get(idA)?.section);
+      const secB = normalizeFallbackSec(plainById.get(idB)?.section);
+      return secA === secB;
+    }
     const fA = floorByTableId.get(idA)?.floorId;
     const fB = floorByTableId.get(idB)?.floorId;
     return Boolean(fA && fB && fA === fB);
@@ -219,7 +241,9 @@ export function getPreJoinedGroups(
       }
     }
     if (tbl.joinedGroupId) {
-      const floorKey = hasFloors ? (floorByTableId.get(tbl.id)?.floorId ?? "") : "";
+      const floorKey = hasFloors
+        ? (floorByTableId.get(tbl.id)?.floorId ?? "")
+        : normalizeFallbackSec(tbl.section);
       if (hasFloors && !floorKey) continue;
       const bucketKey = `${floorKey}::${tbl.joinedGroupId}`;
       const list = groupBuckets.get(bucketKey) || [];

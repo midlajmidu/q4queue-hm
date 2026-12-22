@@ -23,6 +23,7 @@ interface Props {
   isBlocked: boolean;
   canEditLayout: boolean;
   sectionName?: string;
+  floors?: Array<{ id: string; name: string }>;
   tableShape?: "square" | "round" | "booth" | "banquet";
   onToggleBenchFull?: (tableId: number) => void;
   preJoinedGroup?: JoinedTableGroup | null;
@@ -62,6 +63,7 @@ export default function DineTableHUD({
   isBlocked,
   canEditLayout,
   sectionName,
+  floors = [],
   tableShape,
   onToggleBenchFull,
   preJoinedGroup,
@@ -91,8 +93,8 @@ export default function DineTableHUD({
   } = getOccupancy(tableId, table.capacity);
 
   const tableName = table.name || `Table ${table.id}`;
-  const fullSection = resolveFloorFullName(sectionName || table.section);
-  const shortSection = getFloorAbbreviation(fullSection);
+  const fullSection = resolveFloorFullName(sectionName || table.section, floors);
+  const shortSection = getFloorAbbreviation(fullSection, floors);
   const isPreJoinedAllReady = Boolean(
     preJoinedGroup &&
     preJoinedGroup.tableIds.includes(tableId) &&

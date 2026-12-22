@@ -381,8 +381,20 @@ function normalizeLayoutSnapshot(layout: RestaurantLayout | null | undefined): s
       room_width: Math.round((f.room_width ?? 0) * 1000) / 1000,
       room_depth: Math.round((f.room_depth ?? 0) * 1000) / 1000,
       hasEntranceCounter: f.hasEntranceCounter ?? true,
-      walls: f.walls ?? [],
-      decorations: f.decorations ?? [],
+      walls: (f.walls ?? []).map((w) => ({
+        from: [Math.round((w.from?.[0] ?? 0) * 1000) / 1000, Math.round((w.from?.[1] ?? 0) * 1000) / 1000],
+        to: [Math.round((w.to?.[0] ?? 0) * 1000) / 1000, Math.round((w.to?.[1] ?? 0) * 1000) / 1000],
+        door: w.door ? { at: Math.round(w.door.at * 1000) / 1000, width: Math.round(w.door.width * 1000) / 1000 } : null,
+        style: w.style ?? null,
+      })),
+      decorations: (f.decorations ?? []).map((d) => ({
+        type: d.type,
+        x: Math.round((d.x ?? 0) * 1000) / 1000,
+        z: Math.round((d.z ?? 0) * 1000) / 1000,
+        rotation: Math.round((d.rotation ?? 0) * 1000) / 1000,
+        from: d.from ? [Math.round(d.from[0] * 1000) / 1000, Math.round(d.from[1] * 1000) / 1000] : null,
+        to: d.to ? [Math.round(d.to[0] * 1000) / 1000, Math.round(d.to[1] * 1000) / 1000] : null,
+      })),
       tables: [...(f.tables ?? [])]
         .sort((a, b) => a.id - b.id)
         .map((t) => ({
@@ -506,6 +518,7 @@ export function useFloorLayout(queueId: string, plainTables: TableConfig[], shar
 
   // Snapshot objects can be recreated on every token event. Compare only layout-relevant data.
   const savedFromSnapshot = useRef<string | null>(null);
+  const preSaveSnapshot = useRef<string | null>(null);
   const lastQueueIdRef = useRef<string>(queueId);
   const layoutSnapshot = normalizeLayoutSnapshot(sharedLayout);
   const tableSnapshot = normalizeTableConfigSnapshot(plainTables);
@@ -515,10 +528,19 @@ export function useFloorLayout(queueId: string, plainTables: TableConfig[], shar
     if (lastQueueIdRef.current !== queueId) {
       lastQueueIdRef.current = queueId;
       savedFromSnapshot.current = null;
+      preSaveSnapshot.current = null;
     }
     if (isDirty) return;
     const incomingSig = `${layoutSnapshot}::${tableSnapshot}`;
-    if (savedFromSnapshot.current === incomingSig) return;
+    if (savedFromSnapshot.current === incomingSig) {
+      preSaveSnapshot.current = null;
+      return;
+    }
+    // Ignore stale pre-save props arriving before onUpdate() completes
+    if (preSaveSnapshot.current && incomingSig === preSaveSnapshot.current) {
+      return;
+    }
+    preSaveSnapshot.current = null;
 
     const currentTables = JSON.parse(tablePayload) as TableConfig[];
     const backendSaved = JSON.parse(snapshotPayload) as RestaurantLayout | null;
@@ -578,6 +600,7 @@ export function useFloorLayout(queueId: string, plainTables: TableConfig[], shar
         });
 
         try { localStorage.removeItem(`floor_layout_${queueId}`); } catch {}
+        preSaveSnapshot.current = `${layoutSnapshot}::${tableSnapshot}`;
         savedFromSnapshot.current = `${normalizeLayoutSnapshot(layoutToSave)}::${normalizeTableConfigSnapshot(flatTables)}`;
         layoutRef.current = layoutToSave;
         setLayout(layoutToSave);
@@ -586,7 +609,7 @@ export function useFloorLayout(queueId: string, plainTables: TableConfig[], shar
         setIsSaving(false);
       }
     },
-    [queueId]
+    [queueId, layoutSnapshot, tableSnapshot]
   );
 
   const updateTable = useCallback(

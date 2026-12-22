@@ -161,7 +161,17 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
         }
         const remaining = floorsSetup.filter(f => f.id !== id);
         const fallbackId = remaining[0].id;
-        setTables(prev => prev.map(t => (t.section === id ? { ...t, section: fallbackId } : t)));
+        const removedIds = new Set(tables.filter(t => t.section === id).map(t => t.id));
+        setTables(prev => prev.map(t => {
+            if (t.section === id) {
+                return { ...t, section: fallbackId, joinedWith: [], joinedGroupId: null };
+            }
+            if (Array.isArray(t.joinedWith) && t.joinedWith.some(pid => removedIds.has(pid))) {
+                const kept = t.joinedWith.filter(pid => !removedIds.has(pid));
+                return { ...t, joinedWith: kept, joinedGroupId: kept.length > 0 ? t.joinedGroupId : null };
+            }
+            return t;
+        }));
         setFloorsSetup(remaining);
         if (activeSetupFloorId === id) {
             setActiveSetupFloorId(fallbackId);
@@ -184,7 +194,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                 maxId += 1;
                 added.push({
                     id: maxId,
-                    name: `Table ${tables.length + i + 1}`,
+                    name: `Table ${maxId}`,
                     capacity: defaultCap,
                     section: floorsSetup.length > 1 && activeSetupFloorId === "all"
                         ? (floorsSetup[i % floorsSetup.length]?.id || fallbackFloor)
@@ -284,7 +294,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                 ...prev,
                 {
                     id: nextId,
-                    name: `Table ${prev.length + 1}`,
+                    name: `Table ${nextId}`,
                     capacity: defaultCap,
                     section: targetFloorId,
                     shape: defaultCap <= 2 ? "round" : defaultCap >= 6 ? "booth" : "square",
@@ -334,9 +344,10 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
             if (isDineQueue) {
                 const formattedTables = tables.map((t, idx) => ({
                     ...t,
-                    name: t.name.trim() || `Table ${idx + 1}`,
+                    name: t.name.trim() || `Table ${t.id || idx + 1}`,
                     capacity: Math.min(50, Math.max(1, Number(t.capacity) || 4)),
                     section: t.section || floorsSetup[0]?.id || "ground",
+                    shape: t.shape === "banquet" ? "square" : t.shape,
                 }));
                 payload.table_config = formattedTables;
                 payload.service_lines = formattedTables.length;
@@ -627,6 +638,8 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                                                     e.preventDefault();
                                                     addFloorSetup();
                                                 } else if (e.key === "Escape") {
+                                                    e.preventDefault();
+                                                    e.stopPropagation();
                                                     setIsAddingFloor(false);
                                                     setNewFloorInputName("");
                                                 }

@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { FloorLayout, FloorTable } from "./hooks/useFloorLayout";
 import { TableOccupancy } from "./hooks/use3DTableState";
 import { resolveFloorFullName } from "./floorLabels";
-import { getPreJoinedGroups } from "./tableNeighbors";
+import { getPreJoinedGroups, type JoinedTableGroup } from "./tableNeighbors";
 import {
   resolveFloorJoinedClusters,
   getJoinedChairSlots,
@@ -74,6 +74,7 @@ const THEMES = {
 
 interface SceneProps {
   floors?: FloorLayout[];
+  preJoinedGroups?: JoinedTableGroup[];
   sectionFloorId?: string;
   recommendedTableIds: ReadonlySet<number>;
   blockedTableIds: ReadonlySet<number>;
@@ -292,12 +293,11 @@ function TableFurniture({
     return { regularMatrices: regular, extraMatrices: extra };
   }, [slots]);
 
-  const extraColor = dimmed ? "#52463a" : "#f59e0b";
   const chairParts = isBooth || isSofa
     ? []
     : [
-        { at: [0, 0.45, 0], size: [0.52, 0.14, 0.52], color, extraTone: extraColor, kind: "seat" as const },
-        { at: [0, 0.78, -0.24], size: [0.5, 0.6, 0.13], color, extraTone: extraColor, kind: "back" as const },
+        { at: [0, 0.45, 0], size: [0.52, 0.14, 0.52], color, extraTone: color, kind: "seat" as const },
+        { at: [0, 0.78, -0.24], size: [0.5, 0.6, 0.13], color, extraTone: color, kind: "back" as const },
         { at: [0, 0.22, 0], size: [0.1, 0.44, 0.1], color: "#292531", extraTone: "#292531", kind: "leg" as const },
       ];
 
@@ -565,9 +565,16 @@ const DineTable3D = React.memo(function DineTable3D({
   useFrame(({ clock, invalidate }) => {
     if (reducedMotion || dimmed || (!isSelected && !isLingering)) return;
     const wave = Math.sin(clock.elapsedTime * 3);
-    if (pin.current) pin.current.position.y = 2 + wave * 0.13;
-    if (rim.current && isLingering) rim.current.opacity = 0.55 + wave * 0.25;
-    invalidate();
+    let animated = false;
+    if (pin.current) {
+      pin.current.position.y = 2 + wave * 0.13;
+      animated = true;
+    }
+    if (rim.current && isLingering) {
+      rim.current.opacity = 0.55 + wave * 0.25;
+      animated = true;
+    }
+    if (animated) invalidate();
   });
 
   const triggerOperationalClick = useCallback((cx: number, cy: number) => {
@@ -631,9 +638,10 @@ const DineTable3D = React.memo(function DineTable3D({
     : "#e2e8f0";
 
   // Dynamic table dimensions based on capacity, shape, and custom extensions
+  const normalizedShape: FloorTable["shape"] = table.shape === "banquet" ? "square" : table.shape;
   const { tableW, tableD, isRound } = getTableDimensions(
     table.capacity,
-    table.shape,
+    normalizedShape,
     table.width,
     table.depth
   );
@@ -1684,6 +1692,7 @@ function SceneLabel({ text, position, size, color = "#f8ddb3", flat = false, rot
 
 export default function DineFloorScene({
   floors = [],
+  preJoinedGroups: preJoinedGroupsProp,
   activeFloorId,
   sectionFloorId,
   recommendedTableIds,
@@ -1943,7 +1952,10 @@ export default function DineFloorScene({
     setIsDragging,
   ]);
 
-  const preJoinedGroups = useMemo(() => getPreJoinedGroups(displayFloors), [displayFloors]);
+  const preJoinedGroups = useMemo(
+    () => preJoinedGroupsProp ?? getPreJoinedGroups(displayFloors),
+    [preJoinedGroupsProp, displayFloors]
+  );
 
   const handleStartDrag = useCallback(
     (id: number) => {
@@ -2051,7 +2063,15 @@ export default function DineFloorScene({
 
             {floorItem.theme === "dark_modern" && <HallCarpet width={W} depth={D} />}
             {isEditorMode && <gridHelper args={[Math.min(W,D), Math.ceil(Math.min(W,D)), theme.floorLine, theme.floorLine]} position={[W/2,0.012,D/2]} />}
-            <HallWalls width={W} depth={D} name={resolveFloorFullName(floorItem.name, displayFloors, fIdx + 1)} />
+            <HallWalls
+              width={W}
+              depth={D}
+              name={resolveFloorFullName(
+                floorItem.name,
+                allFloors,
+                Math.max(1, allFloors.findIndex((f) => f.id === floorItem.id) + 1)
+              )}
+            />
             {[1.4, W - 1.4].map(x => <mesh key={x} position={[x,0.018,D/2]}>
               <boxGeometry args={[0.035,0.016,D-1]} /><meshBasicMaterial color="#d4a373" />
             </mesh>)}

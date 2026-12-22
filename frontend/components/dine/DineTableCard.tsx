@@ -42,6 +42,7 @@ export interface DineTableCardProps {
   isPaused?: boolean;
   canEditLayout?: boolean;
   groupTableIds?: number[];
+  groupCapacity?: number;
   floors?: FloorRef[];
   tableShape?: "square" | "round" | "booth" | "banquet";
   extraChairs?: number;
@@ -72,6 +73,7 @@ export default function DineTableCard({
   isPaused = false,
   canEditLayout = true,
   groupTableIds,
+  groupCapacity,
   floors = [],
   tableShape,
   extraChairs = 0,
@@ -98,8 +100,9 @@ export default function DineTableCard({
   const isOccupied = tokens.length > 0;
   const primaryToken = tokens[0] || null;
   const seatedPax = table.seatedPax !== undefined ? table.seatedPax : tokens.reduce((sum, t) => sum + getTokenPax(t), 0);
-  const spareSeats = isBenchFull ? 0 : (table.spareSeats !== undefined ? table.spareSeats : Math.max(0, table.capacity - seatedPax));
-  const effectiveTableCapacity = Math.max(table.capacity, seatedPax + spareSeats);
+  const baseCapacity = groupCapacity && groupCapacity > 0 ? groupCapacity : table.capacity;
+  const spareSeats = isBenchFull ? 0 : (table.spareSeats !== undefined ? table.spareSeats : Math.max(0, baseCapacity - seatedPax));
+  const effectiveTableCapacity = Math.max(baseCapacity, seatedPax + spareSeats);
   const isShared = tokens.length > 1;
   const isPartiallyOccupied = !isBenchFull && seatedPax > 0 && spareSeats > 0;
   const isBoothTable = (tableShape ?? table.shape) === "booth";
@@ -246,7 +249,7 @@ export default function DineTableCard({
                 title={isBoothTable ? `${extraChairs} flex guest(s) on booth bench` : `${extraChairs} extra chair(s) added`}
                 className="inline-flex items-center gap-0.5 text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-amber-100/90 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 shrink-0"
               >
-                {table.capacity}+{extraChairs}p
+                {baseCapacity}+{extraChairs}p
               </span>
             )}
             {isOccupied && isBenchFull && (

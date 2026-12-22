@@ -1103,6 +1103,8 @@ export default function QueuesPage({ params }: PageProps) {
                                                                     e.preventDefault();
                                                                     addFloorSetup();
                                                                 } else if (e.key === "Escape") {
+                                                                    e.preventDefault();
+                                                                    e.stopPropagation();
                                                                     setIsAddingFloor(false);
                                                                 }
                                                             }}

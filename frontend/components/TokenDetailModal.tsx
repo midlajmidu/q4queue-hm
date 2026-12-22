@@ -2,9 +2,10 @@
 
 import React, { useState, useEffect } from "react";
 import ModalPortal from "@/components/ui/ModalPortal";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { useBranchTimezone } from "@/context/BranchTimezoneContext";
 import { fmtTime, fmtDateTime } from "@/lib/tzformat";
+import { formatDisplayPhone } from "@/components/dine/floorLabels";
 
 export interface TokenDetailData {
     id?: string;
@@ -22,6 +23,8 @@ export interface TokenDetailData {
     queue_name?: string;
     removed_by?: string | null;
     assigned_line?: number | null;
+    shared_lines?: number[];
+    completed_lines?: number[];
     called_via_invite?: boolean;
     served_by_staff_name?: string | null;
     completed_by_staff_name?: string | null;
@@ -43,6 +46,7 @@ interface TokenDetailModalProps {
     onRemove?: () => void;
     onUndo?: () => void;
     isDineMode?: boolean;
+    readOnly?: boolean;
     tables?: Array<{ id: number; name: string }>;
     onUpdatePaymentStatus?: (tokenId: string, nextStatus: "pending" | "unpaid" | "paid") => void | Promise<void>;
 }
@@ -147,25 +151,31 @@ export default function TokenDetailModal({
     onRemove,
     onUndo,
     isDineMode,
+    readOnly = false,
     tables,
     onUpdatePaymentStatus,
 }: TokenDetailModalProps) {
     const [fullToken, setFullToken] = useState<TokenDetailData | null>(token);
     const [nowMs, setNowMs] = useState<number>(() => Date.now());
     const [isUpdatingPayment, setIsUpdatingPayment] = useState(false);
+    const [paymentError, setPaymentError] = useState<string | null>(null);
     const tz = useBranchTimezone();
 
     const handleTogglePayment = async (newStatus: "pending" | "unpaid" | "paid") => {
-        if (!fullToken?.id || isUpdatingPayment) return;
+        const targetId = fullToken?.id;
+        if (!targetId || readOnly || isUpdatingPayment) return;
+        setPaymentError(null);
         setIsUpdatingPayment(true);
         try {
             if (onUpdatePaymentStatus) {
-                await onUpdatePaymentStatus(fullToken.id, newStatus);
+                await onUpdatePaymentStatus(targetId, newStatus);
             } else {
-                await api.updatePaymentStatus(fullToken.id, newStatus);
+                await api.updatePaymentStatus(targetId, newStatus);
             }
-            setFullToken((prev) => (prev ? { ...prev, payment_status: newStatus } : null));
-        } catch (err: any) {
+            setFullToken((prev) => (prev && prev.id === targetId ? { ...prev, payment_status: newStatus } : prev));
+        } catch (err: unknown) {
+            const detail = err instanceof ApiError ? err.detail : (err instanceof Error ? err.message : "Failed to update payment status");
+            setPaymentError(detail);
             console.error("Failed to update payment status:", err);
         } finally {
             setIsUpdatingPayment(false);
@@ -174,8 +184,18 @@ export default function TokenDetailModal({
 
     useEffect(() => {
         setFullToken(token);
+        setPaymentError(null);
         setNowMs(Date.now());
     }, [token]);
+
+    useEffect(() => {
+        if (!fullToken) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") onClose();
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [fullToken, onClose]);
 
     useEffect(() => {
         const s = fullToken?.status?.toLowerCase();
@@ -213,6 +233,26 @@ export default function TokenDetailModal({
     const appointmentTime = fullToken.appointment_time || fullToken.custom_data?.appointment_time;
     const appointmentDate = fullToken.appointment_date || fullToken.custom_data?.appointment_date;
     const appointmentRef = fullToken.appointment_booking_ref || fullToken.custom_data?.booking_reference || fullToken.custom_data?.appointment_booking_ref;
+    const displayPhone = formatDisplayPhone(fullToken.customer_phone);
+    const resolvedPax = (() => {
+        if (fullToken.pax_count && Number.isFinite(fullToken.pax_count) && fullToken.pax_count > 0) {
+            return Math.floor(fullToken.pax_count);
+        }
+        const cd = fullToken.custom_data;
+        if (cd && typeof cd === "object") {
+            for (const val of [cd.pax, cd.pax_count, cd.no_of_pax, cd.number_of_pax, cd.group_size, cd.party_size, cd.guests]) {
+                if (val !== undefined && val !== null) {
+                    const parsed = parseInt(String(val), 10);
+                    if (!isNaN(parsed) && parsed > 0) return parsed;
+                }
+            }
+        }
+        return 1;
+    })();
+    const showPaymentControls =
+        (isDineMode && (normalizedStatus === "serving" || normalizedStatus === "done")) ||
+        fullToken.payment_status === "unpaid" ||
+        fullToken.payment_status === "paid";
 
     // Close on backdrop click
     const handleBackdrop = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -269,7 +309,7 @@ export default function TokenDetailModal({
                         </div>
                         <div className="min-w-0">
                             <p className="text-base font-bold text-gray-900 dark:text-white truncate">{fullToken.customer_name || "—"}</p>
-                            <p className="text-sm text-gray-500 dark:text-slate-400">{fullToken.customer_phone || "—"}</p>
+                            <p className="text-sm text-gray-500 dark:text-slate-400">{displayPhone || "No phone"}</p>
                         </div>
                         <span className={`ml-auto px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider flex-shrink-0 ${ENTRY_STYLES[entryType] || ENTRY_STYLES.manual}`}>
                             {entryType.toUpperCase()}
@@ -307,8 +347,8 @@ export default function TokenDetailModal({
                         </div>
                     )}
 
-                    {/* Payment Status Segmented Control (Dine Mode or when payment_status is present) */}
-                    {(isDineMode || fullToken.payment_status) && (
+                    {/* Payment Status Segmented Control (only for seated/completed Dine tokens or billed tokens) */}
+                    {showPaymentControls && (
                         <div className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                             <div className="flex items-center gap-2">
                                 <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
@@ -329,49 +369,92 @@ export default function TokenDetailModal({
 
                             {/* Quick Toggle Buttons */}
                             <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-200 dark:border-slate-800 shrink-0">
-                                <button
-                                    type="button"
-                                    onClick={() => handleTogglePayment("pending")}
-                                    disabled={isUpdatingPayment}
-                                    className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all cursor-pointer ${
-                                        (!fullToken.payment_status || fullToken.payment_status === "pending")
-                                            ? "bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 shadow-xs"
-                                            : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                                    }`}
-                                >
-                                    Pending
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => handleTogglePayment("unpaid")}
-                                    disabled={isUpdatingPayment}
-                                    className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all cursor-pointer ${
-                                        fullToken.payment_status === "unpaid"
-                                            ? "bg-amber-500 text-white shadow-xs"
-                                            : "text-slate-500 hover:text-amber-600"
-                                    }`}
-                                >
-                                    Unpaid
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => handleTogglePayment("paid")}
-                                    disabled={isUpdatingPayment}
-                                    className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all cursor-pointer ${
-                                        fullToken.payment_status === "paid"
-                                            ? "bg-emerald-600 text-white shadow-xs"
-                                            : "text-slate-500 hover:text-emerald-600"
-                                    }`}
-                                >
-                                    Paid
-                                </button>
+                                {(() => {
+                                    const canEditPayment = !readOnly && Boolean(fullToken.id) && (normalizedStatus === "serving" || normalizedStatus === "done");
+                                    const curPay = fullToken.payment_status || "pending";
+                                    if (isDineMode) {
+                                        return curPay === "pending" ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleTogglePayment("unpaid")}
+                                                disabled={!canEditPayment || isUpdatingPayment}
+                                                className="px-2.5 py-1 rounded text-[11px] font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                                            >
+                                                Give Bill
+                                            </button>
+                                        ) : curPay === "unpaid" ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleTogglePayment("paid")}
+                                                disabled={!canEditPayment || isUpdatingPayment}
+                                                className="px-2.5 py-1 rounded text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                                            >
+                                                Mark Paid
+                                            </button>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleTogglePayment("unpaid")}
+                                                disabled={!canEditPayment || isUpdatingPayment}
+                                                className="px-2.5 py-1 rounded text-[11px] font-bold bg-amber-500 hover:bg-amber-600 text-white shadow-xs transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                                            >
+                                                Undo Paid
+                                            </button>
+                                        );
+                                    }
+                                    return (
+                                        <>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleTogglePayment("pending")}
+                                                disabled={!canEditPayment || isUpdatingPayment}
+                                                className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                                                    curPay === "pending"
+                                                        ? "bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 shadow-xs"
+                                                        : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                                                }`}
+                                            >
+                                                Pending
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleTogglePayment("unpaid")}
+                                                disabled={!canEditPayment || isUpdatingPayment}
+                                                className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                                                    curPay === "unpaid"
+                                                        ? "bg-amber-500 text-white shadow-xs"
+                                                        : "text-slate-500 hover:text-amber-600"
+                                                }`}
+                                            >
+                                                Unpaid
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleTogglePayment("paid")}
+                                                disabled={!canEditPayment || isUpdatingPayment}
+                                                className={`px-2.5 py-1 rounded text-[11px] font-bold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                                                    curPay === "paid"
+                                                        ? "bg-emerald-600 text-white shadow-xs"
+                                                        : "text-slate-500 hover:text-emerald-600"
+                                                }`}
+                                            >
+                                                Paid
+                                            </button>
+                                        </>
+                                    );
+                                })()}
                             </div>
                         </div>
+                    )}
+                    {paymentError && (
+                        <p role="alert" className="-mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
+                            {paymentError}
+                        </p>
                     )}
 
                     {/* Detail grid */}
                     <div className="grid grid-cols-2 gap-3">
-                        <DetailItem label="Phone Number" value={fullToken.customer_phone || "Not Provided"} />
+                        <DetailItem label="Phone Number" value={displayPhone || "Not Provided"} />
                         {appointmentTime && (
                             <DetailItem label="Appointment Slot" value={appointmentTime} highlight="purple" />
                         )}
@@ -381,25 +464,38 @@ export default function TokenDetailModal({
                         {appointmentRef && (
                             <DetailItem label="Booking Reference" value={appointmentRef} highlight="purple" />
                         )}
-                        {(fullToken.pax_count && fullToken.pax_count > 1) && (
-                            <DetailItem label="Number of Pax" value={String(fullToken.pax_count)} highlight="emerald" />
+                        {(isDineMode || resolvedPax > 1) && (
+                            <DetailItem label="Number of Pax" value={String(resolvedPax)} highlight="emerald" />
                         )}
-                        {fullToken.assigned_line != null && (
-                            <DetailItem
-                                label={isDineMode ? "Table" : "Lane Number"}
-                                value={(() => {
-                                    if (!isDineMode) return String(fullToken.assigned_line);
-                                    if (fullToken.custom_data?.table_name) return String(fullToken.custom_data.table_name);
-                                    const tbl = Array.isArray(tables) ? tables.find(t => String(t.id) === String(fullToken.assigned_line)) : undefined;
-                                    if (tbl && tbl.name != null) {
-                                        const strName = String(tbl.name).trim();
-                                        return /^\d+$/.test(strName) ? `Table ${strName}` : strName;
-                                    }
-                                    return `Table ${fullToken.assigned_line}`;
-                                })()}
-                                highlight="emerald"
-                            />
-                        )}
+                        {(fullToken.assigned_line != null || (fullToken.shared_lines?.length ?? 0) > 0) && (() => {
+                            const completed = new Set(fullToken.completed_lines ?? []);
+                            const rawIds = [fullToken.assigned_line, ...(fullToken.shared_lines ?? [])].filter(
+                                (id): id is number => id != null
+                            );
+                            const uniqueIds = Array.from(new Set(rawIds));
+                            const activeIds = normalizedStatus === "serving"
+                                ? uniqueIds.filter((id) => !completed.has(id))
+                                : uniqueIds;
+                            const displayIds = activeIds.length > 0 ? activeIds : uniqueIds;
+                            const formatSingleTable = (lineId: number) => {
+                                const tbl = Array.isArray(tables) ? tables.find(t => String(t.id) === String(lineId)) : undefined;
+                                if (tbl && tbl.name != null) {
+                                    const strName = String(tbl.name).trim();
+                                    return /^\d+$/.test(strName) ? `Table ${strName}` : strName;
+                                }
+                                return fullToken.custom_data?.table_name ? String(fullToken.custom_data.table_name) : `Table ${lineId}`;
+                            };
+                            const valueStr = !isDineMode
+                                ? String(fullToken.assigned_line ?? displayIds[0])
+                                : displayIds.map(formatSingleTable).join(" + ");
+                            return (
+                                <DetailItem
+                                    label={isDineMode ? (displayIds.length > 1 ? "Tables" : "Table") : "Lane Number"}
+                                    value={valueStr}
+                                    highlight="emerald"
+                                />
+                            );
+                        })()}
 
                         <DetailItem label="Entry Type" value={entryType.charAt(0).toUpperCase() + entryType.slice(1)} />
                         {fullToken.status?.toLowerCase() !== "waiting" && fullToken.called_via_invite !== undefined && (
@@ -596,7 +692,7 @@ function DetailItem({
     return (
         <div className="bg-gray-50 dark:bg-slate-800/60 rounded-xl px-3 py-2.5">
             <p className="text-[10px] font-bold uppercase tracking-widest text-gray-400 dark:text-slate-400 mb-0.5">{label}</p>
-            <p className={`text-sm ${valCls} truncate`}>{value}</p>
+            <p className={`text-sm ${valCls} truncate`} title={value}>{value}</p>
         </div>
     );
 }

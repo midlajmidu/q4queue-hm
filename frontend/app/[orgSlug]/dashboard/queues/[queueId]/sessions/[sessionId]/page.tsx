@@ -29,6 +29,48 @@ import { useBranchTimezone } from "@/context/BranchTimezoneContext";
 import { useBranch } from "@/context/BranchContext";
 import { fmtTime, fmtDateTime, nowInTz, localTodayStr } from "@/lib/tzformat";
 import QueueTokenSettings from "@/components/organization-admin/queue/QueueTokenSettings";
+import { formatDisplayPhone } from "@/components/dine/floorLabels";
+import { getWaitingTokenPax } from "@/components/dine/hooks/useSmartSeatingMatcher";
+
+function formatDineTablesLabel(
+    assignedLine: number | null | undefined,
+    sharedLines: number[] | null | undefined,
+    completedLines: number[] | null | undefined,
+    status: string | undefined,
+    tables?: TableConfig[],
+    short = false,
+    fallbackTableName?: string | null
+): string | null {
+    const rawIds = [assignedLine, ...(Array.isArray(sharedLines) ? sharedLines : [])].filter(
+        (id): id is number => id !== null && id !== undefined
+    );
+    const uniqueIds = Array.from(new Set(rawIds));
+    if (uniqueIds.length === 0) return null;
+
+    const completed = new Set(Array.isArray(completedLines) ? completedLines : []);
+    const activeIds = status === "serving" ? uniqueIds.filter((id) => !completed.has(id)) : uniqueIds;
+    const displayIds = activeIds.length > 0 ? activeIds : uniqueIds;
+
+    const formatOne = (id: number) => {
+        const tbl = Array.isArray(tables) ? tables.find((x) => String(x.id) === String(id)) : undefined;
+        if (tbl && tbl.name != null) {
+            const strName = String(tbl.name).trim();
+            if (short) {
+                return strName.replace(/^table\s+/i, "T");
+            }
+            return /^\d+$/.test(strName) ? `Table ${strName}` : strName;
+        }
+        return short ? `T${id}` : `Table ${id}`;
+    };
+
+    if (displayIds.length > 1) {
+        return displayIds.map(formatOne).join(" + ");
+    }
+    if (!short && fallbackTableName) {
+        return String(fallbackTableName);
+    }
+    return formatOne(displayIds[0]);
+}
 
 const formatTime12 = (time24?: string | null) => {
     if (!time24) return "";
@@ -754,6 +796,8 @@ export default function QueueDetailPage({ params }: PageProps) {
     const router = useRouter();
 
     const [activeListTab, setActiveListTab] = useState<"recent" | "waiting" | "skipped" | "deleted">("waiting");
+    const [pendingDineSelectToken, setPendingDineSelectToken] = useState<WaitingToken | null>(null);
+    const clearPendingDineSelectToken = useCallback(() => setPendingDineSelectToken(null), []);
 
     const effectiveWaitingTokens = React.useMemo(() => {
         if (isTodaySession) return state?.waiting_tokens || [];
@@ -771,7 +815,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                 completed_at: t.completed_at,
                 assigned_line: t.assigned_line,
                 called_via_invite: t.called_via_invite,
-                pax_count: t.pax_count || 1,
+                pax_count: getWaitingTokenPax(t as any),
                 entry_type: t.entry_type,
                 custom_data: (t as any).custom_data || null,
                 appointment_time: (t as any).appointment_time || (t as any).custom_data?.appointment_time || null,
@@ -795,9 +839,10 @@ export default function QueueDetailPage({ params }: PageProps) {
                 served_at: t.served_at,
                 completed_at: t.completed_at,
                 skipped_at: t.skipped_at,
+                recalled_at: (t as any).recalled_at ?? null,
                 assigned_line: t.assigned_line,
                 called_via_invite: t.called_via_invite,
-                pax_count: t.pax_count || 1,
+                pax_count: getWaitingTokenPax(t as any),
                 entry_type: t.entry_type,
                 custom_data: (t as any).custom_data || null,
                 appointment_time: (t as any).appointment_time || (t as any).custom_data?.appointment_time || null,
@@ -821,9 +866,10 @@ export default function QueueDetailPage({ params }: PageProps) {
                 served_at: t.served_at,
                 completed_at: t.completed_at,
                 deleted_at: t.deleted_at,
+                removed_by: (t as any).removed_by ?? null,
                 assigned_line: t.assigned_line,
                 called_via_invite: t.called_via_invite,
-                pax_count: t.pax_count || 1,
+                pax_count: getWaitingTokenPax(t as any),
                 entry_type: t.entry_type,
                 custom_data: (t as any).custom_data || null,
                 appointment_time: (t as any).appointment_time || (t as any).custom_data?.appointment_time || null,
@@ -833,7 +879,33 @@ export default function QueueDetailPage({ params }: PageProps) {
     }, [isTodaySession, state?.deleted_tokens, staticSessionTokens]);
 
     const effectiveRecentTokens = React.useMemo(() => {
-        if (isTodaySession) return state?.recent_tokens || [];
+        if (isTodaySession) {
+            const recent = [...(state?.recent_tokens || [])];
+            const seenIds = new Set(recent.map((t) => t.id).filter(Boolean));
+            const seenNums = new Set(recent.map((t) => t.token_number));
+            for (const s of (state?.all_serving_tokens ?? []) as ServingToken[]) {
+                if ((s.id && seenIds.has(s.id)) || seenNums.has(s.token_number)) continue;
+                recent.push({
+                    id: s.id,
+                    token_number: s.token_number,
+                    status: "serving",
+                    created_at: s.served_at || null,
+                    served_at: s.served_at || null,
+                    completed_at: null,
+                    customer_name: s.customer_name || "Guest",
+                    customer_age: s.customer_age ?? null,
+                    customer_phone: s.customer_phone || "",
+                    pax_count: getWaitingTokenPax(s as any),
+                    assigned_line: s.assigned_line,
+                    shared_lines: s.shared_lines ?? [],
+                    completed_lines: s.completed_lines ?? [],
+                    payment_status: s.payment_status ?? "pending",
+                    called_via_invite: s.called_via_invite,
+                    entry_type: s.entry_type,
+                });
+            }
+            return recent;
+        }
         return staticSessionTokens
             .filter(t => t.status === "serving" || t.status === "done" || t.status === "skipped" || t.status === "deleted")
             .map(t => ({
@@ -847,15 +919,49 @@ export default function QueueDetailPage({ params }: PageProps) {
                 served_at: t.served_at,
                 completed_at: t.completed_at,
                 assigned_line: t.assigned_line,
+                shared_lines: (t as any).shared_lines ?? [],
+                completed_lines: (t as any).completed_lines ?? [],
+                payment_status: (t as any).payment_status ?? "pending",
                 called_via_invite: t.called_via_invite,
-                pax_count: t.pax_count || 1,
+                pax_count: getWaitingTokenPax(t as any),
                 entry_type: t.entry_type,
                 custom_data: (t as any).custom_data || null,
                 appointment_time: (t as any).appointment_time || (t as any).custom_data?.appointment_time || null,
                 appointment_date: (t as any).appointment_date || (t as any).custom_data?.appointment_date || null,
                 appointment_booking_ref: (t as any).appointment_booking_ref || (t as any).custom_data?.booking_reference || (t as any).custom_data?.appointment_booking_ref || null,
             }));
-    }, [isTodaySession, state?.recent_tokens, staticSessionTokens]);
+    }, [isTodaySession, state?.recent_tokens, state?.all_serving_tokens, staticSessionTokens]);
+
+    const servingTokenById = React.useMemo(() => {
+        const map = new Map<string, ServingToken>();
+        for (const s of (state?.all_serving_tokens ?? []) as ServingToken[]) {
+            if (s.id) map.set(s.id, s);
+        }
+        return map;
+    }, [state?.all_serving_tokens]);
+
+    const servingTokenByNumber = React.useMemo(() => {
+        const map = new Map<number, ServingToken>();
+        for (const s of (state?.all_serving_tokens ?? []) as ServingToken[]) {
+            map.set(s.token_number, s);
+        }
+        return map;
+    }, [state?.all_serving_tokens]);
+
+    const enrichRecentToken = React.useCallback((t: RecentToken): RecentToken => {
+        if (t.status !== "serving") return t;
+        const live = (t.id ? servingTokenById.get(t.id) : undefined) ?? servingTokenByNumber.get(t.token_number);
+        if (!live) return t;
+        return {
+            ...t,
+            id: t.id || live.id,
+            assigned_line: live.assigned_line ?? t.assigned_line,
+            shared_lines: live.shared_lines ?? t.shared_lines ?? [],
+            completed_lines: live.completed_lines ?? t.completed_lines ?? [],
+            payment_status: live.payment_status ?? t.payment_status ?? "pending",
+            pax_count: live.pax_count || t.pax_count,
+        };
+    }, [servingTokenById, servingTokenByNumber]);
 
     const dineTables: TableConfig[] = React.useMemo(() => {
         if (Array.isArray(state?.table_config) && (state.table_config.length > 0 || state.floor_layout)) {
@@ -873,14 +979,24 @@ export default function QueueDetailPage({ params }: PageProps) {
         }));
     }, [state?.table_config, initialQueue?.table_config, state?.floor_layout, initialQueue?.floor_layout, initialQueue?.service_lines, state?.service_lines]);
 
+    const matchesTokenSearch = useCallback((t: { token_number: number; customer_name?: string | null; customer_phone?: string | null }, rawQuery: string) => {
+        const q = rawQuery.trim().toLowerCase().replace(/^#/, "");
+        if (!q) return true;
+        const pfx = (state?.prefix || initialQueue?.prefix || "").toLowerCase();
+        const tokenLabel = `${pfx}${t.token_number}`;
+        const displayPhone = (formatDisplayPhone(t.customer_phone) || "").toLowerCase();
+        return (
+            tokenLabel.includes(q) ||
+            String(t.token_number).includes(q) ||
+            (t.customer_name || "").toLowerCase().includes(q) ||
+            displayPhone.includes(q)
+        );
+    }, [state?.prefix, initialQueue?.prefix]);
+
     const filteredWaiting = React.useMemo(() => {
         if (!effectiveWaitingTokens) return [];
         const filtered = waitingSearch
-            ? effectiveWaitingTokens.filter(t =>
-                String(t.token_number).includes(waitingSearch) ||
-                t.customer_name?.toLowerCase().includes(waitingSearch.toLowerCase()) ||
-                t.customer_phone?.includes(waitingSearch)
-            )
+            ? effectiveWaitingTokens.filter(t => matchesTokenSearch(t, waitingSearch))
             : effectiveWaitingTokens;
         return [...filtered].sort((a, b) => {
             const timeA = new Date(a.created_at || 0).getTime();
@@ -888,7 +1004,7 @@ export default function QueueDetailPage({ params }: PageProps) {
             if (timeA !== timeB) return timeA - timeB;
             return (a.token_number ?? 0) - (b.token_number ?? 0);
         });
-    }, [effectiveWaitingTokens, waitingSearch]);
+    }, [effectiveWaitingTokens, waitingSearch, matchesTokenSearch]);
 
     const paginatedWaiting = React.useMemo(() => {
         const start = (waitingPage - 1) * PAGE_SIZE;
@@ -898,14 +1014,10 @@ export default function QueueDetailPage({ params }: PageProps) {
     const filteredSkipped = React.useMemo(() => {
         if (!effectiveSkippedTokens) return [];
         const filtered = waitingSearch
-            ? effectiveSkippedTokens.filter(t =>
-                String(t.token_number).includes(waitingSearch) ||
-                (t.customer_name || "").toLowerCase().includes(waitingSearch.toLowerCase()) ||
-                (t.customer_phone || "").includes(waitingSearch)
-            )
+            ? effectiveSkippedTokens.filter(t => matchesTokenSearch(t, waitingSearch))
             : effectiveSkippedTokens;
-        return [...filtered].sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
-    }, [effectiveSkippedTokens, waitingSearch]);
+        return [...filtered].sort((a, b) => new Date(b.skipped_at || b.created_at || 0).getTime() - new Date(a.skipped_at || a.created_at || 0).getTime());
+    }, [effectiveSkippedTokens, waitingSearch, matchesTokenSearch]);
 
     const paginatedSkipped = React.useMemo(() => {
         const start = (waitingPage - 1) * PAGE_SIZE;
@@ -915,14 +1027,10 @@ export default function QueueDetailPage({ params }: PageProps) {
     const filteredDeleted = React.useMemo(() => {
         if (!effectiveDeletedTokens) return [];
         const filtered = waitingSearch
-            ? effectiveDeletedTokens.filter(t =>
-                String(t.token_number).includes(waitingSearch) ||
-                (t.customer_name || "").toLowerCase().includes(waitingSearch.toLowerCase()) ||
-                (t.customer_phone || "").includes(waitingSearch)
-            )
+            ? effectiveDeletedTokens.filter(t => matchesTokenSearch(t, waitingSearch))
             : effectiveDeletedTokens;
-        return [...filtered].sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
-    }, [effectiveDeletedTokens, waitingSearch]);
+        return [...filtered].sort((a, b) => new Date(b.deleted_at || b.created_at || 0).getTime() - new Date(a.deleted_at || a.created_at || 0).getTime());
+    }, [effectiveDeletedTokens, waitingSearch, matchesTokenSearch]);
 
     const paginatedDeleted = React.useMemo(() => {
         const start = (waitingPage - 1) * PAGE_SIZE;
@@ -932,11 +1040,7 @@ export default function QueueDetailPage({ params }: PageProps) {
     const filteredRecent = React.useMemo(() => {
         if (!effectiveRecentTokens) return [];
         const filtered = recentSearch
-            ? effectiveRecentTokens.filter(t =>
-                String(t.token_number).includes(recentSearch) ||
-                t.customer_name?.toLowerCase().includes(recentSearch.toLowerCase()) ||
-                t.customer_phone?.includes(recentSearch)
-            )
+            ? effectiveRecentTokens.filter(t => matchesTokenSearch(t, recentSearch))
             : [...effectiveRecentTokens];
 
         // Sort by most recently served (or completed/created) to show latest activity at the top
@@ -945,7 +1049,7 @@ export default function QueueDetailPage({ params }: PageProps) {
             const timeB = new Date(b.served_at || b.completed_at || b.created_at || 0).getTime();
             return timeB - timeA;
         });
-    }, [effectiveRecentTokens, recentSearch]);
+    }, [effectiveRecentTokens, recentSearch, matchesTokenSearch]);
 
     const paginatedRecent = React.useMemo(() => {
         const start = (recentPage - 1) * RECENT_PAGE_SIZE;
@@ -1514,7 +1618,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                 return;
             }
             // Find best matching table where capacity >= pax
-            const partyPax = token.pax_count || 1;
+            const partyPax = getWaitingTokenPax(token);
             const match = vacantTables.find(t => t.capacity >= partyPax) || vacantTables[0];
             targetTableId = match.id;
         }
@@ -1573,14 +1677,41 @@ export default function QueueDetailPage({ params }: PageProps) {
         executeInviteWithNumber(num, undefined);
     }, [inviteNumber, state?.service_lines, state?.waiting_tokens, executeInviteWithNumber, toast]);
 
-    const handleRecallFlow = useCallback((tokenNum: number) => {
+    const handleOpenDineTablePicker = useCallback((token: WaitingToken) => {
+        setSelectedToken(null);
+        setPendingDineSelectToken(token);
+        scrollContentToTop();
+        setActiveSection("queues");
+    }, [scrollContentToTop]);
+
+    const handleRecallFlow = useCallback((tokenNum: number, explicitToken?: WaitingToken) => {
+        if (isDineMode) {
+            const matched =
+                explicitToken ??
+                effectiveSkippedTokens.find((t) => t.token_number === tokenNum) ??
+                effectiveWaitingTokens.find((t) => t.token_number === tokenNum);
+            const fallback: WaitingToken = matched ?? {
+                id: "",
+                token_number: tokenNum,
+                status: "skipped",
+                created_at: null,
+                served_at: null,
+                completed_at: null,
+                customer_name: "Guest",
+                customer_age: null,
+                customer_phone: "",
+                pax_count: 1,
+            };
+            handleOpenDineTablePicker(fallback);
+            return;
+        }
         setInviteNumber(tokenNum.toString());
         if ((state?.service_lines || 0) > 0) {
             setShowInviteLineModal(true);
         } else {
             executeInviteWithNumber(tokenNum, undefined);
         }
-    }, [state?.service_lines, executeInviteWithNumber]);
+    }, [isDineMode, effectiveSkippedTokens, effectiveWaitingTokens, handleOpenDineTablePicker, state?.service_lines, executeInviteWithNumber]);
 
     const handleRemoveByNumber = useCallback((e: React.FormEvent) => {
         e.preventDefault();
@@ -1601,6 +1732,7 @@ export default function QueueDetailPage({ params }: PageProps) {
         try {
             await api.removeToken(tokenToRemove.id);
             toast(`Token ${state?.prefix || ""}${tokenToRemove.number} removed`, "success");
+            refresh();
         } catch (err: unknown) {
             if (err instanceof ApiError) toast(err.detail, "error");
             else toast("Failed to remove token", "error");
@@ -1629,13 +1761,26 @@ export default function QueueDetailPage({ params }: PageProps) {
 
     useEffect(() => {
         function onKeyDown(e: KeyboardEvent) {
-            const target = e.target as HTMLElement;
-            if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable) return;
-            if (e.key === "Enter" && !isDisabled && !isPaused) { e.preventDefault(); handleNext(); }
+            if (e.key !== "Enter") return;
+            if (activeSection !== "queues" || isDineMode || isZoneMode || (state?.service_lines ?? 0) > 0) return;
+            if (!canManageQueue || isReadOnly || !isTodaySession || !isActive || isDisabled || isPaused) return;
+            if (document.querySelector("dialog[open], [role='dialog']")) return;
+            const target = e.target as HTMLElement | null;
+            if (!target) return;
+            if (
+                target.tagName === "INPUT" ||
+                target.tagName === "TEXTAREA" ||
+                target.tagName === "BUTTON" ||
+                target.tagName === "SELECT" ||
+                target.tagName === "A" ||
+                target.isContentEditable
+            ) return;
+            e.preventDefault();
+            handleNext();
         }
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, [isDisabled, isPaused, handleNext]);
+    }, [activeSection, isDineMode, isZoneMode, state?.service_lines, canManageQueue, isReadOnly, isTodaySession, isActive, isDisabled, isPaused, handleNext]);
 
     useEffect(() => { return () => { if (errorTimerRef.current) clearTimeout(errorTimerRef.current); }; }, []);
 
@@ -2061,13 +2206,15 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                         allServingTokens={(state?.all_serving_tokens ?? []) as ServingToken[]}
                                                         prefix={state?.prefix ?? initialQueue?.prefix ?? ""}
                                                         onUpdate={refresh}
-                                                        isPaused={(state?.is_paused ?? initialQueue?.is_paused) === true}
+                                                        isPaused={isPaused}
                                                         isReadOnly={!canManageQueue || !isTodaySession || !isActive || state?.is_past_session === true || (!!state?.session_id && state.session_id !== sessionId)}
                                                         waitingTokens={effectiveWaitingTokens}
                                                         branchSlug={orgSlug ?? ""}
                                                         skippedTokens={effectiveSkippedTokens}
                                                         removedTokens={effectiveDeletedTokens}
                                                         onRecall={handleRecallFlow}
+                                                        pendingSelectToken={pendingDineSelectToken}
+                                                        onPendingSelectTokenHandled={clearPendingDineSelectToken}
                                                         sharedLayout={state?.floor_layout !== undefined ? state.floor_layout : initialQueue?.floor_layout}
                                                         canEditLayout={canConfigureQueue && isTodaySession && isActive && state?.is_past_session !== true && (!state?.session_id || state.session_id === sessionId)}
                                                     />
@@ -3058,9 +3205,13 @@ export default function QueueDetailPage({ params }: PageProps) {
                                         <button className="md:hidden mt-0.5 p-1.5 -ml-1 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors flex-shrink-0" onClick={() => setMobileMenuOpen(true)} aria-label="Open menu">
                                             <Menu size={22} />
                                         </button>
-                                        <h2 className="text-xl md:text-2xl font-bold break-words text-gray-900 dark:text-white">Queue Lists</h2>
+                                        <h2 className="text-xl md:text-2xl font-bold break-words text-gray-900 dark:text-white">{isDineMode ? "Guest Waitlist" : "Queue Lists"}</h2>
                                     </div>
-                                    <p className="text-[13px] text-slate-500 md:ml-0 ml-8">Monitor and manage all your queue activities in real time.</p>
+                                    <p className="text-[13px] text-slate-500 md:ml-0 ml-8">
+                                        {isDineMode
+                                            ? "Live waitlist, skipped, removed, and seated guests synced with 2D View and 3D Map."
+                                            : "Monitor and manage all your queue activities in real time."}
+                                    </p>
                                 </div>
 
                                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 w-full mb-4">
@@ -3130,8 +3281,8 @@ export default function QueueDetailPage({ params }: PageProps) {
                                         className="hidden md:grid gap-3 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-white/10 px-4 py-2.5 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest"
                                         style={{
                                             gridTemplateColumns: (((state?.service_lines ?? initialQueue?.service_lines ?? 0) > 0) || (isDineMode && dineTables.length > 0))
-                                                ? (activeListTab === "waiting" ? '80px 110px 130px 70px 1fr 120px 80px' : '80px 110px 130px 70px 120px 1fr 120px 80px')
-                                                : (activeListTab === "waiting" ? '80px 110px 130px 1fr 120px 80px' : '80px 110px 130px 120px 1fr 120px 80px')
+                                                ? (activeListTab === "waiting" ? '80px 110px 115px minmax(105px, 150px) 1fr 110px minmax(140px, auto)' : '80px 110px 115px minmax(105px, 150px) 115px 1fr 110px minmax(110px, auto)')
+                                                : (activeListTab === "waiting" ? '80px 110px 115px 1fr 110px minmax(140px, auto)' : '80px 110px 115px 115px 1fr 110px minmax(110px, auto)')
                                         }}
                                     >
                                         <div>Token</div>
@@ -3146,20 +3297,23 @@ export default function QueueDetailPage({ params }: PageProps) {
 
                                     <div className="flex-1 overflow-y-auto min-h-[300px]">
                                         {activeListTab === "recent" ? (
-                                            paginatedRecent.length > 0 ? paginatedRecent.map((t: RecentToken, i: number) => (
+                                            paginatedRecent.length > 0 ? paginatedRecent.map((t: RecentToken, i: number) => {
+                                                const enriched = enrichRecentToken(t);
+                                                return (
                                                 <FullRecentTokenRow
-                                                    key={`${t.token_number}-${i}`}
-                                                    token={t}
+                                                    key={enriched.id || `recent-${enriched.token_number}-${i}`}
+                                                    token={enriched}
                                                     prefix={state?.prefix || ""}
                                                     queueName={queueName}
-                                                    isManual={t.entry_type === "manual"}
+                                                    isManual={enriched.entry_type === "manual"}
                                                     onView={setSelectedToken}
                                                     onCall={canManageQueue ? handleCall : undefined}
                                                     hasServiceLines={(state?.service_lines ?? initialQueue?.service_lines ?? 0) > 0 || (isDineMode && dineTables.length > 0)}
                                                     isDineMode={isDineMode}
                                                     tables={dineTables}
                                                 />
-                                            )) : (
+                                                );
+                                            }) : (
                                                 <div className="h-full flex flex-col items-center justify-center p-8 text-center">
                                                     <div className="w-12 h-12 bg-slate-50 dark:bg-slate-800 rounded-full flex items-center justify-center mb-3">
                                                         <svg width="24" height="24" fill="none" stroke="currentColor" className="text-slate-400" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
@@ -3173,7 +3327,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                                             (activeListTab === "waiting" ? paginatedWaiting : activeListTab === "skipped" ? paginatedSkipped : paginatedDeleted).length > 0 ? (activeListTab === "waiting" ? paginatedWaiting : activeListTab === "skipped" ? paginatedSkipped : paginatedDeleted).map((t: WaitingToken, idx: number) => {
                                                 let customTimeStr = "";
                                                 if (activeListTab === "waiting") {
-                                                    const waitMins = Math.floor((nowInTz(tz).getTime() - new Date(t.created_at || nowInTz(tz)).getTime()) / 60000);
+                                                    const waitMins = Math.max(0, Math.floor((Date.now() - new Date(t.created_at || Date.now()).getTime()) / 60000));
                                                     customTimeStr = waitMins < 1 ? "< 1 min wait" : `${waitMins} min${waitMins !== 1 ? "s" : ""} wait`;
                                                 } else if (activeListTab === "skipped") {
                                                     if (t.recalled_at && t.skipped_at && new Date(t.recalled_at) > new Date(t.skipped_at)) {
@@ -3189,7 +3343,7 @@ export default function QueueDetailPage({ params }: PageProps) {
 
                                                 return (
                                                     <FullRecentTokenRow
-                                                        key={`${t.token_number}-${idx}`}
+                                                        key={t.id || `${activeListTab}-${t.token_number}-${idx}`}
                                                         token={t}
                                                         prefix={state?.prefix || ""}
                                                         queueName={queueName}
@@ -3203,6 +3357,16 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                         showCallMethod={activeListTab !== "waiting"}
                                                         extraActions={
                                                             <>
+                                                                {isDineMode && canManageQueue && activeListTab === "waiting" && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleOpenDineTablePicker(t)}
+                                                                        disabled={isPaused || !isTodaySession || !isActive || state?.is_past_session === true || (!!state?.session_id && state.session_id !== sessionId)}
+                                                                        className="px-2.5 h-8 text-[11px] font-bold text-white bg-[#10B981] hover:bg-[#059669] rounded-md transition-colors shadow-sm disabled:opacity-50 flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                                                                    >
+                                                                        Choose Table
+                                                                    </button>
+                                                                )}
 
                                                                 {isZoneMode && canManageQueue && activeListTab === "waiting" && (
                                                                     <button
@@ -3221,23 +3385,25 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                                 )}
                                                                 {canManageQueue && activeListTab === "waiting" ? (
                                                                     <button
+                                                                        disabled={isPaused || !isTodaySession || !isActive || state?.is_past_session === true || (!!state?.session_id && state.session_id !== sessionId)}
                                                                         onClick={() => setTokenToRemove({ id: t.id, number: t.token_number })}
-                                                                        className="text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/30 w-8 h-8 flex items-center justify-center rounded-md transition-colors"
+                                                                        className="text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/30 w-8 h-8 flex items-center justify-center rounded-md transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                                                                         title="Remove Customer"
                                                                     >
                                                                         <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                                                                     </button>
                                                                 ) : canManageQueue && activeListTab === "skipped" ? (
                                                                     <button
-                                                                        onClick={() => handleRecallFlow(t.token_number)}
-                                                                        className="text-[11px] font-bold h-8 px-3 flex items-center text-indigo-600 dark:text-indigo-400 bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-500/30 rounded-md hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors shadow-sm"
+                                                                        onClick={() => handleRecallFlow(t.token_number, t)}
+                                                                        disabled={isPaused || !isTodaySession || !isActive || state?.is_past_session === true || (!!state?.session_id && state.session_id !== sessionId)}
+                                                                        className="text-[11px] font-bold h-8 px-3 flex items-center text-indigo-600 dark:text-indigo-400 bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-500/30 rounded-md hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors shadow-sm disabled:opacity-50 cursor-pointer whitespace-nowrap"
                                                                     >
                                                                         Recall
                                                                     </button>
                                                                 ) : canManageQueue && activeListTab === "deleted" ? (
                                                                     <div className="flex items-center gap-1.5">
                                                                         <span className="text-[11px] font-bold text-slate-400 h-8 px-2 flex items-center border border-transparent">
-                                                                            {t.removed_by === "customer" ? "By Customer" : "By Admin"}
+                                                                            {t.removed_by === "customer" ? "By Customer" : t.removed_by === "session_end" ? "System (Session End)" : "By Admin"}
                                                                         </span>
                                                                         <button
                                                                             onClick={() => {
@@ -3247,7 +3413,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                                                     refresh();
                                                                                 });
                                                                             }}
-                                                                            disabled={actionLoading === `undo_remove_${t.id}`}
+                                                                            disabled={actionLoading === `undo_remove_${t.id}` || isPaused || !isTodaySession || !isActive || state?.is_past_session === true || (!!state?.session_id && state.session_id !== sessionId)}
                                                                             className="text-[11px] font-bold h-8 px-3 flex items-center text-emerald-600 dark:text-emerald-400 bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-500/30 rounded-md hover:bg-emerald-50 dark:hover:bg-emerald-500/10 transition-colors disabled:opacity-50 shadow-sm"
                                                                         >
                                                                             {actionLoading === `undo_remove_${t.id}` ? "..." : "Undo"}
@@ -3255,7 +3421,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                                     </div>
                                                                 ) : activeListTab === "deleted" ? (
                                                                     <span className="text-[11px] font-bold text-slate-400 h-8 px-2 flex items-center border border-transparent">
-                                                                        {t.removed_by === "customer" ? "By Customer" : "By Admin"}
+                                                                        {t.removed_by === "customer" ? "By Customer" : t.removed_by === "session_end" ? "System (Session End)" : "By Admin"}
                                                                     </span>
                                                                 ) : null}
                                                             </>
@@ -3545,29 +3711,74 @@ export default function QueueDetailPage({ params }: PageProps) {
                 <TokenDetailModal
                     token={selectedToken}
                     onClose={() => setSelectedToken(null)}
-                    onRecall={selectedToken && !isReadOnly && canManageQueue ? () => handleRecallFlow(selectedToken.token_number) : undefined}
-                    onRemove={selectedToken && !isReadOnly && canManageQueue ? () => {
-                        const targetId = selectedToken.id || effectiveWaitingTokens.find(w => w.token_number === selectedToken.token_number)?.id;
-                        if (targetId) {
-                            setTokenToRemove({ id: targetId, number: selectedToken.token_number });
-                        }
-                    } : undefined}
-                    onUndo={selectedToken && !isReadOnly && canManageQueue ? () => {
-                        const targetId = selectedToken.id || effectiveDeletedTokens.find(d => d.token_number === selectedToken.token_number)?.id;
-                        if (targetId) {
-                            performAction(`undo_remove_${targetId}`, async () => {
-                                await api.undoRemoveToken(targetId);
-                                toast(`Restored ${state?.prefix || ""}${selectedToken.token_number} back to queue`, "success");
-                                refresh();
-                            });
-                        }
-                    } : undefined}
+                    readOnly={!canManageQueue || isReadOnly || isPaused || !isTodaySession || !isActive || state?.is_past_session === true || (!!state?.session_id && state.session_id !== sessionId)}
+                    onRecall={
+                        selectedToken && canManageQueue && !isReadOnly && !isPaused && isTodaySession && isActive && state?.is_past_session !== true && (!state?.session_id || state.session_id === sessionId)
+                            ? () => handleRecallFlow(selectedToken.token_number, {
+                                id: selectedToken.id || "",
+                                token_number: selectedToken.token_number,
+                                status: "skipped",
+                                created_at: selectedToken.created_at || null,
+                                served_at: selectedToken.served_at || null,
+                                completed_at: selectedToken.completed_at || null,
+                                customer_name: selectedToken.customer_name || "Guest",
+                                customer_age: null,
+                                customer_phone: selectedToken.customer_phone || "",
+                                pax_count: getWaitingTokenPax(selectedToken as any),
+                                assigned_line: selectedToken.assigned_line ?? null,
+                                custom_data: selectedToken.custom_data ?? null,
+                            })
+                            : undefined
+                    }
+                    onRemove={
+                        selectedToken && canManageQueue && !isReadOnly && !isPaused && isTodaySession && isActive && state?.is_past_session !== true && (!state?.session_id || state.session_id === sessionId)
+                            ? () => {
+                                const targetId = selectedToken.id || effectiveWaitingTokens.find(w => w.token_number === selectedToken.token_number)?.id;
+                                if (targetId) {
+                                    setTokenToRemove({ id: targetId, number: selectedToken.token_number });
+                                }
+                            }
+                            : undefined
+                    }
+                    onUndo={
+                        selectedToken && canManageQueue && !isReadOnly && !isPaused && isTodaySession && isActive && state?.is_past_session !== true && (!state?.session_id || state.session_id === sessionId)
+                            ? () => {
+                                const targetId = selectedToken.id || effectiveDeletedTokens.find(d => d.token_number === selectedToken.token_number)?.id;
+                                if (targetId) {
+                                    performAction(`undo_remove_${targetId}`, async () => {
+                                        await api.undoRemoveToken(targetId);
+                                        toast(`Restored ${state?.prefix || ""}${selectedToken.token_number} back to queue`, "success");
+                                        refresh();
+                                    });
+                                }
+                            }
+                            : undefined
+                    }
                     isDineMode={isDineMode}
                     tables={dineTables}
-                    onUpdatePaymentStatus={async (tokenId, newStatus) => {
-                        await api.updatePaymentStatus(tokenId, newStatus);
-                        refresh();
-                    }}
+                    onUpdatePaymentStatus={
+                        canManageQueue && !isReadOnly && !isPaused && isTodaySession && isActive && state?.is_past_session !== true && (!state?.session_id || state.session_id === sessionId)
+                            ? async (tokenId, newStatus) => {
+                                try {
+                                    await api.updatePaymentStatus(tokenId, newStatus);
+                                    setSelectedToken((prev) => (prev && prev.id === tokenId ? { ...prev, payment_status: newStatus } : prev));
+                                    setQueueHistory((prev) => prev.map((item) => (item.id === tokenId ? { ...item, payment_status: newStatus } as any : item)));
+                                    sonnerToast.success(
+                                        newStatus === "paid"
+                                            ? "Payment marked as Paid"
+                                            : newStatus === "unpaid"
+                                            ? "Bill marked as Unpaid"
+                                            : "Payment reset to Pending"
+                                    );
+                                    refresh();
+                                } catch (err: unknown) {
+                                    const detail = err instanceof ApiError ? err.detail : "Failed to update payment status";
+                                    sonnerToast.error(detail);
+                                    throw err;
+                                }
+                            }
+                            : undefined
+                    }
                 />
             </div>
 
@@ -3774,6 +3985,17 @@ const FullRecentTokenRow = React.memo(function FullRecentTokenRow({
     const apptTime = (t as any).appointment_time || (t as any).custom_data?.appointment_time;
     const apptDate = (t as any).appointment_date || (t as any).custom_data?.appointment_date;
     const apptBookingRef = (t as any).appointment_booking_ref || (t as any).custom_data?.booking_reference || (t as any).custom_data?.appointment_booking_ref;
+    const displayPhone = formatDisplayPhone(t.customer_phone);
+    const resolvedPax = getWaitingTokenPax(t as WaitingToken);
+    const sharedLines = (t as RecentToken).shared_lines ?? [];
+    const completedLines = (t as RecentToken).completed_lines ?? [];
+    const paymentStatus = (t as RecentToken).payment_status;
+    const tableLabelDesktop = isDineMode
+        ? formatDineTablesLabel(t.assigned_line, sharedLines, completedLines, t.status, tables, false, (t as any).custom_data?.table_name)
+        : (t.assigned_line != null ? `L ${t.assigned_line}` : null);
+    const tableLabelMobile = isDineMode
+        ? formatDineTablesLabel(t.assigned_line, sharedLines, completedLines, t.status, tables, true)
+        : (t.assigned_line != null ? `L${t.assigned_line}` : null);
 
     const tokenData: TokenDetailData = {
         id: (t as WaitingToken).id,
@@ -3781,7 +4003,7 @@ const FullRecentTokenRow = React.memo(function FullRecentTokenRow({
         prefix,
         customer_name: t.customer_name,
         customer_phone: t.customer_phone,
-        pax_count: t.pax_count,
+        pax_count: resolvedPax,
         status: t.status,
         created_at: t.created_at,
         served_at: t.served_at,
@@ -3790,6 +4012,9 @@ const FullRecentTokenRow = React.memo(function FullRecentTokenRow({
         queue_name: queueName,
         called_via_invite: t.called_via_invite,
         assigned_line: t.assigned_line,
+        shared_lines: sharedLines,
+        completed_lines: completedLines,
+        payment_status: paymentStatus,
         skipped_at: (t as WaitingToken).skipped_at,
         deleted_at: (t as WaitingToken).deleted_at,
         recalled_at: (t as WaitingToken).recalled_at,
@@ -3810,8 +4035,8 @@ const FullRecentTokenRow = React.memo(function FullRecentTokenRow({
                 className="hidden md:grid px-4 py-3 items-center gap-3"
                 style={{
                     gridTemplateColumns: hasServiceLines
-                        ? (showCallMethod ? '80px 110px 130px 70px 120px 1fr 120px 80px' : '80px 110px 130px 70px 1fr 120px 80px')
-                        : (showCallMethod ? '80px 110px 130px 120px 1fr 120px 80px' : '80px 110px 130px 1fr 120px 80px')
+                        ? (showCallMethod ? '80px 110px 115px minmax(105px, 150px) 115px 1fr 110px minmax(110px, auto)' : '80px 110px 115px minmax(105px, 150px) 1fr 110px minmax(140px, auto)')
+                        : (showCallMethod ? '80px 110px 115px 115px 1fr 110px minmax(110px, auto)' : '80px 110px 115px 1fr 110px minmax(140px, auto)')
                 }}
             >
                 {/* Token # */}
@@ -3855,20 +4080,24 @@ const FullRecentTokenRow = React.memo(function FullRecentTokenRow({
 
                 {/* Line / Table */}
                 {hasServiceLines && (
-                    <div>
-                        {t.assigned_line != null
-                            ? <span className="inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20">
-                                {isDineMode ? (() => {
-                                    const tbl = Array.isArray(tables) ? tables.find(x => String(x.id) === String(t.assigned_line)) : undefined;
-                                    if (tbl && tbl.name != null) {
-                                        const strName = String(tbl.name).trim();
-                                        return /^\d+$/.test(strName) ? `Table ${strName}` : strName;
-                                    }
-                                    return `Table ${t.assigned_line}`;
-                                })() : `L ${t.assigned_line}`}
+                    <div className="flex flex-col items-start gap-1 min-w-0">
+                        {tableLabelDesktop
+                            ? <span className="inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20 max-w-full truncate" title={tableLabelDesktop}>
+                                {tableLabelDesktop}
                               </span>
                             : <span className="text-slate-300 dark:text-slate-600 text-xs">—</span>
                         }
+                        {isDineMode && (t.status === "serving" || paymentStatus === "unpaid" || paymentStatus === "paid") && (
+                            <span className={`inline-flex px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider border ${
+                                paymentStatus === "paid"
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/20"
+                                    : paymentStatus === "unpaid"
+                                    ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/20"
+                                    : "bg-slate-50 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700"
+                            }`}>
+                                {paymentStatus === "paid" ? "Paid" : paymentStatus === "unpaid" ? "Unpaid" : "Pending"}
+                            </span>
+                        )}
                     </div>
                 )}
 
@@ -3887,15 +4116,20 @@ const FullRecentTokenRow = React.memo(function FullRecentTokenRow({
                     <div className="flex flex-col min-w-0">
                         <span className="text-[13px] font-semibold text-slate-800 dark:text-slate-100 truncate flex items-center">
                             {t.customer_name || "Walk-in"}
-                            {(t.pax_count && t.pax_count > 1) && (
+                            {isDineMode ? (
+                                <span className="inline-flex items-center gap-1 font-bold text-[#151B35] dark:text-slate-200 bg-[#F7F8FC] dark:bg-slate-800 px-1.5 py-0.5 rounded text-[10px] ml-1.5 border border-[#ECEEF7] dark:border-slate-700 flex-shrink-0">
+                                    <Users size={10} className="text-[#513BFA] dark:text-[#A78BFA]" />
+                                    {resolvedPax} Pax
+                                </span>
+                            ) : (t.pax_count && t.pax_count > 1) ? (
                                 <span className="inline-flex items-center gap-1 font-medium text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-[9px] ml-1.5 shadow-sm border border-slate-200 dark:border-slate-700 flex-shrink-0" title={`Total Pax: ${t.pax_count}`}>
                                     <Users size={10} className="text-slate-400" />
                                     +{(t.pax_count) - 1}
                                 </span>
-                            )}
+                            ) : null}
                         </span>
                         <span className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5 truncate">
-                            {t.customer_phone || "No phone"}
+                            {displayPhone || "No phone"}
                         </span>
                     </div>
                 </div>
@@ -3918,7 +4152,7 @@ const FullRecentTokenRow = React.memo(function FullRecentTokenRow({
                             <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
                         </button>
                     )}
-                    {onCall && t.customer_phone && (
+                    {onCall && displayPhone && (
                         <button
                             onClick={() => onCall(t)}
                             className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 rounded-md transition-colors"
@@ -3948,16 +4182,20 @@ const FullRecentTokenRow = React.memo(function FullRecentTokenRow({
                         ) : (
                             <span className="px-2 py-0.5 rounded-md text-[9px] font-bold bg-cyan-50 text-cyan-700 border border-cyan-200">QR</span>
                         )}
-                        {hasServiceLines && t.assigned_line != null && (
+                        {hasServiceLines && tableLabelMobile && (
                             <span className="px-2 py-0.5 rounded-md text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                {isDineMode ? (() => {
-                                    const tbl = Array.isArray(tables) ? tables.find(x => String(x.id) === String(t.assigned_line)) : undefined;
-                                    if (tbl && tbl.name != null) {
-                                        const strName = String(tbl.name).trim();
-                                        return /^\d+$/.test(strName) ? `T${strName}` : strName;
-                                    }
-                                    return `T${t.assigned_line}`;
-                                })() : `L${t.assigned_line}`}
+                                {tableLabelMobile}
+                            </span>
+                        )}
+                        {isDineMode && (t.status === "serving" || paymentStatus === "unpaid" || paymentStatus === "paid") && (
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border ${
+                                paymentStatus === "paid"
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : paymentStatus === "unpaid"
+                                    ? "bg-amber-50 text-amber-700 border-amber-200"
+                                    : "bg-slate-50 text-slate-500 border-slate-200"
+                            }`}>
+                                {paymentStatus === "paid" ? "Paid" : paymentStatus === "unpaid" ? "Unpaid" : "Pending"}
                             </span>
                         )}
                     </div>
@@ -3967,14 +4205,19 @@ const FullRecentTokenRow = React.memo(function FullRecentTokenRow({
                     <div className="flex flex-col">
                         <span className="text-[13px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
                             {t.customer_name || "Walk-in"}
-                            {(t.pax_count && t.pax_count > 1) && (
+                            {isDineMode ? (
+                                <span className="inline-flex items-center gap-1 font-bold text-[#151B35] dark:text-slate-200 bg-[#F7F8FC] dark:bg-slate-800 px-1.5 py-0.5 rounded text-[10px] border border-[#ECEEF7] dark:border-slate-700">
+                                    <Users size={10} className="text-[#513BFA] dark:text-[#A78BFA]" />
+                                    {resolvedPax} Pax
+                                </span>
+                            ) : (t.pax_count && t.pax_count > 1) ? (
                                 <span className="inline-flex items-center gap-1 font-medium text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-[10px] shadow-sm border border-slate-200 dark:border-slate-700" title={`Total Pax: ${t.pax_count}`}>
                                     <Users size={10} className="text-slate-400" />
                                     +{(t.pax_count) - 1}
                                 </span>
-                            )}
+                            ) : null}
                         </span>
-                        <span className="text-[11px] text-slate-400">{t.customer_phone || "No phone"}</span>
+                        <span className="text-[11px] text-slate-400">{displayPhone || "No phone"}</span>
                     </div>
                     <div className="flex items-center gap-1">
                         {onView && (
@@ -3982,7 +4225,7 @@ const FullRecentTokenRow = React.memo(function FullRecentTokenRow({
                                 <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
                             </button>
                         )}
-                        {onCall && t.customer_phone && (
+                        {onCall && displayPhone && (
                             <button
                                 onClick={() => onCall(t)}
                                 className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-md transition-colors"
@@ -4036,13 +4279,17 @@ function QueueHistory({
 }) {
     const getTableDisplayName = (line: number | string | null | undefined, item?: any) => {
         if (line == null) return "—";
-        if (item?.custom_data?.table_name) return String(item.custom_data.table_name);
-        const tbl = Array.isArray(tables) ? tables.find(t => String(t.id) === String(line)) : undefined;
-        if (tbl && tbl.name != null) {
-            const strName = String(tbl.name).trim();
-            return /^\d+$/.test(strName) ? `Table ${strName}` : strName;
-        }
-        return `Table ${line}`;
+        const numericLine = typeof line === "number" ? line : Number(line);
+        const label = formatDineTablesLabel(
+            Number.isFinite(numericLine) ? numericLine : null,
+            item?.shared_lines,
+            item?.completed_lines,
+            item?.status,
+            tables,
+            false,
+            item?.custom_data?.table_name
+        );
+        return label || `Table ${line}`;
     };
     const [searchQuery, setSearchQuery] = useState("");
     const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -4268,15 +4515,20 @@ function QueueHistory({
                                                 <div className="flex flex-col min-w-0">
                                                     <span className="text-[13px] font-semibold text-slate-800 dark:text-slate-100 truncate flex items-center">
                                                         {item.customer_name || "Walk-in"}
-                                                        {(item.pax_count && item.pax_count > 1) && (
+                                                        {isDineMode ? (
+                                                            <span className="inline-flex items-center gap-1 font-bold text-[#151B35] dark:text-slate-200 bg-[#F7F8FC] dark:bg-slate-800 px-1.5 py-0.5 rounded text-[10px] ml-1.5 border border-[#ECEEF7] dark:border-slate-700 flex-shrink-0">
+                                                                <Users size={10} className="text-[#513BFA] dark:text-[#A78BFA]" />
+                                                                {getWaitingTokenPax(item as any)} Pax
+                                                            </span>
+                                                        ) : (item.pax_count && item.pax_count > 1) ? (
                                                             <span className="inline-flex items-center gap-1 font-medium text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-[9px] ml-1.5 shadow-sm border border-slate-200 dark:border-slate-700 flex-shrink-0" title={`Total Pax: ${item.pax_count}`}>
                                                                 <Users size={10} className="text-slate-400" />
                                                                 +{(item.pax_count) - 1}
                                                             </span>
-                                                        )}
+                                                        ) : null}
                                                     </span>
                                                     <span className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5 truncate">
-                                                        {item.customer_phone || "No phone"}
+                                                        {formatDisplayPhone(item.customer_phone) || "No phone"}
                                                     </span>
                                                 </div>
                                             </div>
@@ -4365,10 +4617,16 @@ function QueueHistory({
                                                         onViewToken({
                                                             id: item.id,
                                                             token_number: item.token_number, prefix: item.queue_prefix, customer_name: item.customer_name,
-                                                            customer_phone: item.customer_phone, pax_count: item.pax_count,
+                                                            customer_phone: item.customer_phone, pax_count: getWaitingTokenPax(item as any),
                                                             status: item.status, created_at: item.created_at, served_at: item.served_at, completed_at: item.completed_at,
                                                             entry_type: item.entry_type || (isManual ? "manual" : "qr"), queue_name: queueName,
-                                                            assigned_line: item.assigned_line, served_by_staff_name: item.served_by_staff_name, completed_by_staff_name: item.completed_by_staff_name,
+                                                            assigned_line: item.assigned_line,
+                                                            shared_lines: (item as any).shared_lines ?? [],
+                                                            completed_lines: (item as any).completed_lines ?? [],
+                                                            payment_status: (item as any).payment_status ?? "pending",
+                                                            called_via_invite: item.called_via_invite,
+                                                            field_schema: (item as any).field_schema ?? null,
+                                                            served_by_staff_name: item.served_by_staff_name, completed_by_staff_name: item.completed_by_staff_name,
                                                             skipped_at: item.skipped_at, deleted_at: item.deleted_at, recalled_at: item.recalled_at, removed_by: item.removed_by,
                                                             custom_data: (item as any).custom_data || null,
                                                             appointment_time: apptTime || null,

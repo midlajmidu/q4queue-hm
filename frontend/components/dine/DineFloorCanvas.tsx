@@ -9,11 +9,12 @@ import DineFloorScene from "./DineFloorScene";
 import { FloorLayout, FloorTable } from "./hooks/useFloorLayout";
 import { TableOccupancy } from "./hooks/use3DTableState";
 import { getTableDimensions } from "./tableDimensions";
-import { getPreJoinedGroups } from "./tableNeighbors";
+import { getPreJoinedGroups, type JoinedTableGroup } from "./tableNeighbors";
 import { resolveFloorJoinedClusters } from "./joinedTableLayout";
 
 interface Props {
   floors?: FloorLayout[];
+  preJoinedGroups?: JoinedTableGroup[];
   activeFloorId?: string;
   onSwitchFloor?: (id: string) => void;
   viewMode?: "single_block" | "avenue";
@@ -111,6 +112,7 @@ function CameraController({ target, position, request, maxDistance, onContextLos
 
 export default function DineFloorCanvas({
   floors = [],
+  preJoinedGroups,
   activeFloorId,
   onSwitchFloor,
   viewMode = "single_block",
@@ -161,7 +163,7 @@ export default function DineFloorCanvas({
   const focusedTable = focusedFloor?.tables.find((table) => table.id === focusTableId);
   const focusedJoinOverride = useMemo(() => {
     if (!focusedFloor || !focusedTable || isEditorMode) return undefined;
-    const preJoined = getPreJoinedGroups(allFloors);
+    const preJoined = preJoinedGroups ?? getPreJoinedGroups(allFloors);
     return resolveFloorJoinedClusters(
       focusedFloor.tables,
       focusedFloor.room_width,
@@ -170,7 +172,7 @@ export default function DineFloorCanvas({
       preJoined,
       selectedTableId
     ).overridesByTableId.get(focusedTable.id);
-  }, [focusedFloor, focusedTable, isEditorMode, allFloors, getOccupancy, selectedTableId]);
+  }, [focusedFloor, focusedTable, isEditorMode, allFloors, preJoinedGroups, getOccupancy, selectedTableId]);
   const focusedX = focusedJoinOverride ? focusedJoinOverride.x : focusedTable?.x;
   const focusedZ = focusedJoinOverride ? focusedJoinOverride.z : focusedTable?.z;
   const hallWidth = isAvenue ? (floorOffsets.at(-1) ?? 0) + allFloors[allFloors.length - 1].room_width : activeFloor.room_width;
@@ -265,6 +267,7 @@ export default function DineFloorCanvas({
           onContextLost={onContextLost} />
         <DineFloorScene
           floors={allFloors}
+          preJoinedGroups={preJoinedGroups}
           sectionFloorId={sectionFloorId}
           recommendedTableIds={recommendedTableIds}
           blockedTableIds={blockedTableIds}

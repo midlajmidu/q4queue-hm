@@ -64,6 +64,7 @@ export function useSmartSeatingMatcher(
     return tables.filter((tbl) => {
       const tokens = tableTokensMap?.get(tbl.id) || [];
       if (tokens.length === 0 && (tbl.seatedPax ?? 0) > 0) return false;
+      if (tbl.spareSeats !== undefined && tbl.spareSeats <= 0) return false;
       const status = resolveTableStatus(tbl, tokens);
       return status === "available";
     });
@@ -197,6 +198,7 @@ export function useSmartSeatingMatcher(
   // 6. Helper to find available tables compatible with a specific party size
   const getCompatibleTablesForParty = useCallback(
     (pax: number): EnhancedTableConfig[] => {
+      if (pax <= 0) return [];
       return availableTables.filter((t) => t.capacity >= pax);
     },
     [availableTables]

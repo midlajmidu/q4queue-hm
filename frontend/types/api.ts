@@ -759,6 +759,7 @@ export interface NoTokenResponse {
 
 // ── WebSocket (matches backend build_queue_snapshot exactly) ──────
 export interface RecentToken {
+    id?: string;
     token_number: number;
     status: TokenStatus;
     created_at: string | null;
@@ -769,6 +770,9 @@ export interface RecentToken {
     customer_phone: string;
     pax_count: number;
     assigned_line?: number | null;
+    shared_lines?: number[];
+    completed_lines?: number[];
+    payment_status?: "pending" | "unpaid" | "paid";
     called_via_invite?: boolean;
     entry_type?: "manual" | "qr" | "auto" | "appointment" | null;
     skipped_at?: string | null;

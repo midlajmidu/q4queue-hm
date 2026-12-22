@@ -190,6 +190,9 @@ async def build_queue_snapshot(
             token_data["removed_by"] = getattr(t, "removed_by", None)
             token_data["custom_data"] = getattr(t, "custom_data", None)
             token_data["field_schema"] = getattr(t, "field_schema", None)
+            token_data["shared_lines"] = list(getattr(t, "shared_lines", None) or [])
+            token_data["completed_lines"] = list(getattr(t, "completed_lines", None) or [])
+            token_data["payment_status"] = getattr(t, "payment_status", None) or "pending"
         recent_tokens.append(token_data)
 
     # ── Waiting tokens (all of them, or limit 200 for large queues) ──
@@ -259,11 +262,13 @@ async def build_queue_snapshot(
             "served_at": t.served_at.isoformat() if t.served_at else None,
             "completed_at": t.completed_at.isoformat() if t.completed_at else None,
             "customer_name": t.customer_name,
+            "assigned_line": t.assigned_line,
             "called_via_invite": t.called_via_invite,
             "entry_type": getattr(t, "entry_type", "qr"),
             "skipped_at": getattr(t, "skipped_at", None).isoformat() if getattr(t, "skipped_at", None) else None,
             "deleted_at": getattr(t, "deleted_at", None).isoformat() if getattr(t, "deleted_at", None) else None,
             "recalled_at": getattr(t, "recalled_at", None).isoformat() if getattr(t, "recalled_at", None) else None,
+            "pax_count": getattr(t, "pax_count", 1),
         }
         if is_admin:
             token_data["customer_age"] = t.customer_age

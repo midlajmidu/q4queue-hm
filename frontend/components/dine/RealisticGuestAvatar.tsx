@@ -973,7 +973,7 @@ export const RealisticGuestAvatar = React.memo(function RealisticGuestAvatar({
     roughness: 0.12,
     metalness: 0.1,
   });
-  const beltMat = getStdMaterial("belt-leather", {
+  const beltMat = getStdMaterial(`belt-leather-${dimmed ? "dim" : "lit"}`, {
     color: dimmed ? "#2d2a33" : "#27201a",
     roughness: 0.55,
     metalness: 0.18,
@@ -983,7 +983,7 @@ export const RealisticGuestAvatar = React.memo(function RealisticGuestAvatar({
     roughness: 0.52,
     metalness: 0.1,
   });
-  const soleMat = getStdMaterial("shoe-sole", {
+  const soleMat = getStdMaterial(`shoe-sole-${dimmed ? "dim" : "lit"}`, {
     color: dimmed ? "#423e4a" : "#e5e7eb",
     roughness: 0.85,
   });

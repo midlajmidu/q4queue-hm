@@ -6,8 +6,9 @@ export function getTableDimensions(
   customWidth?: number,
   customDepth?: number
 ): { tableW: number; tableD: number; isRound: boolean } {
-  const isRound = shape === "round";
-  const isSymmetric = isRound || shape === "square";
+  const effectiveShape = shape === "banquet" ? "square" : shape;
+  const isRound = effectiveShape === "round";
+  const isSymmetric = isRound || effectiveShape === "square";
   const hasW = typeof customWidth === "number" && Number.isFinite(customWidth) && customWidth > 0;
   const hasD = typeof customDepth === "number" && Number.isFinite(customDepth) && customDepth > 0;
 
@@ -40,30 +41,18 @@ export function getTableDimensions(
     return { tableW: diameter, tableD: diameter, isRound: true };
   }
 
-  // Rectangular / Square / Banquet / Booth
-  if (shape === "square") {
-    const side = Math.max(1.35, 0.65 + Math.ceil(capacity / 4) * 0.85);
+  // Standard (Square) / Booth (legacy "banquet" normalized to "square")
+  if (effectiveShape === "square") {
+    const perSide = Math.max(1, Math.floor(Math.max(2, capacity) / 2));
+    const side = Math.max(1.5, 0.65 + Math.ceil(capacity / 4) * 0.85, (perSide + 1) * 0.56);
     return { tableW: side, tableD: side, isRound: false };
   }
-  if (shape === "booth") {
+  if (effectiveShape === "booth") {
     return { tableW: Math.max(1.5, Math.ceil(capacity / 2) * 0.72), tableD: 1.2, isRound: false };
   }
 
-  if (capacity <= 2) {
-    return { tableW: 1.45, tableD: 1.2, isRound: false };
-  } else if (capacity <= 4) {
-    return { tableW: 2.0, tableD: 1.35, isRound: false };
-  } else if (capacity <= 6) {
-    return { tableW: 2.75, tableD: 1.45, isRound: false };
-  } else if (capacity <= 8) {
-    return { tableW: 3.55, tableD: 1.5, isRound: false };
-  } else if (capacity <= 10) {
-    return { tableW: 4.3, tableD: 1.55, isRound: false };
-  } else {
-    // Large banquet / VIP long table
-    const sideChairs = Math.ceil(capacity / 2);
-    const length = Math.max(4.0, 1.0 + sideChairs * 0.75);
-    return { tableW: length, tableD: 1.55, isRound: false };
-  }
+  const perSide = Math.max(1, Math.floor(Math.max(2, capacity) / 2));
+  const side = Math.max(1.5, (perSide + 1) * 0.56);
+  return { tableW: side, tableD: side, isRound: false };
 }
 

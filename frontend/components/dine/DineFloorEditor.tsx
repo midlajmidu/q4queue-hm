@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { FloorLayout, FloorTable, DecorationItem, WallSegment } from "./hooks/useFloorLayout";
 import { TableConfig } from "@/types/api";
 import { getTableDimensions } from "./tableDimensions";
+import { resolveFloorFullName } from "./floorLabels";
 import {
   Plus,
   Trash2,
@@ -232,7 +233,7 @@ export default function DineFloorEditor({
     if (targetFloorId === floor.id) return;
     onMoveTableToFloor?.(tableId, targetFloorId);
     const targetFloor = allFloors?.find((f) => f.id === targetFloorId);
-    toast.success(`Moved table to ${targetFloor?.name || targetFloorId}`);
+    toast.success(`Moved table to ${resolveFloorFullName(targetFloor?.name || targetFloorId, allFloors ?? [])}`);
     onSwitchFloor?.(targetFloorId);
   };
 
@@ -356,7 +357,7 @@ export default function DineFloorEditor({
       <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-3">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-zinc-100">Layout editor</h2>
-          <p className="mt-0.5 truncate text-xs text-zinc-400">{floor.name}</p>
+          <p className="mt-0.5 truncate text-xs text-zinc-400">{resolveFloorFullName(floor.name || floor.id, allFloors ?? [])}</p>
         </div>
         <button
           type="button"
@@ -440,7 +441,7 @@ export default function DineFloorEditor({
                         >
                           {allFloors.map((fl) => (
                             <option key={fl.id} value={fl.id}>
-                              {fl.name}
+                              {resolveFloorFullName(fl.name || fl.id, allFloors)}
                             </option>
                           ))}
                         </select>
@@ -598,7 +599,7 @@ export default function DineFloorEditor({
                     >
                       {allFloors.map((fl) => (
                         <option key={fl.id} value={fl.id}>
-                          {fl.name} {fl.id === floor.id ? "(Current Floor)" : ""}
+                          {resolveFloorFullName(fl.name || fl.id, allFloors)} {fl.id === floor.id ? "(Current Floor)" : ""}
                         </option>
                       ))}
                     </select>
