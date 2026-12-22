@@ -1120,7 +1120,7 @@ export default function DineTableGrid({
                 const primaryId = selectedIds[0];
                 const additionalIds = selectedIds.slice(1);
 
-                await api.serveSpecificToken(queueId, token.token_number, primaryId);
+                await api.serveSpecificToken(queueId, token.token_number, primaryId, true);
                 seatedPrimary = true;
                 for (const addId of additionalIds) {
                     await api.shareToken(queueId, token.token_number, addId);
@@ -1413,7 +1413,7 @@ export default function DineTableGrid({
         setSeatingTokenId(token.id);
         let servedPrimary = false;
         try {
-            await api.serveSpecificToken(queueId, token.token_number, primaryId, allowExtraChairs);
+            await api.serveSpecificToken(queueId, token.token_number, primaryId, allowExtraChairs || isMultiJoinTarget);
             servedPrimary = true;
             for (const extraId of targetIds.slice(1)) {
                 await api.shareToken(queueId, token.token_number, extraId);
@@ -1774,7 +1774,7 @@ export default function DineTableGrid({
 
             if (requestedIds.length > 0) {
                 const primaryId = requestedIds[0];
-                await api.serveSpecificToken(queueId, res.token_number, primaryId, allowExtraChairs);
+                await api.serveSpecificToken(queueId, res.token_number, primaryId, allowExtraChairs || requestedIds.length > 1);
                 seatedPrimary = true;
                 setTableStatusOverrides(prev => {
                     const copy = { ...prev };

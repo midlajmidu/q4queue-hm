@@ -1219,6 +1219,13 @@ async def update_payment_status(
     if token.status not in (TokenStatus.serving, TokenStatus.done):
         raise ValueError(f"Cannot update payment status for token with status '{token.status}'")
 
+    current_payment = getattr(token, "payment_status", None) or "pending"
+    if current_payment == "pending" and payment_status == "paid":
+        queue = await db.get(Queue, token.queue_id)
+        is_dine_queue = bool(queue and getattr(queue, "table_config", None) and len(queue.table_config) > 0)
+        if is_dine_queue:
+            raise ValueError("Bill must be given before marking as paid (pending -> unpaid -> paid)")
+
     token.payment_status = payment_status
     await db.flush()
 
@@ -1397,7 +1404,7 @@ async def serve_specific_token(
                 ]
                 current_pax = sum(getattr(tok, "pax_count", 1) or 1 for tok in active_in_group)
                 token_pax = getattr(specific_token, "pax_count", 1) or 1
-                if not allow_extra_chairs and current_pax > 0 and group_capacity > 0 and (current_pax + token_pax > group_capacity):
+                if not allow_extra_chairs and group_capacity > 0 and (current_pax + token_pax > group_capacity):
                     if len(group_ids) > 1:
                         table_name = " + ".join(
                             table_by_id[gid].get("name") or f"T{gid}"
@@ -1405,10 +1412,15 @@ async def serve_specific_token(
                         )
                     else:
                         table_name = target_table.get("name") or f"Table {line_number}"
-                    remaining = max(0, group_capacity - current_pax)
+                    if current_pax > 0:
+                        remaining = max(0, group_capacity - current_pax)
+                        raise ValueError(
+                            f"{table_name} has {group_capacity} chairs with {current_pax} guests already seated. "
+                            f"Only {remaining} chair(s) available for party of {token_pax}."
+                        )
                     raise ValueError(
-                        f"{table_name} has {group_capacity} chairs with {current_pax} guests already seated. "
-                        f"Only {remaining} chair(s) available for party of {token_pax}."
+                        f"{table_name} has {group_capacity} chairs, which is fewer than party of {token_pax}. "
+                        f"Add extra chairs or join another table."
                     )
 
     from sqlalchemy.orm.attributes import flag_modified

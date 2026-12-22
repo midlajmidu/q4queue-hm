@@ -14,6 +14,9 @@ from app.models.token import Token, TokenStatus
 logger = logging.getLogger(__name__)
 
 
+PLACEHOLDER_PHONES = ("+910000000000", "0000000000")
+
+
 def _validate_date_range(start_date: Optional[str], end_date: Optional[str]) -> None:
     """Reject malformed or reversed filters instead of silently returning misleading data."""
     from dateutil.parser import parse as parse_date
@@ -64,7 +67,11 @@ async def get_overview_metrics(
         search_term = f"%{search.lower()}%"
         conditions.append(or_(
             func.lower(Token.customer_name).like(search_term),
-            Token.customer_phone.like(search_term),
+            and_(
+                Token.customer_phone.isnot(None),
+                ~Token.customer_phone.in_(PLACEHOLDER_PHONES),
+                Token.customer_phone.like(search_term),
+            ),
             cast(Token.token_number, String).like(search_term),
             func.lower(Queue.prefix).like(search_term),
             func.lower(Queue.name).like(search_term),
@@ -449,12 +456,22 @@ async def get_history_details(
         search_term = f"%{search.lower()}%"
         conditions.append(or_(
             func.lower(Token.customer_name).like(search_term),
-            Token.customer_phone.like(search_term),
+            and_(
+                Token.customer_phone.isnot(None),
+                ~Token.customer_phone.in_(PLACEHOLDER_PHONES),
+                Token.customer_phone.like(search_term),
+            ),
             cast(Token.token_number, String).like(search_term),
             func.lower(Queue.prefix).like(search_term),
             func.lower(Queue.name).like(search_term),
             func.lower(func.concat(func.coalesce(Queue.prefix, ''), cast(Token.token_number, String))).like(search_term),
-            func.lower(cast(Token.custom_data, String)).like(search_term),
+            func.lower(
+                func.replace(
+                    func.replace(cast(Token.custom_data, String), "+910000000000", ""),
+                    "0000000000",
+                    "",
+                )
+            ).like(search_term),
         ))
 
     # ── Date range filter (timezone-aware) ──────────────────────────────────
@@ -623,12 +640,22 @@ async def get_analytics_csv_data(
         search_term = f"%{search.lower()}%"
         conditions.append(or_(
             func.lower(Token.customer_name).like(search_term),
-            Token.customer_phone.like(search_term),
+            and_(
+                Token.customer_phone.isnot(None),
+                ~Token.customer_phone.in_(PLACEHOLDER_PHONES),
+                Token.customer_phone.like(search_term),
+            ),
             cast(Token.token_number, String).like(search_term),
             func.lower(Queue.prefix).like(search_term),
             func.lower(Queue.name).like(search_term),
             func.lower(func.concat(func.coalesce(Queue.prefix, ''), cast(Token.token_number, String))).like(search_term),
-            func.lower(cast(Token.custom_data, String)).like(search_term),
+            func.lower(
+                func.replace(
+                    func.replace(cast(Token.custom_data, String), "+910000000000", ""),
+                    "0000000000",
+                    "",
+                )
+            ).like(search_term),
         ))
 
     if session_id:

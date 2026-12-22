@@ -370,7 +370,12 @@ class JoinRequest(BaseModel):
     @field_validator("name", mode="before")
     @classmethod
     def strip_whitespace(cls, v: str) -> str:
-        return v.strip() if isinstance(v, str) else v
+        if not isinstance(v, str):
+            return v
+        cleaned = v.strip()
+        if cleaned and not any(ch.isalnum() for ch in cleaned):
+            raise ValueError("Guest name cannot consist solely of punctuation or symbols")
+        return cleaned
         
     @field_validator("phone", mode="before")
     @classmethod

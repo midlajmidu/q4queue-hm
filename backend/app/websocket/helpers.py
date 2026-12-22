@@ -103,9 +103,9 @@ async def build_queue_snapshot(
                 "entry_type": getattr(serving_token, "entry_type", "qr"),
                 "pax_count": getattr(serving_token, "pax_count", 1),
                 "served_at": serving_token.served_at.isoformat() if serving_token.served_at else None,
-                "payment_status": getattr(serving_token, "payment_status", "pending"),
             }
             if is_admin:
+                serving_details["payment_status"] = getattr(serving_token, "payment_status", "pending")
                 serving_details["customer_age"] = serving_token.customer_age
                 serving_details["customer_phone"] = serving_token.customer_phone
                 serving_details["companion_names"] = serving_token.companion_names
@@ -114,7 +114,6 @@ async def build_queue_snapshot(
 
         for t in serving_rows:
             sd = {
-                "id": str(t.id),
                 "token_number": t.token_number,
                 "session_id": str(t.session_id) if getattr(t, "session_id", None) else None,
                 "customer_name": t.customer_name,
@@ -125,9 +124,10 @@ async def build_queue_snapshot(
                 "pax_count": getattr(t, "pax_count", 1),
                 "shared_lines": getattr(t, "shared_lines", []),
                 "completed_lines": getattr(t, "completed_lines", []),
-                "payment_status": getattr(t, "payment_status", "pending"),
             }
             if is_admin:
+                sd["id"] = str(t.id)
+                sd["payment_status"] = getattr(t, "payment_status", "pending")
                 sd["customer_phone"] = t.customer_phone
                 sd["customer_age"] = t.customer_age
                 sd["custom_data"] = getattr(t, "custom_data", None)
@@ -443,7 +443,7 @@ async def build_queue_snapshot(
         "queue_type": getattr(queue, "queue_type", "normal") or "normal",
         "max_capacity": getattr(queue, "max_capacity", 0) or 0,
         "zone_duration_mins": getattr(queue, "zone_duration_mins", None),
-        **({"floor_layout": queue.floor_layout} if is_admin else {}),
+        "floor_layout": queue.floor_layout,
         "table_config": getattr(queue, "table_config", []) or [],
         "branch_type": getattr(org, "branch_type", "standard") or "standard",
         "open_time": queue.open_time,
@@ -495,18 +495,19 @@ async def build_queue_snapshots_dual(
         return {"public": admin_snapshot, "admin": admin_snapshot}
 
     # Redact PII for public broadcast view without deepcopying the full admin snapshot
+    # (match build_queue_snapshot's non-admin allowlist: no customer_name/PII).
     public_serving_details = None
     if admin_snapshot.get("serving_details"):
         public_serving_details = {
             k: admin_snapshot["serving_details"].get(k)
-            for k in ("token_number", "session_id", "assigned_line", "called_via_invite", "entry_type", "pax_count", "served_at", "customer_name")
+            for k in ("token_number", "assigned_line", "called_via_invite", "entry_type", "pax_count", "served_at")
             if k in admin_snapshot["serving_details"]
         }
 
     public_all_serving_tokens = [
         {
             k: list(item[k]) if isinstance(item.get(k), list) else item.get(k)
-            for k in ("token_number", "assigned_line", "called_via_invite", "entry_type", "pax_count", "shared_lines", "completed_lines", "session_id", "served_at", "customer_name")
+            for k in ("token_number", "assigned_line", "called_via_invite", "entry_type", "pax_count", "shared_lines", "completed_lines", "served_at")
             if k in item
         }
         for item in admin_snapshot.get("all_serving_tokens", [])
@@ -515,18 +516,14 @@ async def build_queue_snapshots_dual(
     public_recent_tokens = [
         {
             k: item.get(k)
-            for k in ("token_number", "status", "assigned_line", "called_via_invite", "session_id", "pax_count", "served_at", "completed_at", "created_at", "customer_name")
+            for k in ("token_number", "status", "assigned_line", "called_via_invite", "pax_count", "served_at")
             if k in item
         }
         for item in admin_snapshot.get("recent_tokens", [])
     ]
 
     public_waiting_tokens = [
-        {
-            k: item.get(k)
-            for k in ("token_number", "session_id", "pax_count", "created_at", "assigned_line")
-            if k in item
-        }
+        {"token_number": item["token_number"]}
         for item in admin_snapshot.get("waiting_tokens", [])
         if "token_number" in item
     ]
