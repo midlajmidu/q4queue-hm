@@ -1001,9 +1001,21 @@ def _write_customer_pdf_sync(
         elements.append(Spacer(1, 10))
 
     pdf_headers = _CUSTOMER_REPORT_HEADERS[1:]  # Drop 'Date' column inside per-date PDF table
+    # Fit all 21 columns cleanly on A3 landscape (usable width ~1130 pt) with wrapped Paragraph cells
+    from xml.sax.saxutils import escape as xml_escape
+    from reportlab.lib.styles import ParagraphStyle
+
+    hdr_style = ParagraphStyle("PdfHdr", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=7, leading=8.5, textColor=colors.whitesmoke)
+    cell_style = ParagraphStyle("PdfCell", parent=styles["Normal"], fontName="Helvetica", fontSize=6.5, leading=8, textColor=colors.HexColor("#111827"))
+    # Proportional column widths summing to 1130 pt across the 21 columns
+    col_widths = [38, 72, 34, 72, 66, 26, 44, 46, 46, 46, 46, 46, 46, 42, 42, 68, 68, 60, 44, 44, 62]
+    # Scale to exact 1130 pt
+    scale = 1130.0 / sum(col_widths)
+    col_widths = [w * scale for w in col_widths]
+
     emitted = 0
     for branch in sorted(grouped_rows.keys()):
-        for date_str in sorted(grouped_rows[branch].keys()):
+        for date_str in sorted(grouped_rows[branch].keys(), reverse=True):
             for queue_name in sorted(grouped_rows[branch][date_str].keys()):
                 if emitted >= 1000:
                     break
@@ -1011,26 +1023,28 @@ def _write_customer_pdf_sync(
                 slice_rows = rows[: max(0, 1000 - emitted)]
                 emitted += len(slice_rows)
 
-                elements.append(Paragraph(f"Branch: {branch}", styles["Heading3"]))
-                elements.append(Paragraph(f"Date: {date_str}", styles["Normal"]))
-                elements.append(Paragraph(f"Queue: {queue_name}", styles["Normal"]))
-                elements.append(Spacer(1, 10))
+                elements.append(Paragraph(f"Branch: {xml_escape(str(branch))}", styles["Heading3"]))
+                elements.append(Paragraph(f"Date: {xml_escape(str(date_str))}", styles["Normal"]))
+                elements.append(Paragraph(f"Queue: {xml_escape(str(queue_name))}", styles["Normal"]))
+                elements.append(Spacer(1, 8))
 
-                table_data = [pdf_headers] + [["" if v is None else str(v) for v in row[1:]] for row in slice_rows]
-                t = Table(table_data, repeatRows=1)
+                table_data = [[Paragraph(xml_escape(h), hdr_style) for h in pdf_headers]] + [
+                    [Paragraph(xml_escape("" if v is None else str(v)), cell_style) for v in row[1:]]
+                    for row in slice_rows
+                ]
+                t = Table(table_data, colWidths=col_widths, repeatRows=1)
                 t.setStyle(TableStyle([
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#6b7280")),
-                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
-                    ("ALIGN", (0, 0), (-1, -1), "LEFT"),
-                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                    ("FONTSIZE", (0, 0), (-1, 0), 9),
-                    ("FONTSIZE", (0, 1), (-1, -1), 8),
-                    ("BOTTOMPADDING", (0, 0), (-1, 0), 8),
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#4b5563")),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 3),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
                     ("BACKGROUND", (0, 1), (-1, -1), colors.white),
-                    ("GRID", (0, 0), (-1, -1), 1, colors.lightgrey),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.lightgrey),
                 ]))
                 elements.append(t)
-                elements.append(Spacer(1, 20))
+                elements.append(Spacer(1, 16))
 
     doc.build(elements)
 

@@ -72,7 +72,6 @@ export default function RequestExportModal({ isOpen, onClose, onExportRequested 
     // Fetch branches when Customer Detailed Report is selected
     useEffect(() => {
         if (reportType === "Customer Detailed Report") {
-            setFormat("EXCEL");
             if (branches.length === 0) {
                 api.listBranches()
                     .then(data => {
@@ -323,19 +322,21 @@ export default function RequestExportModal({ isOpen, onClose, onExportRequested 
                                         type="button"
                                         key={fmt}
                                         onClick={() => setFormat(fmt)}
-                                        disabled={reportType === "Customer Detailed Report" && fmt !== "EXCEL"}
-                                        className={`px-4 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                                        className={`px-4 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
                                             format === fmt
                                                 ? 'bg-indigo-50 text-indigo-700 border-2 border-indigo-200'
-                                                : (reportType === "Customer Detailed Report" && fmt !== "EXCEL")
-                                                    ? 'bg-slate-50 text-slate-400 border border-slate-200 cursor-not-allowed opacity-50'
-                                                    : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                                                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
                                         }`}
                                     >
                                         {fmt}
                                     </button>
                                 ))}
                             </div>
+                            {format === 'PDF' && (
+                                <p className="mt-2 text-xs text-slate-500">
+                                    PDF exports include up to 1,000 customer rows for readability. Use EXCEL or CSV for full-year datasets.
+                                </p>
+                            )}
                         </div>
                     </form>
                 </div>
