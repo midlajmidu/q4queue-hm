@@ -1,7 +1,7 @@
 import uuid
 import os
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -10,22 +10,29 @@ from app.core.deps import get_db, require_organization_admin
 from app.models.user import User
 from app.models.export_job import ExportJob
 from app.schemas.organization_export import ExportRequest, ExportResponse
-from app.services.export_generator import generate_export
-from app.services.export_generator import generate_export
+from app.services.export_generator import launch_export_task, reap_stale_export_jobs
 from app.audit.service import record_event
 from app.middleware.rate_limiter import api_rate_limit
 
 router = APIRouter()
 
+_MIME_BY_EXT = {
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".csv": "text/csv; charset=utf-8",
+    ".pdf": "application/pdf",
+}
+
 @router.post("/exports", response_model=ExportResponse, dependencies=[Depends(api_rate_limit)])
 async def request_export(
     request: ExportRequest,
-    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_organization_admin()),
 ):
     if not current_user.parent_organization_id:
         raise HTTPException(status_code=400, detail="User not part of a parent organization")
+
+    # Auto-recover any orphaned pending/processing jobs left behind by timeouts or restarts
+    await reap_stale_export_jobs(db, parent_org_id=current_user.parent_organization_id)
         
     job = ExportJob(
         parent_org_id=current_user.parent_organization_id,
@@ -51,8 +58,8 @@ async def request_export(
         details={"job_id": str(job.id), "report_type": request.report_type, "format": request.format}
     )
     
-    # Run export generation in background
-    background_tasks.add_task(generate_export, job.id)
+    # Spawn tracked background asyncio task (offloads heavy file I/O to worker thread)
+    launch_export_task(job.id)
     
     return job
 
@@ -63,6 +70,9 @@ async def list_exports(
 ):
     if not current_user.parent_organization_id:
         raise HTTPException(status_code=400, detail="User not part of a parent organization")
+
+    # Auto-recover any orphaned pending/processing jobs left behind by timeouts or restarts
+    await reap_stale_export_jobs(db, parent_org_id=current_user.parent_organization_id)
         
     res = await db.execute(
         select(ExportJob)
@@ -88,8 +98,9 @@ async def download_export(
         raise HTTPException(status_code=404, detail="File missing on server")
         
     filename = os.path.basename(job.file_path)
+    ext = os.path.splitext(filename)[1].lower()
     return FileResponse(
         path=job.file_path,
         filename=filename,
-        media_type="application/octet-stream"
+        media_type=_MIME_BY_EXT.get(ext, "application/octet-stream"),
     )

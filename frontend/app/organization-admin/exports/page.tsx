@@ -2,11 +2,10 @@
 
 import React, { useEffect, useState } from 'react';
 import { DownloadCloud, Plus, FileText, CheckCircle2, Clock, AlertCircle, Loader2, Database } from 'lucide-react';
-import { useAuth } from '@/hooks/useAuth';
+import { toast } from 'sonner';
 import { getExports, downloadExport, api } from '@/lib/api';
 import RequestExportModal from '@/components/organization-admin/exports/RequestExportModal';
 import { getToken } from '@/lib/auth';
-import { config } from '@/lib/config';
 
 export default function ExportsPage() {
     const token = getToken();
@@ -59,21 +58,16 @@ export default function ExportsPage() {
     const handleDownload = async (job: any) => {
         if (!token) return;
         setDownloadingId(job.id);
-        
+
         try {
-            if (job.format === 'pdf') {
-                // Open the backend download endpoint in a new tab.
-                // We pass the token in the query params which is now supported by the backend auth deps.
-                const url = `${config.apiBaseUrl}/organization-admin/exports/${job.id}/download?token=${token}`;
-                window.open(url, '_blank');
-            } else {
-                await downloadExport(job.id, job.file_path ? job.file_path.split('/').pop() : 'export', token!);
-            }
-        } catch (error) {
-            alert('Failed to download file.');
+            const fallbackExt = job.format ? `.${String(job.format).toLowerCase() === 'excel' ? 'xlsx' : String(job.format).toLowerCase()}` : '';
+            const filename = job.file_path ? job.file_path.split('/').pop() : `export${fallbackExt}`;
+            await downloadExport(job.id, filename, token);
+        } catch (error: unknown) {
+            const msg = error instanceof Error ? error.message : 'Failed to download file.';
+            toast.error(msg);
         } finally {
-            // Clear loading state after a brief delay
-            setTimeout(() => setDownloadingId(null), 1000);
+            setTimeout(() => setDownloadingId(null), 600);
         }
     };
 
@@ -156,8 +150,24 @@ export default function ExportsPage() {
                         <div className="text-slate-500 text-[10px] uppercase tracking-wider font-semibold mb-1">Status</div>
                         <div className="font-semibold text-xs sm:text-sm">
                             {backups.length > 0 ? (
-                                <span className="capitalize text-emerald-600 flex items-center gap-1.5">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                <span
+                                    className={`capitalize flex items-center gap-1.5 ${
+                                        backups[0].status === 'failed'
+                                            ? 'text-red-600'
+                                            : backups[0].status === 'pending'
+                                            ? 'text-amber-600'
+                                            : 'text-emerald-600'
+                                    }`}
+                                >
+                                    <span
+                                        className={`w-1.5 h-1.5 rounded-full ${
+                                            backups[0].status === 'failed'
+                                                ? 'bg-red-500'
+                                                : backups[0].status === 'pending'
+                                                ? 'bg-amber-500'
+                                                : 'bg-emerald-500'
+                                        }`}
+                                    ></span>
                                     {backups[0].status}
                                 </span>
                             ) : (
