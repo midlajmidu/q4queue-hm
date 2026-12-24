@@ -93,10 +93,10 @@ function HospitalDisplayContent({ branchSlug }: { branchSlug: string }) {
 
     if (error && !snapshot) {
         return (
-            <div className="min-h-screen bg-[#F7F8FC] flex items-center justify-center p-8 text-center">
+            <div className="min-h-screen bg-[#f9fafb] flex items-center justify-center p-8 text-center">
                 <div className="bg-white border border-slate-200 rounded-2xl p-8 max-w-md shadow-sm">
-                    <h1 className="text-xl font-bold text-[#151B35]">Hospital Display Unavailable</h1>
-                    <p className="text-sm text-[#71809F] mt-2">{error}</p>
+                    <h1 className="text-xl font-bold text-[#111827]">Hospital Display Unavailable</h1>
+                    <p className="text-sm text-[#6b7280] mt-2">{error}</p>
                 </div>
             </div>
         );
@@ -125,7 +125,7 @@ export default function HospitalDisplayPage({ params }: PageProps) {
     return (
         <Suspense
             fallback={
-                <div className="min-h-screen bg-[#F7F8FC] flex items-center justify-center text-sm font-semibold text-[#71809F]">
+                <div className="min-h-screen bg-[#f9fafb] flex items-center justify-center text-sm font-semibold text-[#6b7280]">
                     Loading hospital display…
                 </div>
             }

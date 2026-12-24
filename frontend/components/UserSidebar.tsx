@@ -50,7 +50,7 @@ export default function UserSidebar({ isOpen, onClose, collapsed = false, onTogg
             dashBase = `/super-admin/${superAdminMatch[1]}/${orgSlug}/dashboard`;
         }
     }
-    const isAdmin = user?.role === "admin";
+    const isAdmin = user?.role === "admin" || user?.role === "branch_admin" || user?.role === "head_staff";
     const isGlobalOrOrgAdmin = user?.role === "super_admin" || user?.role === "organization_admin" || isImpersonating;
     const isOrgAdminUser = user?.role === "organization_admin";
     const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);

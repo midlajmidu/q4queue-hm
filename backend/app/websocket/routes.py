@@ -91,7 +91,7 @@ async def _can_operate_queue(payload: dict, queue: Queue, db) -> bool:
             select(Organization.parent_organization_id).where(Organization.id == queue.org_id)
         )
         return bool(queue_parent_id and queue_parent_id == user.parent_organization_id)
-    if user.role in {"admin", "branch_admin"} and user.org_id == queue.org_id:
+    if user.role in {"admin", "branch_admin", "head_staff"} and user.org_id == queue.org_id:
         return True
     if user.role == "staff" and user.org_id == queue.org_id:
         from app.core.deps import get_allowed_queue_ids

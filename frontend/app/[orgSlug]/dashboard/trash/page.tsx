@@ -64,7 +64,7 @@ export default function TrashPage() {
     const tz = useBranchTimezone();
     const { user, isReadOnly: authReadOnly, isImpersonating } = useAuth();
     const isReadOnly = !!authReadOnly || user?.role === "super_admin" || user?.role === "organization_admin";
-    const canRestore = !isReadOnly && (user?.role === "admin" || user?.role === "super_admin" || user?.role === "organization_admin" || isImpersonating);
+    const canRestore = !isReadOnly && (user?.role === "admin" || user?.role === "branch_admin" || user?.role === "head_staff" || user?.role === "super_admin" || user?.role === "organization_admin" || isImpersonating);
 
     // Tab state: "queues" | "staff"
     const [activeTab, setActiveTab] = useState<"queues" | "staff">("queues");
@@ -657,12 +657,14 @@ export default function TrashPage() {
 
                                                 {/* Role */}
                                                 <td className="py-4 px-5">
-                                                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider ${
-                                                        member.role === "admin"
-                                                            ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-900/40"
-                                                            : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700"
+                                                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider border ${
+                                                        member.role === "admin" || member.role === "branch_admin"
+                                                            ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-900/40"
+                                                            : member.role === "head_staff"
+                                                            ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900/40"
+                                                            : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700"
                                                     }`}>
-                                                        {member.role === "admin" ? "Admin" : "Staff"}
+                                                        {member.role === "admin" || member.role === "branch_admin" ? "Admin" : member.role === "head_staff" ? "Head Staff" : "Staff"}
                                                     </span>
                                                 </td>
 

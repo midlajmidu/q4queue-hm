@@ -62,7 +62,7 @@ export default function SuperAdminRoute({ children }: { children: ReactNode }) {
                 console.warn(`[SuperAdminRoute] Unauthorized role: ${user.role}, redirecting to /dashboard`);
                 if (user.role === "organization_admin") {
                     router.replace("/organization-admin");
-                } else if (user.role === "admin" || user.role === "branch_admin" || user.role === "staff") {
+                } else if (user.role === "admin" || user.role === "branch_admin" || user.role === "head_staff" || user.role === "staff") {
                     router.replace(`/${user.org_slug}/dashboard`);
                 } else {
                     router.replace("/dashboard");

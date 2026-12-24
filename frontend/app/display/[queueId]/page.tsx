@@ -12,7 +12,8 @@ import { Logo } from "@/components/ui/Logo";
 import { ServingToken, TableConfig } from "@/types/api";
 import type { DisplayTheme } from "@/components/display/displayTheme";
 import { NowServingDineTable } from "@/components/display/NowServingDineTable";
-import { NowServingHospitalBoard } from "@/components/display/NowServingHospitalBoard";
+import { NowServingDoctorDisplay } from "@/components/display/NowServingDoctorDisplay";
+import { PoweredByQ4Queue } from "@/components/ui/PoweredByQ4Queue";
 import { getAllTokens } from "@/lib/auth";
 import { config } from "@/lib/config";
 import type { RestaurantLayout } from "@/components/dine/hooks/useFloorLayout";
@@ -36,7 +37,7 @@ export default function DisplayQueuePage({ params }: PageProps) {
     const [isMounted, setIsMounted] = useState(false);
     const [timeString, setTimeString] = useState("");
     const [dateString, setDateString] = useState("");
-    const { theme: nextTheme, resolvedTheme } = useTheme();
+    const { theme: nextTheme, resolvedTheme, setTheme } = useTheme();
     const isDark = (nextTheme === "system" ? resolvedTheme : nextTheme) === "dark";
     const theme: DisplayTheme = isDark ? "dark" : "light";
 
@@ -178,7 +179,7 @@ export default function DisplayQueuePage({ params }: PageProps) {
     const waitingTokens = state?.waiting_tokens || [];
     const serviceLines = state?.service_lines ?? 0;
     const assignedLine = state?.serving_details?.assigned_line;
-    const customerName = state?.serving_details?.customer_name;
+    const customerName = state?.serving_details?.customer_name ?? undefined;
     const allServingTokens = state?.all_serving_tokens || [];
     const rawLogoUrl = state?.org_logo_url;
     const logoUrl = rawLogoUrl ? (rawLogoUrl.startsWith('http') ? rawLogoUrl : `${(process.env.NEXT_PUBLIC_API_URL || '').replace(/\/api\/v1\/?$/, '')}${rawLogoUrl}`) : null;
@@ -192,11 +193,11 @@ export default function DisplayQueuePage({ params }: PageProps) {
 
     if (accessDeniedMsg) {
         return (
-            <div className="min-h-screen bg-[#F7F8FC] flex items-center justify-center p-8 text-center">
-                <div className="bg-white border border-rose-200 rounded-2xl p-8 max-w-md shadow-sm space-y-3">
+            <div className={`min-h-screen flex items-center justify-center p-8 text-center ${isDark ? "bg-slate-950" : "bg-[#f9fafb]"}`}>
+                <div className={`rounded-2xl p-8 max-w-md shadow-sm space-y-3 border ${isDark ? "bg-slate-900 border-rose-800/50" : "bg-white border-rose-200"}`}>
                     <div className="text-xs font-extrabold uppercase tracking-widest text-rose-600">403 · Access Restricted</div>
-                    <h1 className="text-xl font-bold text-[#151B35]">Display Screen Locked</h1>
-                    <p className="text-sm text-[#71809F]">{accessDeniedMsg}</p>
+                    <h1 className={`text-xl font-bold ${isDark ? "text-white" : "text-[#111827]"}`}>Display Screen Locked</h1>
+                    <p className={`text-sm ${isDark ? "text-slate-400" : "text-[#6b7280]"}`}>{accessDeniedMsg}</p>
                 </div>
             </div>
         );
@@ -204,45 +205,47 @@ export default function DisplayQueuePage({ params }: PageProps) {
 
     if (isHospitalQueueDisplay && state) {
         const origin = typeof window !== "undefined" ? window.location.origin : "";
+        const servingList =
+            allServingTokens.length > 0
+                ? allServingTokens.map((t: any) => ({
+                      token_number: t.token_number,
+                      customer_name: t.customer_name || null,
+                      mr_number_display: t.mr_number_display || null,
+                  }))
+                : state.current_serving > 0
+                ? [
+                      {
+                          token_number: state.current_serving,
+                          customer_name: state.serving_details?.customer_name || null,
+                          mr_number_display: state.serving_details?.mr_number_display || null,
+                      },
+                  ]
+                : [];
+
         return (
-            <NowServingHospitalBoard
-                title={state.doctor_name || state.queue_name}
-                subtitle={[
-                    state.room_number ? `Room ${state.room_number}` : null,
-                    state.queue_name !== state.doctor_name ? state.queue_name : null,
-                ].filter(Boolean).join(" · ") || "Doctor OPD Display"}
-                rows={[
-                    {
-                        queue_id: state.queue_id,
-                        queue_name: state.queue_name,
-                        doctor_name: state.doctor_name || state.queue_name,
-                        doctor_photo_url: state.doctor_photo_url || null,
-                        doctor_status: state.doctor_status || "available",
-                        room_number: state.room_number || null,
-                        prefix: state.prefix || "",
-                        department_id: state.department_id || null,
-                        department_name: null,
-                        floor_id: state.floor_id || null,
-                        floor_name: null,
-                        is_paused: Boolean(state.is_paused),
-                        is_session_open: Boolean(state.is_active),
-                        current_token_number: state.current_serving > 0 ? state.current_serving : null,
-                        mr_number_display: null,
-                        waiting_count: state.waiting_count ?? 0,
-                        waiting_preview: (state.waiting_tokens || []).slice(0, 4).map((t) => ({ token_number: t.token_number })),
-                        session_token_cap: state.session_token_cap || null,
-                        cap_used: 0,
-                        cap_reached: false,
-                    },
-                ]}
-                waitingStripTokens={(state.waiting_tokens || []).slice(0, 12).map((t) => ({
-                    token_number: t.token_number,
-                    prefix: state.prefix || "",
-                }))}
-                qrUrl={`${origin}/join/${queueId}`}
-                qrLabel="Scan to join this doctor"
+            <NowServingDoctorDisplay
+                doctorName={state.doctor_name || state.queue_name}
+                roomNumber={state.room_number}
+                departmentName={state.department_name}
+                floorName={state.floor_name}
+                doctorStatus={state.doctor_status || "available"}
+                prefix={state.prefix || ""}
+                isActive={Boolean(state.is_active)}
+                isPaused={Boolean(state.is_paused)}
                 isConnected={isConnected}
-                pageSize={1}
+                servingTokens={servingList}
+                waitingTokens={(state.waiting_tokens || []).map((t: any) => ({
+                    token_number: t.token_number,
+                    customer_name: t.customer_name || null,
+                }))}
+                waitingCount={state.waiting_count ?? 0}
+                announcement={state.announcement}
+                hospitalSettings={state.hospital_settings}
+                qrUrl={`${origin}/join/${queueId}`}
+                theme={theme}
+                soundEnabled={soundEnabled}
+                onToggleSound={handleToggleSound}
+                onToggleTheme={() => setTheme(isDark ? "light" : "dark")}
             />
         );
     }
@@ -258,16 +261,16 @@ export default function DisplayQueuePage({ params }: PageProps) {
             {/* ═══════════════════════════════════════════════════════════
                 MOBILE LAYOUT  (hidden on lg+)
             ═══════════════════════════════════════════════════════════ */}
-            <div className={`lg:hidden min-h-screen flex flex-col transition-colors duration-300 ${isDark ? "bg-[#0B0F1E] text-slate-100" : "bg-[#F7F8FC] text-[#151B35]"}`}>
+            <div className={`lg:hidden min-h-screen flex flex-col transition-colors duration-300 ${isDark ? "bg-slate-950 text-slate-100" : "bg-[#f9fafb] text-[#111827]"}`}>
                 {/* Mobile Header */}
-                <header className={`${isDark ? "bg-[#12172B] border-[#232A45]" : "bg-white border-[#E6E8F5] shadow-[0_2px_12px_rgba(21,27,53,0.05)]"} border-b px-4 py-3 flex items-center justify-between shrink-0 sticky top-0 z-20`}>
+                <header className={`${isDark ? "bg-[#12172B] border-[#1e293b]" : "bg-white border-[#e2e8f0] shadow-[0_2px_12px_rgba(21,27,53,0.05)]"} border-b px-4 py-3 flex items-center justify-between shrink-0 sticky top-0 z-20`}>
                     <div className="flex items-center min-w-0">
                         {isDineMode ? (
-                            <span className={`font-[family-name:var(--font-display)] text-2xl font-extrabold leading-[1.25] py-0.5 tracking-tight truncate ${isDark ? "text-white" : "text-[#151B35]"}`}>
+                            <span className={`font-[family-name:var(--font-display)] text-2xl font-extrabold leading-[1.25] py-0.5 tracking-tight truncate ${isDark ? "text-white" : "text-[#111827]"}`}>
                                 {queueName || "Dining"}
                             </span>
                         ) : (
-                            <div className={`rounded-lg px-2.5 py-1.5 shrink-0 ${isDark ? "bg-white/95" : "bg-[#F0EEFF]"}`}>
+                            <div className={`rounded-lg px-2.5 py-1.5 shrink-0 ${isDark ? "bg-white/95" : "bg-[#eef2ff]"}`}>
                                 <Logo size="sm" imageClassName="h-[18px]" />
                             </div>
                         )}
@@ -277,14 +280,14 @@ export default function DisplayQueuePage({ params }: PageProps) {
                             type="button"
                             onClick={handleToggleSound}
                             aria-label={soundEnabled ? "Mute announcement chime" : "Unmute announcement chime"}
-                            className={`w-8 h-8 rounded-full flex items-center justify-center border transition-colors cursor-pointer ${isDark ? "border-[#2A3054] bg-[#1A1F3A] text-slate-200 hover:bg-[#232A45]" : "border-[#E6E8F5] bg-[#F7F8FC] text-[#151B35] hover:bg-[#F0EEFF]"}`}
+                            className={`w-8 h-8 rounded-full flex items-center justify-center border transition-colors cursor-pointer ${isDark ? "border-[#334155] bg-[#1e293b] text-slate-200 hover:bg-[#1e293b]" : "border-[#e2e8f0] bg-[#f9fafb] text-[#111827] hover:bg-[#eef2ff]"}`}
                         >
                             {soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
                         </button>
                         {/* Theme toggle */}
                         <ThemeToggle />
                         {/* Live badge */}
-                        <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wider border ${isConnected && !isPaused && isActive ? (isDark ? "bg-[#513BFA]/20 text-[#C4B5FD] border-[#513BFA]/35" : "bg-[#F0EEFF] text-[#513BFA] border-[#E2DFFD]") : isPaused ? "bg-amber-500/10 text-amber-600 dark:text-amber-300 border-amber-500/30" : "bg-red-500/10 text-red-500 border-red-500/25"}`}>
+                        <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wider border ${isConnected && !isPaused && isActive ? (isDark ? "bg-[#4f46e5]/20 text-[#a5b4fc] border-[#4f46e5]/35" : "bg-[#eef2ff] text-[#4f46e5] border-[#c7d2fe]") : isPaused ? "bg-amber-500/10 text-amber-600 dark:text-amber-300 border-amber-500/30" : "bg-red-500/10 text-red-500 border-red-500/25"}`}>
                             <span className={`w-1.5 h-1.5 rounded-full ${statusDotClass}`} />
                             {statusLabel}
                         </div>
@@ -323,13 +326,13 @@ export default function DisplayQueuePage({ params }: PageProps) {
 
                         {/* High-contrast announcement banner on mobile/tablet */}
                         {state?.announcement && (
-                            <div className={`rounded-2xl overflow-hidden flex items-stretch border ${isDark ? "bg-[#181C36] border-[#2A3054]" : "bg-[#F0EEFF] border-[#E4E0FD] shadow-sm"}`}>
-                                <div className="bg-[#513BFA] text-white px-3.5 py-3 flex items-center gap-2 shrink-0 rounded-2xl">
+                            <div className={`rounded-2xl overflow-hidden flex items-stretch border ${isDark ? "bg-[#0f172a] border-[#334155]" : "bg-[#eef2ff] border-[#c7d2fe] shadow-sm"}`}>
+                                <div className="bg-[#4f46e5] text-white px-3.5 py-3 flex items-center gap-2 shrink-0 rounded-2xl">
                                     <Megaphone className="w-4 h-4 text-white shrink-0" />
                                     <span className="text-[10px] font-extrabold uppercase tracking-wider">Notice</span>
                                 </div>
                                 <div className="px-3.5 py-2.5 flex items-center min-w-0 flex-1">
-                                    <p className={`text-sm font-bold leading-snug break-words ${isDark ? "text-white" : "text-[#151B35]"}`}>{state.announcement}</p>
+                                    <p className={`text-sm font-bold leading-snug break-words ${isDark ? "text-white" : "text-[#111827]"}`}>{state.announcement}</p>
                                 </div>
                             </div>
                         )}
@@ -359,26 +362,17 @@ export default function DisplayQueuePage({ params }: PageProps) {
                     </div>
                 </div>
 
-                <div className={`py-4 flex items-center justify-center gap-2 shrink-0 border-t ${isDark ? "bg-[#0B0F1E] border-[#232A45]" : "bg-[#F7F8FC] border-[#E6E8F5]"}`}>
-                    <span className={`text-[10px] font-semibold tracking-[0.16em] uppercase ${isDark ? "text-slate-400" : "text-[#71809F]"}`}>
-                        Powered by
-                    </span>
-                    {isDark ? (
-                        <div className="h-5 w-[92px] overflow-hidden flex items-center justify-center">
-                            <img src="/q4queue-darkThemeLogo.png" alt="Q4Queue" className="w-[130px] max-w-none h-auto" />
-                        </div>
-                    ) : (
-                        <Logo size="sm" imageClassName="h-[18px]" />
-                    )}
+                <div className={`py-4 flex items-center justify-center gap-2 shrink-0 border-t ${isDark ? "bg-slate-950 border-slate-800" : "bg-[#f9fafb] border-slate-200"}`}>
+                    <PoweredByQ4Queue theme={theme} size="sm" />
                 </div>
             </div>
 
             {/* ═══════════════════════════════════════════════════════════
                 DESKTOP LAYOUT  (hidden below lg)
             ═══════════════════════════════════════════════════════════ */}
-            <main className={`hidden lg:flex h-[100dvh] w-full flex-col select-none overflow-hidden font-sans relative transition-colors duration-300 ${isDineMode ? (isDark ? "text-slate-100 bg-[#0B0F1E] p-3.5 lg:p-5 gap-3.5 lg:gap-4" : "text-[#151B35] bg-[#F7F8FC] p-3.5 lg:p-5 gap-3.5 lg:gap-4") : (isDark ? "text-slate-100 bg-slate-950" : "text-slate-900 bg-[#f5f6f8]")}`}>
+            <main className={`hidden lg:flex h-[100dvh] w-full flex-col select-none overflow-hidden font-sans relative transition-colors duration-300 ${isDineMode ? (isDark ? "text-slate-100 bg-slate-950 p-3.5 lg:p-5 gap-3.5 lg:gap-4" : "text-[#111827] bg-[#f9fafb] p-3.5 lg:p-5 gap-3.5 lg:gap-4") : (isDark ? "text-slate-100 bg-slate-950" : "text-slate-900 bg-[#f5f6f8]")}`}>
                 {/* Background */}
-                <div className={`absolute inset-0 z-0 transition-colors duration-300 ${isDineMode ? (isDark ? "bg-[#0B0F1E]" : "bg-[#F7F8FC]") : (isDark ? "bg-[#0a0e1a]" : "bg-[#f5f6f8]")}`}></div>
+                <div className={`absolute inset-0 z-0 transition-colors duration-300 ${isDineMode ? (isDark ? "bg-slate-950" : "bg-[#f9fafb]") : (isDark ? "bg-[#0a0e1a]" : "bg-[#f5f6f8]")}`}></div>
 
                 {/* Desktop Header */}
                 <DesktopHeader
@@ -476,14 +470,14 @@ function DesktopHeader({ status, isActive, isPaused, timeString, dateString, isD
             <header
                 className={`h-[76px] lg:h-[82px] rounded-[18px] border px-6 lg:px-8 flex items-center justify-between shrink-0 z-10 relative transition-colors duration-300 ${
                     isDark
-                        ? "bg-[#12172B] border-[#232A45] text-white shadow-lg"
-                        : "bg-white border-[#E6E8F5] text-[#151B35] shadow-[0_4px_20px_rgba(21,27,53,0.04)]"
+                        ? "bg-slate-900 border-slate-800 text-white shadow-lg"
+                        : "bg-white border-slate-200 text-[#111827] shadow-xs"
                 }`}
             >
                 <div className="flex items-center min-w-0">
                     <h1
                         className={`font-[family-name:var(--font-display)] text-[32px] lg:text-[36px] font-extrabold leading-[1.25] py-1 tracking-tight truncate ${
-                            isDark ? "text-white" : "text-[#151B35]"
+                            isDark ? "text-white" : "text-[#111827]"
                         }`}
                     >
                         {queueName || "Dining"}
@@ -499,8 +493,8 @@ function DesktopHeader({ status, isActive, isPaused, timeString, dateString, isD
                         title={soundEnabled ? "Mute chime" : "Enable chime"}
                         className={`w-9 h-9 rounded-full flex items-center justify-center border transition-colors cursor-pointer ${
                             isDark
-                                ? "border-[#2A3054] bg-[#1A1F3A] text-slate-200 hover:bg-[#232A45]"
-                                : "border-[#E6E8F5] bg-[#F7F8FC] text-[#151B35] hover:bg-[#F0EEFF]"
+                                ? "border-[#334155] bg-[#1e293b] text-slate-200 hover:bg-[#1e293b]"
+                                : "border-[#e2e8f0] bg-[#f9fafb] text-[#111827] hover:bg-[#eef2ff]"
                         }`}
                     >
                         {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
@@ -514,8 +508,8 @@ function DesktopHeader({ status, isActive, isPaused, timeString, dateString, isD
                         className={`flex items-center gap-2 px-4 py-1.5 rounded-full text-xs lg:text-[13px] font-bold tracking-wider border ${
                             isConnected && !isPaused && isActive
                                 ? isDark
-                                    ? "bg-[#513BFA]/20 text-[#C4B5FD] border-[#513BFA]/35"
-                                    : "bg-[#F0EEFF] text-[#513BFA] border-[#E2DFFD]"
+                                    ? "bg-indigo-500/20 text-indigo-300 border-indigo-500/35"
+                                    : "bg-indigo-50 text-indigo-700 border-indigo-200"
                                 : isPaused
                                     ? isDark
                                         ? "bg-amber-500/15 text-amber-300 border-amber-400/30"
@@ -532,19 +526,19 @@ function DesktopHeader({ status, isActive, isPaused, timeString, dateString, isD
                     {/* Time & Date */}
                     <div
                         className={`flex flex-col items-end justify-center leading-none border-l pl-4 lg:pl-5 ${
-                            isDark ? "border-white/15" : "border-[#E5E7F2]"
+                            isDark ? "border-white/15" : "border-[#e2e8f0]"
                         }`}
                     >
                         <span
                             className={`font-[family-name:var(--font-display)] text-lg lg:text-[1.35rem] font-extrabold tracking-tight tabular-nums ${
-                                isDark ? "text-white" : "text-[#151B35]"
+                                isDark ? "text-white" : "text-[#111827]"
                             }`}
                         >
                             {timeString || "--:--"}
                         </span>
                         <span
                             className={`text-[10px] lg:text-[11px] font-semibold uppercase tracking-[0.06em] mt-1 ${
-                                isDark ? "text-slate-400" : "text-[#71809F]"
+                                isDark ? "text-slate-400" : "text-[#6b7280]"
                             }`}
                         >
                             {dateString || "---"}

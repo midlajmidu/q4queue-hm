@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status, Background
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import ensure_staff_can_access_queue, get_allowed_queue_ids, require_branch_admin_or_staff
+from app.core.deps import ensure_staff_can_access_queue, get_allowed_queue_ids, require_branch_admin, require_branch_admin_or_staff
 from app.db.deps import get_db
 from app.models.user import User
 from app.models.queue import Queue
@@ -216,6 +216,207 @@ async def staff_create_appointment(
     except Exception as e:
         await db.rollback()
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to create appointment")
+
+
+from pydantic import BaseModel, Field
+from typing import Literal
+
+
+class AppointmentSettingsPayload(BaseModel):
+    appointment_enabled: bool = True
+    slot_duration: int = Field(default=15, ge=5, le=1440)
+    slot_capacity: int = Field(default=1, ge=1, le=500)
+    advance_booking_days: int = Field(default=14, ge=1, le=365)
+    min_lead_time_mins: int = Field(default=60, ge=0, le=10080)
+    approval_mode: Literal["instant", "requires_approval", "manual"] = "instant"
+
+
+class AppointmentDefaultsPayload(AppointmentSettingsPayload):
+    apply_to: Literal["all", "non_custom"] = "non_custom"
+
+
+def _serialize_queue_appointment_cfg(q: Queue, custom_ids: set[str]) -> dict:
+    mode = getattr(q, "approval_mode", "instant") or "instant"
+    if mode == "manual":
+        mode = "requires_approval"
+    return {
+        "queue_id": str(q.id),
+        "queue_name": q.name,
+        "doctor_name": getattr(q, "doctor_name", None) or q.name,
+        "room_number": getattr(q, "room_number", None),
+        "department_id": str(q.department_id) if getattr(q, "department_id", None) else None,
+        "floor_id": str(q.floor_id) if getattr(q, "floor_id", None) else None,
+        "appointment_enabled": bool(getattr(q, "appointment_enabled", False)),
+        "slot_duration": int(getattr(q, "slot_duration", 15) or 15),
+        "slot_capacity": int(getattr(q, "slot_capacity", 1) or 1),
+        "advance_booking_days": int(getattr(q, "advance_booking_days", 14) or 14),
+        "min_lead_time_mins": int(getattr(q, "min_lead_time_mins", 60) if getattr(q, "min_lead_time_mins", None) is not None else 60),
+        "approval_mode": mode,
+        "is_custom": str(q.id) in custom_ids,
+    }
+
+
+@router.get("/settings")
+async def get_branch_appointment_settings(
+    current_user: User = Depends(require_branch_admin()),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return branch-wide default appointment settings and per-queue effective values."""
+    from app.core.constants import normalize_appointment_defaults
+    from app.models.organization import Organization
+
+    org = await db.get(Organization, current_user.org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Branch not found")
+    raw_settings = dict(getattr(org, "hospital_settings", None) or {})
+    defaults = normalize_appointment_defaults(raw_settings.get("appointment_defaults"))
+    custom_ids = set(str(x) for x in (raw_settings.get("appointment_custom_queue_ids") or []))
+
+    queues_res = await db.execute(
+        select(Queue)
+        .where(Queue.org_id == current_user.org_id, Queue.is_deleted == False)
+        .order_by(Queue.name.asc())
+    )
+    queues = list(queues_res.scalars().all())
+    return {
+        "branch_slug": org.slug,
+        "branch_type": org.branch_type,
+        "defaults": defaults,
+        "custom_queue_ids": sorted(custom_ids),
+        "queues": [_serialize_queue_appointment_cfg(q, custom_ids) for q in queues],
+    }
+
+
+@router.put("/settings/defaults")
+async def update_branch_appointment_defaults(
+    body: AppointmentDefaultsPayload,
+    current_user: User = Depends(require_branch_admin()),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save branch-wide default appointment settings and apply to all or non-custom queues."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from app.core.constants import normalize_appointment_defaults
+    from app.models.organization import Organization
+
+    org = await db.get(Organization, current_user.org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Branch not found")
+
+    raw_settings = dict(getattr(org, "hospital_settings", None) or {})
+    defaults = normalize_appointment_defaults(body.model_dump())
+    custom_ids = set(str(x) for x in (raw_settings.get("appointment_custom_queue_ids") or []))
+
+    queues_res = await db.execute(
+        select(Queue).where(Queue.org_id == current_user.org_id, Queue.is_deleted == False)
+    )
+    queues = list(queues_res.scalars().all())
+
+    updated_count = 0
+    for q in queues:
+        if body.apply_to == "non_custom" and str(q.id) in custom_ids:
+            continue
+        q.appointment_enabled = defaults["appointment_enabled"]
+        q.slot_duration = defaults["slot_duration"]
+        q.slot_capacity = defaults["slot_capacity"]
+        q.advance_booking_days = defaults["advance_booking_days"]
+        q.min_lead_time_mins = defaults["min_lead_time_mins"]
+        q.approval_mode = defaults["approval_mode"]
+        updated_count += 1
+
+    if body.apply_to == "all":
+        custom_ids = set()
+
+    raw_settings["appointment_defaults"] = defaults
+    raw_settings["appointment_custom_queue_ids"] = sorted(custom_ids)
+    org.hospital_settings = raw_settings
+    flag_modified(org, "hospital_settings")
+    await db.commit()
+
+    return {
+        "defaults": defaults,
+        "updated_count": updated_count,
+        "custom_queue_ids": sorted(custom_ids),
+        "queues": [_serialize_queue_appointment_cfg(q, custom_ids) for q in queues],
+    }
+
+
+@router.put("/settings/queues/{queue_id}")
+async def update_queue_appointment_settings(
+    queue_id: uuid.UUID,
+    body: AppointmentSettingsPayload,
+    current_user: User = Depends(require_branch_admin()),
+    db: AsyncSession = Depends(get_db),
+):
+    """Customize appointment settings for a single department/doctor queue."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from app.core.constants import normalize_appointment_defaults
+    from app.models.organization import Organization
+
+    org = await db.get(Organization, current_user.org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Branch not found")
+    q = await db.scalar(
+        select(Queue).where(Queue.id == queue_id, Queue.org_id == current_user.org_id, Queue.is_deleted == False)
+    )
+    if not q:
+        raise HTTPException(status_code=404, detail="Queue not found")
+
+    cfg = normalize_appointment_defaults(body.model_dump())
+    q.appointment_enabled = cfg["appointment_enabled"]
+    q.slot_duration = cfg["slot_duration"]
+    q.slot_capacity = cfg["slot_capacity"]
+    q.advance_booking_days = cfg["advance_booking_days"]
+    q.min_lead_time_mins = cfg["min_lead_time_mins"]
+    q.approval_mode = cfg["approval_mode"]
+
+    raw_settings = dict(getattr(org, "hospital_settings", None) or {})
+    custom_ids = set(str(x) for x in (raw_settings.get("appointment_custom_queue_ids") or []))
+    custom_ids.add(str(q.id))
+    raw_settings["appointment_custom_queue_ids"] = sorted(custom_ids)
+    org.hospital_settings = raw_settings
+    flag_modified(org, "hospital_settings")
+    await db.commit()
+    await db.refresh(q)
+    return _serialize_queue_appointment_cfg(q, custom_ids)
+
+
+@router.post("/settings/queues/{queue_id}/reset")
+async def reset_queue_appointment_settings(
+    queue_id: uuid.UUID,
+    current_user: User = Depends(require_branch_admin()),
+    db: AsyncSession = Depends(get_db),
+):
+    """Reset a single queue's appointment settings back to branch defaults."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from app.core.constants import normalize_appointment_defaults
+    from app.models.organization import Organization
+
+    org = await db.get(Organization, current_user.org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Branch not found")
+    q = await db.scalar(
+        select(Queue).where(Queue.id == queue_id, Queue.org_id == current_user.org_id, Queue.is_deleted == False)
+    )
+    if not q:
+        raise HTTPException(status_code=404, detail="Queue not found")
+
+    raw_settings = dict(getattr(org, "hospital_settings", None) or {})
+    defaults = normalize_appointment_defaults(raw_settings.get("appointment_defaults"))
+    q.appointment_enabled = defaults["appointment_enabled"]
+    q.slot_duration = defaults["slot_duration"]
+    q.slot_capacity = defaults["slot_capacity"]
+    q.advance_booking_days = defaults["advance_booking_days"]
+    q.min_lead_time_mins = defaults["min_lead_time_mins"]
+    q.approval_mode = defaults["approval_mode"]
+
+    custom_ids = set(str(x) for x in (raw_settings.get("appointment_custom_queue_ids") or []))
+    custom_ids.discard(str(q.id))
+    raw_settings["appointment_custom_queue_ids"] = sorted(custom_ids)
+    org.hospital_settings = raw_settings
+    flag_modified(org, "hospital_settings")
+    await db.commit()
+    await db.refresh(q)
+    return _serialize_queue_appointment_cfg(q, custom_ids)
 
 
 @router.get("/{appointment_id}", response_model=AppointmentResponse)
@@ -455,10 +656,15 @@ async def staff_check_in_appointment(
 @router.delete("/{appointment_id}")
 async def delete_appointment(
     appointment_id: uuid.UUID,
-    current_user: User = Depends(require_branch_admin_or_staff()),
+    current_user: User = Depends(require_branch_admin()),
     db: AsyncSession = Depends(get_db),
 ):
-    """Permanently delete an appointment record."""
+    """Permanently delete an appointment record (admin and head_staff only; normal staff blocked)."""
+    if current_user.role == "staff":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Staff members cannot delete appointments.",
+        )
     res = await db.execute(
         select(Appointment).where(
             Appointment.id == appointment_id,
@@ -468,7 +674,6 @@ async def delete_appointment(
     appt = res.scalar_one_or_none()
     if not appt:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
-    await ensure_staff_can_access_queue(db, current_user, appt.queue_id)
 
     await db.delete(appt)
     await db.commit()

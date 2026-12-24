@@ -1589,9 +1589,9 @@ async def create_org_user(
     if email_clash:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered.")
 
-    if body.role == "staff":
+    if body.role in ("staff", "head_staff"):
         current_staff_count = await db.scalar(
-            select(func.count(User.id)).where(and_(User.org_id == org_uuid, User.role == "staff"))
+            select(func.count(User.id)).where(and_(User.org_id == org_uuid, User.role.in_(["staff", "head_staff"])))
         ) or 0
         if current_staff_count >= org.max_staff:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Maximum staff limit ({org.max_staff}) reached for this organization.")

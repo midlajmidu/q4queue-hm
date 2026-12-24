@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status, Background
 from sqlalchemy import func, select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_active_user, get_current_org_admin
+from app.core.deps import get_current_active_user
 from app.db.deps import get_db
 from app.models.user import User
 from app.core.security import hash_password
@@ -35,16 +35,35 @@ router = APIRouter()
 
 # ── Dependencies ───────────────────────────────────────────────────────────────
 
-async def get_current_org_admin(
+async def require_staff_manager(
     current_user: User = Depends(get_current_active_user),
 ) -> User:
-    """Allows access to admins, organization admins and super admins."""
-    if current_user.role not in {"admin", "organization_admin", "super_admin"}:
+    """Allows branch admins, head staff, organization admins, and super admins to manage staff."""
+    if current_user.role not in {"admin", "branch_admin", "head_staff", "organization_admin", "super_admin"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Organization admin access required.",
+            detail="Admin or Head Staff access required.",
+        )
+    if current_user.role == "organization_admin" and not current_user.org_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Branch context required for organization admin.",
         )
     return current_user
+
+
+def _assert_can_manage_target(actor: User, target: User) -> None:
+    """Enforce admin -> head_staff -> staff hierarchy on mutations."""
+    if actor.role == "head_staff" and target.role != "staff":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Head Staff can only manage regular Staff accounts.",
+        )
+    if target.role not in {"staff", "head_staff"} and actor.role not in {"super_admin", "organization_admin"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You cannot modify this account role from Staff Management.",
+        )
 
 
 # ── Internal helpers ───────────────────────────────────────────────────────────
@@ -162,7 +181,7 @@ async def list_staff(
 
         filters = [
             User.org_id == current_user.org_id,
-            User.role == "staff",  # only show staff — admins excluded from this view
+            User.role.in_(["staff", "head_staff"]),  # show staff & head_staff — admins excluded from this view
             User.is_deleted == False,
         ]
         if search.strip():
@@ -213,10 +232,17 @@ async def list_staff(
 async def create_staff(
     body: StaffCreate,
     background_tasks: BackgroundTasks,
-    current_admin: User = Depends(get_current_org_admin),
+    current_admin: User = Depends(require_staff_manager),
     db: AsyncSession = Depends(get_db),
 ) -> StaffResponse:
-    """Admin-only: create a staff member scoped to the current org."""
+    """Admin or Head Staff: create a team member scoped to the current branch."""
+    requested_role = body.role if body.role in ("staff", "head_staff") else "staff"
+    if requested_role == "head_staff" and current_admin.role == "head_staff":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only branch admins can create Head Staff accounts.",
+        )
+
     # Enforce globally unique email
     clash = await db.execute(
         select(User).where(func.lower(User.email) == body.email.lower())
@@ -232,7 +258,7 @@ async def create_staff(
     
     current_staff_count = await db.scalar(
         select(func.count(User.id)).where(
-            and_(User.org_id == current_admin.org_id, User.role == "staff", User.is_active == True)
+            and_(User.org_id == current_admin.org_id, User.role.in_(["staff", "head_staff"]), User.is_active == True)
         )
     ) or 0
 
@@ -242,7 +268,7 @@ async def create_staff(
     except EntitlementError:
         raise
     
-    if current_staff_count >= org.max_staff:
+    if org and current_staff_count >= org.max_staff:
         from app.services.entitlement_service import format_limit_error_message, get_subscription_for_org
         sub = await get_subscription_for_org(db, current_admin.org_id)
         is_trial = sub.status == "trialing" if sub else False
@@ -257,14 +283,14 @@ async def create_staff(
         first_name=body.first_name,
         last_name=body.last_name,
         password_hash=hash_password(body.password),
-        role="staff",  # always fixed — no role escalation via this endpoint
+        role=requested_role,  # strictly validated against ('staff', 'head_staff')
         is_active=True,
         parent_organization_id=current_admin.parent_organization_id,
     )
     db.add(member)
     await db.flush()
     assigned_ids: list[_uuid.UUID] = []
-    if body.assigned_queue_ids is not None:
+    if requested_role == "staff" and body.assigned_queue_ids is not None:
         assigned_ids = await _sync_staff_queues(
             db, current_admin.org_id, member.id, body.assigned_queue_ids
         )
@@ -278,7 +304,7 @@ async def create_staff(
         user_id=current_admin.id,
         resource_type="user",
         resource_id=str(member.id),
-        details={"email": member.email, "role": "staff", "assigned_queue_ids": [str(q) for q in assigned_ids]}
+        details={"email": member.email, "role": requested_role, "assigned_queue_ids": [str(q) for q in assigned_ids]}
     )
 
     logger.info("Admin created staff | admin=%s new_user=%s org=%s", current_admin.id, member.id, current_admin.org_id)
@@ -297,11 +323,12 @@ async def update_staff(
     staff_id: _uuid.UUID,
     body: StaffUpdate,
     background_tasks: BackgroundTasks,
-    current_admin: User = Depends(get_current_org_admin),
+    current_admin: User = Depends(require_staff_manager),
     db: AsyncSession = Depends(get_db),
 ) -> StaffResponse:
-    """Admin-only: update email, active status, or password of a staff member. Role is immutable."""
+    """Admin or Head Staff: update email, active status, password, or assignments. Role is immutable."""
     member = await _get_staff_or_404(db, staff_id=staff_id, org_id=current_admin.org_id)
+    _assert_can_manage_target(current_admin, member)
 
     # Check email uniqueness if changing
     if body.email is not None and body.email != member.email:
@@ -329,10 +356,12 @@ async def update_staff(
     if body.new_password is not None:
         member.password_hash = hash_password(body.new_password)
 
-    if body.assigned_queue_ids is not None:
+    if member.role == "staff" and body.assigned_queue_ids is not None:
         assigned_ids = await _sync_staff_queues(
             db, current_admin.org_id, member.id, body.assigned_queue_ids
         )
+    elif member.role == "head_staff":
+        assigned_ids = await _sync_staff_queues(db, current_admin.org_id, member.id, [])
     else:
         assign_map = await _load_staff_assignments_map(db, current_admin.org_id, [member.id])
         assigned_ids = assign_map.get(member.id, [])
@@ -363,15 +392,16 @@ async def update_staff(
     description="Returns all soft-deleted staff members in the authenticated admin's organization.",
 )
 async def list_trash_staff(
-    current_admin: User = Depends(get_current_org_admin),
+    current_admin: User = Depends(require_staff_manager),
     db: AsyncSession = Depends(get_db),
 ) -> list[StaffResponse]:
-    """Admin-only: list soft-deleted staff members in the trash."""
+    """List soft-deleted staff members in Trash (head_staff sees regular staff only)."""
+    allowed_roles = ["staff"] if current_admin.role == "head_staff" else ["staff", "head_staff"]
     result = await db.execute(
         select(User).where(
             and_(
                 User.org_id == current_admin.org_id,
-                User.role == "staff",
+                User.role.in_(allowed_roles),
                 User.is_deleted == True,
             )
         ).order_by(User.deleted_at.desc())
@@ -389,11 +419,12 @@ async def list_trash_staff(
 async def delete_staff(
     staff_id: _uuid.UUID,
     background_tasks: BackgroundTasks,
-    current_admin: User = Depends(get_current_org_admin),
+    current_admin: User = Depends(require_staff_manager),
     db: AsyncSession = Depends(get_db),
 ) -> StaffResponse:
-    """Admin-only: soft-delete a staff member into Trash."""
+    """Admin or Head Staff: soft-delete a permitted staff member into Trash."""
     member = await _get_staff_or_404(db, staff_id=staff_id, org_id=current_admin.org_id)
+    _assert_can_manage_target(current_admin, member)
 
     if member.id == current_admin.id:
         raise HTTPException(
@@ -430,11 +461,12 @@ async def delete_staff(
 async def restore_staff(
     staff_id: _uuid.UUID,
     background_tasks: BackgroundTasks,
-    current_admin: User = Depends(get_current_org_admin),
+    current_admin: User = Depends(require_staff_manager),
     db: AsyncSession = Depends(get_db),
 ) -> StaffResponse:
-    """Admin-only: restore a soft-deleted staff member from Trash."""
+    """Admin or Head Staff: restore a soft-deleted staff member from Trash."""
     member = await _get_staff_or_404(db, staff_id=staff_id, org_id=current_admin.org_id, include_deleted=True)
+    _assert_can_manage_target(current_admin, member)
 
     if not member.is_deleted:
         return StaffResponse.model_validate(member)
@@ -444,7 +476,7 @@ async def restore_staff(
         select(func.count(User.id)).where(
             and_(
                 User.org_id == current_admin.org_id,
-                User.role == "staff",
+                User.role.in_(["staff", "head_staff"]),
                 User.is_deleted == False,
                 User.is_active == True,
             )
@@ -497,11 +529,12 @@ async def restore_staff(
 async def hard_delete_staff(
     staff_id: _uuid.UUID,
     background_tasks: BackgroundTasks,
-    current_admin: User = Depends(get_current_org_admin),
+    current_admin: User = Depends(require_staff_manager),
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    """Admin-only: permanently delete a staff member in the same org."""
+    """Admin or Head Staff: permanently delete a permitted staff member in the same branch."""
     member = await _get_staff_or_404(db, staff_id=staff_id, org_id=current_admin.org_id, include_deleted=True)
+    _assert_can_manage_target(current_admin, member)
 
     if member.id == current_admin.id:
         raise HTTPException(

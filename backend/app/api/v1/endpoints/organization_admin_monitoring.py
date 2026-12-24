@@ -130,7 +130,7 @@ async def get_dashboard_metrics(
         total_branches=total_branches,
         active_branches=active_branches,
         inactive_branches=total_branches - active_branches,
-        total_staff=sum(1 for s in global_staff if s.role == "staff"),
+        total_staff=sum(1 for s in global_staff if s.role in ("staff", "head_staff")),
         total_branch_admins=sum(1 for s in global_staff if s.role == "admin" or s.role == "branch_admin"),
         total_customers_waiting=waiting_today,
         total_customers_served_today=served_today,
@@ -255,7 +255,7 @@ async def get_dashboard_metrics(
         
         # Count total active staff members assigned to this branch to act as our capacity denominator (counters)
         b_staff = await db.execute(
-            select(func.count(User.id)).where(User.org_id == org_id, User.role == "staff", User.is_active == True)
+            select(func.count(User.id)).where(User.org_id == org_id, User.role.in_(["staff", "head_staff"]), User.is_active == True)
         )
         staff_count = b_staff.scalar() or 0
         if staff_count == 0:

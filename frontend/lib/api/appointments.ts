@@ -8,9 +8,12 @@ import type {
     AppointmentCreateRequest,
     AppointmentPublicPass,
     AppointmentResponse,
+    AppointmentSettingsValues,
     AppointmentUpdateRequest,
     AvailableSlotsResponse,
+    BranchAppointmentSettingsResponse,
     PublicQueueBookingInfo,
+    QueueAppointmentSettingsItem,
     StaffAppointmentCreateRequest,
 } from "@/types/api";
 
@@ -83,6 +86,39 @@ export const appointmentApi = {
             `/appointments/${appointmentId}/check-in${query}`,
             { method: "POST" }
         );
+    },
+
+    // ── Branch Appointment Settings (Settings → Appointments) ─────
+
+    getBranchAppointmentSettings: () => {
+        return request<BranchAppointmentSettingsResponse>("/appointments/settings");
+    },
+
+    updateDefaultAppointmentSettings: (
+        data: AppointmentSettingsValues & { apply_to: "all" | "non_custom" }
+    ) => {
+        return request<{
+            defaults: AppointmentSettingsValues;
+            updated_count: number;
+            custom_queue_ids: string[];
+            queues: QueueAppointmentSettingsItem[];
+        }>("/appointments/settings/defaults", {
+            method: "PUT",
+            body: JSON.stringify(data),
+        });
+    },
+
+    updateQueueAppointmentSettings: (queueId: string, data: AppointmentSettingsValues) => {
+        return request<QueueAppointmentSettingsItem>(`/appointments/settings/queues/${queueId}`, {
+            method: "PUT",
+            body: JSON.stringify(data),
+        });
+    },
+
+    resetQueueAppointmentSettings: (queueId: string) => {
+        return request<QueueAppointmentSettingsItem>(`/appointments/settings/queues/${queueId}/reset`, {
+            method: "POST",
+        });
     },
 
     // ── Public Appointments ───────────────────────────────────────,

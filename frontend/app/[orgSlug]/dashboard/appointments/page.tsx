@@ -38,7 +38,9 @@ import { localTodayStr, nowInTz, queueBusinessDate } from "@/lib/tzformat";
 import AppointmentPortalCard from "@/components/AppointmentPortalCard";
 import RescheduleAppointmentModal from "@/components/RescheduleAppointmentModal";
 import WebRTCCallModal from "@/components/organization-admin/WebRTCCallModal";
+import { DepartmentDoctorSelect } from "@/components/hospital/DepartmentDoctorSelect";
 import { useAuth } from "@/hooks/useAuth";
+import { isBranchManager } from "@/lib/roles";
 
 interface PageProps {
     params: Promise<{ orgSlug: string }>;
@@ -89,10 +91,11 @@ function formatFullDateDisplay(dateStr: string): string {
 export default function AppointmentsDashboardPage({ params }: PageProps) {
     const resolvedParams = use(params);
     const orgSlug = resolvedParams.orgSlug;
-    const { hasAppointmentFeature, isHospital, loading: branchLoading } = useBranch();
+    const { hasAppointmentFeature, isHospital, departments, loading: branchLoading } = useBranch();
     const tz = useBranchTimezone();
     const { user, isReadOnly: authReadOnly } = useAuth();
     const isReadOnly = !!authReadOnly || user?.role === "super_admin" || user?.role === "organization_admin";
+    const canDeleteAppointments = !isReadOnly && isBranchManager(user?.role);
 
     const [appointments, setAppointments] = useState<AppointmentResponse[]>([]);
     const [queues, setQueues] = useState<QueueResponse[]>([]);
@@ -101,6 +104,7 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
     // Filters
     const [activeDateTab, setActiveDateTab] = useState<DateTab>("today");
     const [customDate, setCustomDate] = useState<string>("");
+    const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>("");
     const [selectedQueueId, setSelectedQueueId] = useState<string>("");
     const [selectedStatus, setSelectedStatus] = useState<string>("");
     const [searchQuery, setSearchQuery] = useState<string>("");
@@ -499,6 +503,11 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
         appointments.forEach((appt) => {
             if (appt.appointment_date !== slotDate) return;
             if (selectedQueueId && appt.queue_id !== selectedQueueId) return;
+            if (isHospital && selectedDepartmentId && !selectedQueueId) {
+                const apptQ = queues.find((q) => q.id === appt.queue_id);
+                const apptDept = apptQ?.department_id || "__general__";
+                if (apptDept !== selectedDepartmentId) return;
+            }
             const sTime = (appt.start_time || "").slice(0, 5);
             if (!sTime) return;
             const existing = apptsByStart.get(sTime) || [];
@@ -561,7 +570,7 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
             const sortedStarts = Array.from(slotStartTimes).sort();
             return sortedStarts.map((sTime) => createSlot(sTime, false));
         }
-    }, [selectedQueueId, queues, appointments, slotDate]);
+    }, [selectedQueueId, selectedDepartmentId, isHospital, queues, appointments, slotDate]);
 
     const displayedSlots = useMemo(() => {
         if (slotFilter === "occupied") {
@@ -677,7 +686,7 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
 
     // Handle Permanent Deletion
     const handleDeleteAppointment = async (appointmentId: string, customerName: string) => {
-        if (isReadOnly) return;
+        if (!canDeleteAppointments) return;
         const isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
         const res = await Swal.fire({
             title: "Permanently Delete Appointment?",
@@ -1019,23 +1028,31 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
                                 </div>
                             </div>
 
-                            {/* Service / Queue Selector */}
-                            <div className="flex items-center gap-2 min-w-[240px]">
-                                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider shrink-0">
-                                    Service:
-                                </span>
-                                <select
+                            {/* Service / Department -> Doctor Selector */}
+                            <div className={isHospital ? "min-w-[340px]" : "min-w-[240px]"}>
+                                <DepartmentDoctorSelect
+                                    mode="filter"
+                                    layout="inline"
+                                    size="sm"
+                                    isHospital={isHospital}
+                                    departments={departments}
+                                    queues={queues.map((q) => ({
+                                        id: q.id,
+                                        name: q.name,
+                                        doctor_name: q.doctor_name,
+                                        room_number: q.room_number,
+                                        department_id: q.department_id,
+                                        department_name: departments.find((d) => d.id === q.department_id)?.name || "General",
+                                        subtitle: `${q.slot_duration || 15}m slots`,
+                                    }))}
+                                    departmentValue={selectedDepartmentId}
+                                    onDepartmentChange={setSelectedDepartmentId}
                                     value={selectedQueueId}
-                                    onChange={(e) => setSelectedQueueId(e.target.value)}
-                                    className="w-full px-3 py-2 text-xs font-semibold rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-white/10 focus:outline-none cursor-pointer"
-                                >
-                                    <option value="">All Services & Queues</option>
-                                    {queues.map((q) => (
-                                        <option key={q.id} value={q.id}>
-                                            {q.name} ({q.slot_duration || 15}m slots)
-                                        </option>
-                                    ))}
-                                </select>
+                                    onChange={setSelectedQueueId}
+                                    departmentLabel=""
+                                    doctorLabel=""
+                                    nonHospitalLabel=""
+                                />
                             </div>
                         </div>
 
@@ -1287,18 +1304,31 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
                             />
                         </div>
 
-                        {/* Queue Filter */}
-                        <div className="min-w-[160px]">
-                            <select
+                        {/* Queue / Department -> Doctor Filter */}
+                        <div className={isHospital ? "min-w-[300px]" : "min-w-[160px]"}>
+                            <DepartmentDoctorSelect
+                                mode="filter"
+                                layout="inline"
+                                size="sm"
+                                isHospital={isHospital}
+                                departments={departments}
+                                queues={queues.map((q) => ({
+                                    id: q.id,
+                                    name: q.name,
+                                    doctor_name: q.doctor_name,
+                                    room_number: q.room_number,
+                                    department_id: q.department_id,
+                                    department_name: departments.find((d) => d.id === q.department_id)?.name || "General",
+                                }))}
+                                departmentValue={selectedDepartmentId}
+                                onDepartmentChange={setSelectedDepartmentId}
                                 value={selectedQueueId}
-                                onChange={(e) => setSelectedQueueId(e.target.value)}
-                                className="w-full px-3 py-2 text-xs font-semibold rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-white/10 focus:outline-none cursor-pointer"
-                            >
-                                <option value="">All Services / Queues</option>
-                                {queues.map((q) => (
-                                    <option key={q.id} value={q.id}>{q.name}</option>
-                                ))}
-                            </select>
+                                onChange={setSelectedQueueId}
+                                departmentLabel=""
+                                doctorLabel=""
+                                nonHospitalLabel=""
+                                allDoctorsLabel="All Services / Queues"
+                            />
                         </div>
 
                         {/* Date Quick Filter Pills */}
@@ -1513,7 +1543,13 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-100 dark:divide-white/5 font-medium">
-                                        {appointments.map((appt) => {
+                                        {appointments
+                                            .filter((appt) => {
+                                                if (!isHospital || !selectedDepartmentId || selectedQueueId) return true;
+                                                const apptQ = queues.find((q) => q.id === appt.queue_id);
+                                                return (apptQ?.department_id || "__general__") === selectedDepartmentId;
+                                            })
+                                            .map((appt) => {
                                             const isConfirmed = appt.status === "confirmed";
                                             const isCheckedIn = appt.status === "checked_in";
                                             const isServing = appt.status === "serving";
@@ -1711,7 +1747,7 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
                                                             )}
 
                                                             {/* Delete Button */}
-                                                            {!isReadOnly && (
+                                                            {canDeleteAppointments && (
                                                                 <button
                                                                     onClick={() => handleDeleteAppointment(appt.id, appt.customer_name)}
                                                                     disabled={actionLoadingId === appt.id}
@@ -1778,23 +1814,32 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
                             </div>
                         ) : (
                             <form onSubmit={handleCreateBooking} className="p-6 space-y-4">
-                                {/* Queue / Service Line */}
+                                {/* Queue / Department -> Doctor */}
                                 <div>
-                                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Queue / Service Line *</label>
-                                    <select
+                                    <DepartmentDoctorSelect
+                                        mode="single"
+                                        layout="inline"
+                                        isHospital={isHospital}
+                                        departments={departments}
                                         required
-                                        value={modalQueueId}
                                         disabled={bookingSubmitting}
-                                        onChange={(e) => {
-                                            setModalQueueId(e.target.value);
+                                        queues={eligibleQueues.map((q) => ({
+                                            id: q.id,
+                                            name: q.name,
+                                            doctor_name: q.doctor_name,
+                                            room_number: q.room_number,
+                                            department_id: q.department_id,
+                                            department_name: departments.find((d) => d.id === q.department_id)?.name || "General",
+                                        }))}
+                                        value={modalQueueId}
+                                        onChange={(qid) => {
+                                            setModalQueueId(qid);
                                             setFormTouched(true);
                                         }}
-                                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-white/10 text-sm font-semibold disabled:opacity-60"
-                                    >
-                                        {eligibleQueues.map((q) => (
-                                            <option key={q.id} value={q.id}>{q.name}</option>
-                                        ))}
-                                    </select>
+                                        departmentLabel="Department"
+                                        doctorLabel="Doctor"
+                                        nonHospitalLabel="Queue / Service Line"
+                                    />
                                 </div>
 
                                 {/* Date & Slot Time */}
@@ -2392,6 +2437,7 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
                                                                 <CalendarClock className="w-4 h-4" />
                                                             </button>
                                                         )}
+                                                        {canDeleteAppointments && (
                                                         <button
                                                             type="button"
                                                             disabled={actionLoadingId === appt.id}
@@ -2405,6 +2451,7 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
                                                                 <Trash2 className="w-4 h-4" />
                                                             )}
                                                         </button>
+                                                        )}
                                                     </div>
                                                 </div>
                                             )}

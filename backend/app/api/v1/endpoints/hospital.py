@@ -112,6 +112,8 @@ class FloorResponse(BaseModel):
 class HospitalSettingsUpdate(BaseModel):
     show_mr_no_on_display: Optional[bool] = None
     mask_mr_no_on_display: Optional[bool] = None
+    show_patient_name_on_display: Optional[bool] = None
+    mask_patient_name_on_display: Optional[bool] = None
     display_rotate_seconds: Optional[int] = Field(None, ge=4, le=120)
     show_qr_on_display: Optional[bool] = None
     enable_feedback_rating: Optional[bool] = None
@@ -627,17 +629,21 @@ async def update_hospital_settings(
     org = await _require_hospital_org(db, current_user.org_id)
     from sqlalchemy.orm.attributes import flag_modified
 
-    merged = normalize_hospital_settings(getattr(org, "hospital_settings", None))
+    raw_existing = dict(getattr(org, "hospital_settings", None) or {})
+    merged_display = normalize_hospital_settings(raw_existing)
     updates = body.model_dump(exclude_none=True)
-    merged.update(updates)
-    org.hospital_settings = normalize_hospital_settings(merged)
+    merged_display.update(updates)
+    normalized_display = normalize_hospital_settings(merged_display)
+    # Preserve unrelated keys such as appointment_defaults / appointment_custom_queue_ids
+    raw_existing.update(normalized_display)
+    org.hospital_settings = raw_existing
     flag_modified(org, "hospital_settings")
     await db.commit()
     await db.refresh(org)
     return {
         "branch_slug": org.slug,
         "branch_name": org.name,
-        "hospital_settings": org.hospital_settings,
+        "hospital_settings": normalized_display,
     }
 
 

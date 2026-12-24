@@ -98,6 +98,7 @@ async def build_queue_snapshot(
                 "token_number": serving_token.token_number,
                 "session_id": str(serving_token.session_id) if getattr(serving_token, "session_id", None) else None,
                 "customer_name": serving_token.customer_name,
+                "mr_number": getattr(serving_token, "mr_number", None),
                 "assigned_line": serving_token.assigned_line,
                 "called_via_invite": serving_token.called_via_invite,
                 "entry_type": getattr(serving_token, "entry_type", "qr"),
@@ -106,7 +107,6 @@ async def build_queue_snapshot(
             }
             if is_admin:
                 serving_details["payment_status"] = getattr(serving_token, "payment_status", "pending")
-                serving_details["mr_number"] = getattr(serving_token, "mr_number", None)
                 serving_details["customer_age"] = serving_token.customer_age
                 serving_details["customer_phone"] = serving_token.customer_phone
                 serving_details["companion_names"] = serving_token.companion_names
@@ -118,6 +118,7 @@ async def build_queue_snapshot(
                 "token_number": t.token_number,
                 "session_id": str(t.session_id) if getattr(t, "session_id", None) else None,
                 "customer_name": t.customer_name,
+                "mr_number": getattr(t, "mr_number", None),
                 "assigned_line": t.assigned_line,
                 "called_via_invite": t.called_via_invite,
                 "served_at": t.served_at.isoformat() if t.served_at else None,
@@ -129,7 +130,6 @@ async def build_queue_snapshot(
             if is_admin:
                 sd["id"] = str(t.id)
                 sd["payment_status"] = getattr(t, "payment_status", "pending")
-                sd["mr_number"] = getattr(t, "mr_number", None)
                 sd["customer_phone"] = t.customer_phone
                 sd["customer_age"] = t.customer_age
                 sd["custom_data"] = getattr(t, "custom_data", None)
@@ -386,22 +386,72 @@ async def build_queue_snapshot(
         if idx < len(deleted_tokens):
             _attach_appt_info(t, deleted_tokens[idx])
 
+    is_hospital_branch = (getattr(org, "branch_type", "standard") or "standard") == "hospital"
+    hospital_settings_norm = None
+    department_name = None
+    floor_name = None
+    if is_hospital_branch:
+        from app.core.constants import (
+            format_patient_name_for_display,
+            mask_mr_number,
+            normalize_hospital_settings,
+        )
+        from app.models.hospital import HospitalDepartment, HospitalFloor
+
+        hospital_settings_norm = normalize_hospital_settings(getattr(org, "hospital_settings", None))
+        if getattr(queue, "department_id", None):
+            dept = await db.get(HospitalDepartment, queue.department_id)
+            department_name = dept.name if dept else None
+        if getattr(queue, "floor_id", None):
+            fl = await db.get(HospitalFloor, queue.floor_id)
+            floor_name = fl.name if fl else None
+
+        if serving_details:
+            serving_details["mr_number_display"] = mask_mr_number(
+                serving_details.get("mr_number"),
+                show=hospital_settings_norm["show_mr_no_on_display"],
+                mask=hospital_settings_norm["mask_mr_no_on_display"],
+            )
+        for item in all_serving_tokens:
+            item["mr_number_display"] = mask_mr_number(
+                item.get("mr_number"),
+                show=hospital_settings_norm["show_mr_no_on_display"],
+                mask=hospital_settings_norm["mask_mr_no_on_display"],
+            )
+
     # Public display sockets must never become a customer-directory API. They
-    # receive operational ticket numbers only; authenticated admin sockets keep
-    # the detailed records needed to operate the line.
+    # receive operational ticket numbers only (except Hospital per-doctor TV
+    # displays, which follow branch display privacy settings).
     if not is_admin:
         if serving_details:
+            raw_name = serving_details.get("customer_name")
+            raw_mr_disp = serving_details.get("mr_number_display")
             serving_details = {
                 key: serving_details.get(key)
                 for key in ("token_number", "assigned_line", "called_via_invite", "entry_type", "pax_count", "served_at")
             }
-        all_serving_tokens = [
-            {
+            if is_hospital_branch and hospital_settings_norm:
+                serving_details["customer_name"] = format_patient_name_for_display(
+                    raw_name,
+                    show=hospital_settings_norm["show_patient_name_on_display"],
+                    mask=hospital_settings_norm["mask_patient_name_on_display"],
+                )
+                serving_details["mr_number_display"] = raw_mr_disp
+        redacted_serving = []
+        for item in all_serving_tokens:
+            clean_item = {
                 key: item.get(key)
                 for key in ("token_number", "assigned_line", "called_via_invite", "entry_type", "pax_count", "shared_lines", "completed_lines", "served_at")
             }
-            for item in all_serving_tokens
-        ]
+            if is_hospital_branch and hospital_settings_norm:
+                clean_item["customer_name"] = format_patient_name_for_display(
+                    item.get("customer_name"),
+                    show=hospital_settings_norm["show_patient_name_on_display"],
+                    mask=hospital_settings_norm["mask_patient_name_on_display"],
+                )
+                clean_item["mr_number_display"] = item.get("mr_number_display")
+            redacted_serving.append(clean_item)
+        all_serving_tokens = redacted_serving
         recent_tokens = [
             {
                 key: item.get(key)
@@ -409,11 +459,19 @@ async def build_queue_snapshot(
             }
             for item in recent_tokens
         ]
-        waiting_tokens = [
-            {"token_number": item["token_number"]}
-            for item in waiting_tokens
-            if "token_number" in item
-        ]
+        redacted_waiting = []
+        for item in waiting_tokens:
+            if "token_number" not in item:
+                continue
+            w_item = {"token_number": item["token_number"]}
+            if is_hospital_branch and hospital_settings_norm:
+                w_item["customer_name"] = format_patient_name_for_display(
+                    item.get("customer_name"),
+                    show=hospital_settings_norm["show_patient_name_on_display"],
+                    mask=hospital_settings_norm["mask_patient_name_on_display"],
+                )
+            redacted_waiting.append(w_item)
+        waiting_tokens = redacted_waiting
         skipped_tokens = []
         deleted_tokens = []
 
@@ -454,7 +512,10 @@ async def build_queue_snapshot(
         "doctor_status": getattr(queue, "doctor_status", None) or "available",
         "session_token_cap": getattr(queue, "session_token_cap", None),
         "department_id": str(queue.department_id) if getattr(queue, "department_id", None) else None,
+        "department_name": department_name,
         "floor_id": str(queue.floor_id) if getattr(queue, "floor_id", None) else None,
+        "floor_name": floor_name,
+        "hospital_settings": hospital_settings_norm,
         "open_time": queue.open_time,
         "close_time": queue.close_time,
         "current_serving": current_serving,
@@ -504,23 +565,44 @@ async def build_queue_snapshots_dual(
         return {"public": admin_snapshot, "admin": admin_snapshot}
 
     # Redact PII for public broadcast view without deepcopying the full admin snapshot
-    # (match build_queue_snapshot's non-admin allowlist: no customer_name/PII).
+    # (match build_queue_snapshot's non-admin allowlist; Hospital per-doctor displays
+    # follow branch display privacy settings).
+    is_hospital_pub = admin_snapshot.get("branch_type") == "hospital"
+    h_cfg = admin_snapshot.get("hospital_settings") or {}
+    if is_hospital_pub:
+        from app.core.constants import format_patient_name_for_display
+
     public_serving_details = None
     if admin_snapshot.get("serving_details"):
+        raw_sd = admin_snapshot["serving_details"]
         public_serving_details = {
-            k: admin_snapshot["serving_details"].get(k)
+            k: raw_sd.get(k)
             for k in ("token_number", "assigned_line", "called_via_invite", "entry_type", "pax_count", "served_at")
-            if k in admin_snapshot["serving_details"]
+            if k in raw_sd
         }
+        if is_hospital_pub:
+            public_serving_details["customer_name"] = format_patient_name_for_display(
+                raw_sd.get("customer_name"),
+                show=bool(h_cfg.get("show_patient_name_on_display", True)),
+                mask=bool(h_cfg.get("mask_patient_name_on_display", False)),
+            )
+            public_serving_details["mr_number_display"] = raw_sd.get("mr_number_display")
 
-    public_all_serving_tokens = [
-        {
+    public_all_serving_tokens = []
+    for item in admin_snapshot.get("all_serving_tokens", []):
+        pub_item = {
             k: list(item[k]) if isinstance(item.get(k), list) else item.get(k)
             for k in ("token_number", "assigned_line", "called_via_invite", "entry_type", "pax_count", "shared_lines", "completed_lines", "served_at")
             if k in item
         }
-        for item in admin_snapshot.get("all_serving_tokens", [])
-    ]
+        if is_hospital_pub:
+            pub_item["customer_name"] = format_patient_name_for_display(
+                item.get("customer_name"),
+                show=bool(h_cfg.get("show_patient_name_on_display", True)),
+                mask=bool(h_cfg.get("mask_patient_name_on_display", False)),
+            )
+            pub_item["mr_number_display"] = item.get("mr_number_display")
+        public_all_serving_tokens.append(pub_item)
 
     public_recent_tokens = [
         {
@@ -531,11 +613,18 @@ async def build_queue_snapshots_dual(
         for item in admin_snapshot.get("recent_tokens", [])
     ]
 
-    public_waiting_tokens = [
-        {"token_number": item["token_number"]}
-        for item in admin_snapshot.get("waiting_tokens", [])
-        if "token_number" in item
-    ]
+    public_waiting_tokens = []
+    for item in admin_snapshot.get("waiting_tokens", []):
+        if "token_number" not in item:
+            continue
+        w_item = {"token_number": item["token_number"]}
+        if is_hospital_pub:
+            w_item["customer_name"] = format_patient_name_for_display(
+                item.get("customer_name"),
+                show=bool(h_cfg.get("show_patient_name_on_display", True)),
+                mask=bool(h_cfg.get("mask_patient_name_on_display", False)),
+            )
+        public_waiting_tokens.append(w_item)
 
     public_snapshot = {
         **admin_snapshot,

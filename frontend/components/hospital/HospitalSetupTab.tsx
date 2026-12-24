@@ -30,6 +30,8 @@ interface HospitalSetupTabProps {
 const DEFAULT_SETTINGS: HospitalSettings = {
     show_mr_no_on_display: false,
     mask_mr_no_on_display: true,
+    show_patient_name_on_display: true,
+    mask_patient_name_on_display: false,
     display_rotate_seconds: 10,
     show_qr_on_display: true,
     enable_feedback_rating: true,
@@ -552,6 +554,38 @@ export function HospitalSetupTab({ orgSlug, canEdit }: HospitalSetupTabProps) {
 
                 <div className="p-6 divide-y divide-slate-100 dark:divide-white/5">
                     <label className="flex items-center justify-between gap-4 py-3.5 first:pt-0 cursor-pointer">
+                        <div>
+                            <div className="text-sm font-semibold text-slate-900 dark:text-white">Show Patient Name on Doctor TV Display</div>
+                            <div className="text-xs text-slate-500 dark:text-slate-400">
+                                Displays the serving and waiting patient names on each doctor&apos;s room display screen.
+                            </div>
+                        </div>
+                        <input
+                            type="checkbox"
+                            disabled={!canEdit}
+                            checked={hSettings.show_patient_name_on_display ?? true}
+                            onChange={(e) => setHSettings((prev) => ({ ...prev, show_patient_name_on_display: e.target.checked }))}
+                            className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                    </label>
+
+                    <label className={`flex items-center justify-between gap-4 py-3.5 ${!(hSettings.show_patient_name_on_display ?? true) ? "opacity-50" : "cursor-pointer"}`}>
+                        <div>
+                            <div className="text-sm font-semibold text-slate-900 dark:text-white">Mask Patient Name on TV Displays</div>
+                            <div className="text-xs text-slate-500 dark:text-slate-400">
+                                Shows abbreviated names (e.g. Abijith P.) instead of full names for privacy.
+                            </div>
+                        </div>
+                        <input
+                            type="checkbox"
+                            disabled={!canEdit || !(hSettings.show_patient_name_on_display ?? true)}
+                            checked={Boolean(hSettings.mask_patient_name_on_display)}
+                            onChange={(e) => setHSettings((prev) => ({ ...prev, mask_patient_name_on_display: e.target.checked }))}
+                            className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                    </label>
+
+                    <label className="flex items-center justify-between gap-4 py-3.5 cursor-pointer">
                         <div>
                             <div className="text-sm font-semibold text-slate-900 dark:text-white">Show MR No on TV Displays</div>
                             <div className="text-xs text-slate-500 dark:text-slate-400">

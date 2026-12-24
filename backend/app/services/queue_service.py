@@ -134,6 +134,27 @@ async def create_queue(
     elif queue_type != "zone" and service_lines > 0:
         queue_type = "service_lines"
 
+    raw_org_settings = getattr(org, "hospital_settings", None) if org else None
+    has_saved_defaults = isinstance(raw_org_settings, dict) and isinstance(raw_org_settings.get("appointment_defaults"), dict)
+    if has_saved_defaults:
+        from app.core.constants import normalize_appointment_defaults
+        appt_defaults = normalize_appointment_defaults(raw_org_settings.get("appointment_defaults"))
+        eff_appt_enabled = appt_defaults["appointment_enabled"]
+        eff_slot_duration = appt_defaults["slot_duration"]
+        eff_slot_capacity = appt_defaults["slot_capacity"]
+        eff_advance_days = appt_defaults["advance_booking_days"]
+        eff_min_lead_time = appt_defaults["min_lead_time_mins"]
+        eff_approval_mode = appt_defaults["approval_mode"]
+    else:
+        eff_appt_enabled = bool(data.appointment_enabled) if not is_hospital else (True if data.appointment_enabled is None else bool(data.appointment_enabled))
+        eff_slot_duration = data.slot_duration or 15
+        eff_slot_capacity = data.slot_capacity or 1
+        eff_advance_days = data.advance_booking_days or 14
+        eff_min_lead_time = getattr(data, "min_lead_time_mins", None) if getattr(data, "min_lead_time_mins", None) is not None else 60
+        eff_approval_mode = (getattr(data, "approval_mode", None) or "instant")
+        if eff_approval_mode == "manual":
+            eff_approval_mode = "requires_approval"
+
     queue = Queue(
         org_id=org_id,
         name=data.name,
@@ -149,10 +170,12 @@ async def create_queue(
         custom_fields=fields if fields else None,
         open_time=data.open_time,
         close_time=data.close_time,
-        appointment_enabled=bool(data.appointment_enabled) if not is_hospital else (True if data.appointment_enabled is None else bool(data.appointment_enabled)),
-        slot_duration=data.slot_duration or 15,
-        slot_capacity=data.slot_capacity or 1,
-        advance_booking_days=data.advance_booking_days or 14,
+        appointment_enabled=eff_appt_enabled,
+        slot_duration=eff_slot_duration,
+        slot_capacity=eff_slot_capacity,
+        advance_booking_days=eff_advance_days,
+        min_lead_time_mins=eff_min_lead_time,
+        approval_mode=eff_approval_mode,
         industry_template="hospital" if is_hospital else (data.industry_template or "general"),
         department_id=data.department_id if is_hospital else None,
         floor_id=data.floor_id if is_hospital else None,

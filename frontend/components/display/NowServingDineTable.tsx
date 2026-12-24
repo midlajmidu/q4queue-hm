@@ -202,21 +202,21 @@ export function NowServingDineTable({
             <div
                 className={`rounded-2xl border overflow-hidden p-2 ${
                     isDark
-                        ? "border-[#232A45] bg-[#12172B] shadow-xl"
-                        : "border-[#E6E4F8] bg-white shadow-[0_6px_24px_rgba(81,59,250,0.06)]"
+                        ? "border-[#1e293b] bg-[#0f172a] shadow-xl"
+                        : "border-[#e2e8f0] bg-white shadow-[0_6px_24px_rgba(79,70,229,0.06)]"
                 }`}
             >
                 <div
                     className={`grid grid-cols-12 rounded-t-xl text-[10px] font-bold uppercase tracking-[0.08em] ${
                         isDark
-                            ? "bg-[#1A1F3A] text-slate-400 border-b border-[#282F52]"
-                            : "bg-[#F0EEFF] text-[#71809F] border-b border-[#E3DFFC]"
+                            ? "bg-[#1e293b] text-slate-400 border-b border-[#334155]"
+                            : "bg-[#eef2ff] text-[#6b7280] border-b border-[#e2e8f0]"
                     }`}
                 >
                     <div className="col-span-3 px-2.5 py-2.5 truncate">Table No</div>
                     <div
                         className={`${hasMultipleFloors ? "col-span-4" : "col-span-7"} px-2.5 py-2.5 border-l truncate ${
-                            isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
+                            isDark ? "border-[#334155]" : "border-[#e2e8f0]"
                         }`}
                     >
                         Assigned
@@ -224,7 +224,7 @@ export function NowServingDineTable({
                     {hasMultipleFloors && (
                         <div
                             className={`col-span-3 px-2 py-2.5 border-l truncate ${
-                                isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
+                                isDark ? "border-[#334155]" : "border-[#e2e8f0]"
                             }`}
                         >
                             Floor
@@ -232,7 +232,7 @@ export function NowServingDineTable({
                     )}
                     <div
                         className={`col-span-2 px-2 py-2.5 border-l text-center ${
-                            isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
+                            isDark ? "border-[#334155]" : "border-[#e2e8f0]"
                         }`}
                     >
                         Pax
@@ -241,13 +241,13 @@ export function NowServingDineTable({
                 {dineTokens.length === 0 ? (
                     <div
                         className={`px-4 py-8 text-center text-xs font-medium ${
-                            isDark ? "text-slate-400" : "text-[#71809F]"
+                            isDark ? "text-slate-400" : "text-[#6b7280]"
                         }`}
                     >
                         No tables assigned yet
                     </div>
                 ) : (
-                    <div className={`divide-y ${isDark ? "divide-[#232A45]" : "divide-[#ECEEF7]"}`}>
+                    <div className={`divide-y ${isDark ? "divide-[#1e293b]" : "divide-[#e2e8f0]"}`}>
                         {dineTokens.map((token: any, idx: number) => {
                             const pax = resolveDisplayPax(token, token.token_number === serving ? servingPax : null);
                             const primaryLine = getActiveLines(token)[0];
@@ -266,8 +266,8 @@ export function NowServingDineTable({
                                     <div
                                         className={`col-span-3 px-2.5 py-3 flex items-center font-extrabold tracking-tight tabular-nums truncate border-b-[2px] ${
                                             isDark
-                                                ? "bg-[#191D38] text-white border-[#12172B]"
-                                                : "bg-[#F0EEFF] text-[#151B35] border-white"
+                                                ? "bg-[#191D38] text-white border-[#0f172a]"
+                                                : "bg-[#eef2ff] text-[#111827] border-white"
                                         }`}
                                     >
                                         <span className="truncate">
@@ -276,7 +276,7 @@ export function NowServingDineTable({
                                     </div>
                                     <div
                                         className={`${hasMultipleFloors ? "col-span-4" : "col-span-7"} px-2.5 py-3 flex items-center font-extrabold uppercase truncate border-l ${
-                                            isDark ? "border-[#232A45] text-white" : "border-[#ECEEF7] text-[#151B35]"
+                                            isDark ? "border-[#1e293b] text-white" : "border-[#e2e8f0] text-[#111827]"
                                         }`}
                                     >
                                         <span className="truncate">{getAssignedLabel(token)}</span>
@@ -284,7 +284,7 @@ export function NowServingDineTable({
                                     {hasMultipleFloors && (
                                         <div
                                             className={`col-span-3 px-2 py-3 flex items-center font-semibold truncate border-l ${
-                                                isDark ? "border-[#232A45] text-slate-300" : "border-[#ECEEF7] text-[#151B35]"
+                                                isDark ? "border-[#1e293b] text-slate-300" : "border-[#e2e8f0] text-[#111827]"
                                             }`}
                                         >
                                             <span className="truncate">{floorShort}</span>
@@ -292,14 +292,14 @@ export function NowServingDineTable({
                                     )}
                                     <div
                                         className={`col-span-2 px-1.5 py-2.5 flex items-center justify-center border-l ${
-                                            isDark ? "border-[#232A45]" : "border-[#ECEEF7]"
+                                            isDark ? "border-[#1e293b]" : "border-[#e2e8f0]"
                                         }`}
                                     >
                                         <span
                                             className={`inline-flex min-w-[34px] items-center justify-center rounded-full px-2.5 py-1 text-xs font-extrabold tabular-nums ${
                                                 isDark
-                                                    ? "bg-[#513BFA]/20 text-[#A78BFA] border border-[#513BFA]/30"
-                                                    : "bg-[#F0EEFF] text-[#513BFA]"
+                                                    ? "bg-[#4f46e5]/20 text-[#a5b4fc] border border-[#4f46e5]/30"
+                                                    : "bg-[#eef2ff] text-[#4f46e5]"
                                             }`}
                                         >
                                             {pax ?? "—"}
@@ -321,16 +321,16 @@ export function NowServingDineTable({
         <div
             className={`flex-1 flex flex-col min-h-0 overflow-hidden rounded-[20px] border p-2.5 lg:p-3.5 transition-colors duration-300 ${
                 isDark
-                    ? "border-[#232A45] bg-[#12172B] shadow-2xl"
-                    : "border-[#E6E4F8] bg-white shadow-[0_8px_32px_rgba(81,59,250,0.06)]"
+                    ? "border-[#1e293b] bg-[#0f172a] shadow-2xl"
+                    : "border-[#e2e8f0] bg-white shadow-[0_8px_32px_rgba(79,70,229,0.06)]"
             }`}
         >
             {/* Column Header Bar */}
             <div
                 className={`grid grid-cols-12 shrink-0 rounded-t-[14px] overflow-hidden border-b text-xs lg:text-sm xl:text-[15px] font-bold uppercase tracking-[0.08em] select-none ${
                     isDark
-                        ? "bg-[#1A1F3A] text-slate-400 border-[#282F52]"
-                        : "bg-[#F0EEFF] text-[#71809F] border-[#E3DFFC]"
+                        ? "bg-[#1e293b] text-slate-400 border-[#334155]"
+                        : "bg-[#eef2ff] text-[#6b7280] border-[#e2e8f0]"
                 }`}
             >
                 <div className="col-span-2 px-5 lg:px-7 py-3.5 lg:py-4 flex items-center">
@@ -338,7 +338,7 @@ export function NowServingDineTable({
                 </div>
                 <div
                     className={`${hasMultipleFloors ? "col-span-5" : "col-span-8"} px-6 lg:px-8 py-3.5 lg:py-4 flex items-center border-l ${
-                        isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
+                        isDark ? "border-[#334155]" : "border-[#e2e8f0]"
                     }`}
                 >
                     Table Assigned
@@ -346,7 +346,7 @@ export function NowServingDineTable({
                 {hasMultipleFloors && (
                     <div
                         className={`col-span-3 px-6 lg:px-7 py-3.5 lg:py-4 flex items-center border-l ${
-                            isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
+                            isDark ? "border-[#334155]" : "border-[#e2e8f0]"
                         }`}
                     >
                         Floor Name
@@ -354,7 +354,7 @@ export function NowServingDineTable({
                 )}
                 <div
                     className={`col-span-2 px-4 lg:px-6 py-3.5 lg:py-4 flex items-center justify-center border-l ${
-                        isDark ? "border-[#262C4D]" : "border-[#E4E0FA]"
+                        isDark ? "border-[#334155]" : "border-[#e2e8f0]"
                     }`}
                 >
                     Pax
@@ -367,8 +367,8 @@ export function NowServingDineTable({
                     <div
                         className={`w-16 h-16 rounded-2xl flex items-center justify-center mb-4 ${
                             isDark
-                                ? "bg-[#513BFA]/15 text-[#A78BFA] border border-[#513BFA]/30"
-                                : "bg-[#F0EEFF] text-[#513BFA]"
+                                ? "bg-[#4f46e5]/15 text-[#a5b4fc] border border-[#4f46e5]/30"
+                                : "bg-[#eef2ff] text-[#4f46e5]"
                         }`}
                     >
                         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -379,14 +379,14 @@ export function NowServingDineTable({
                     </div>
                     <p
                         className={`font-[family-name:var(--font-display)] text-2xl lg:text-3xl font-bold ${
-                            isDark ? "text-white" : "text-[#151B35]"
+                            isDark ? "text-white" : "text-[#111827]"
                         }`}
                     >
                         Waiting for Table Assignments
                     </p>
                     <p
                         className={`text-sm lg:text-base mt-2 ${
-                            isDark ? "text-slate-400" : "text-[#71809F]"
+                            isDark ? "text-slate-400" : "text-[#6b7280]"
                         }`}
                     >
                         Assigned tables will appear automatically on this screen.
@@ -408,19 +408,19 @@ export function NowServingDineTable({
                                 className={`grid grid-cols-12 items-stretch min-h-[76px] lg:min-h-[92px] flex-1 max-h-[126px] ${
                                     !isLast
                                         ? isDark
-                                            ? "border-b border-[#232A45]"
-                                            : "border-b border-[#ECEEF7]"
+                                            ? "border-b border-[#1e293b]"
+                                            : "border-b border-[#e2e8f0]"
                                         : ""
                                 }`}
                             >
                                 {/* 1. Table No */}
                                 <div
                                     className={`col-span-2 px-5 lg:px-7 py-4 flex items-center transition-colors ${
-                                        isLast ? "rounded-bl-[14px]" : isDark ? "border-b-[3px] border-[#12172B]" : "border-b-[3px] border-white"
+                                        isLast ? "rounded-bl-[14px]" : isDark ? "border-b-[3px] border-[#0f172a]" : "border-b-[3px] border-white"
                                     } ${
                                         isDark
                                             ? "bg-[#191D38] text-white"
-                                            : "bg-[#F0EEFF] text-[#151B35]"
+                                            : "bg-[#eef2ff] text-[#111827]"
                                     }`}
                                 >
                                     <span className={`font-[family-name:var(--font-display)] font-extrabold tracking-tight tabular-nums truncate ${
@@ -436,8 +436,8 @@ export function NowServingDineTable({
                                 <div
                                     className={`${hasMultipleFloors ? "col-span-5" : "col-span-8"} px-6 lg:px-8 py-4 flex items-center border-l ${
                                         isDark
-                                            ? "bg-[#12172B] border-[#232A45] text-white"
-                                            : "bg-white border-[#ECEEF7] text-[#151B35]"
+                                            ? "bg-[#0f172a] border-[#1e293b] text-white"
+                                            : "bg-white border-[#e2e8f0] text-[#111827]"
                                     }`}
                                 >
                                     <span className="font-[family-name:var(--font-display)] text-2xl lg:text-4xl xl:text-[2.5rem] font-extrabold tracking-tight truncate uppercase">
@@ -450,8 +450,8 @@ export function NowServingDineTable({
                                     <div
                                         className={`col-span-3 px-6 lg:px-7 py-4 flex items-center border-l ${
                                             isDark
-                                                ? "bg-[#12172B] border-[#232A45] text-slate-200"
-                                                : "bg-white border-[#ECEEF7] text-[#151B35]"
+                                                ? "bg-[#0f172a] border-[#1e293b] text-slate-200"
+                                                : "bg-white border-[#e2e8f0] text-[#111827]"
                                         }`}
                                     >
                                         <span className="text-lg lg:text-2xl xl:text-[1.6rem] font-bold tracking-tight truncate">
@@ -466,20 +466,20 @@ export function NowServingDineTable({
                                         isLast ? "rounded-br-[14px]" : ""
                                     } ${
                                         isDark
-                                            ? "bg-[#12172B] border-[#232A45]"
-                                            : "bg-white border-[#ECEEF7]"
+                                            ? "bg-[#0f172a] border-[#1e293b]"
+                                            : "bg-white border-[#e2e8f0]"
                                     }`}
                                 >
                                     <span
                                         className={`inline-flex min-w-[92px] lg:min-w-[140px] xl:min-w-[164px] items-center justify-center rounded-full px-6 lg:px-8 py-2 lg:py-2.5 ${
                                             isDark
-                                                ? "bg-[#513BFA]/20 border border-[#513BFA]/30"
-                                                : "bg-[#F0EEFF]"
+                                                ? "bg-[#4f46e5]/20 border border-[#4f46e5]/30"
+                                                : "bg-[#eef2ff]"
                                         }`}
                                     >
                                         <span
                                             className={`font-[family-name:var(--font-display)] text-2xl lg:text-4xl xl:text-[2.5rem] font-extrabold tabular-nums leading-none ${
-                                                isDark ? "text-[#A78BFA]" : "text-[#513BFA]"
+                                                isDark ? "text-[#a5b4fc]" : "text-[#4f46e5]"
                                             }`}
                                         >
                                             {pax ?? "—"}

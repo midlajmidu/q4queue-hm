@@ -327,7 +327,7 @@ async def subscription_summary(db: AsyncSession, org_id: uuid.UUID) -> dict:
     usage_values = {
         "branches.max": await db.scalar(select(func.count(Organization.id)).where(Organization.parent_organization_id == parent_id)) or 0,
         "queues.max": await db.scalar(select(func.count(Queue.id)).where(Queue.org_id == org_id, Queue.is_deleted == False)) or 0,
-        "staff_users.max": await db.scalar(select(func.count(User.id)).where(User.org_id == org_id, User.role == "staff", User.is_active == True)) or 0,
+        "staff_users.max": await db.scalar(select(func.count(User.id)).where(User.org_id == org_id, User.role.in_(["staff", "head_staff"]), User.is_active == True)) or 0,
     }
     cumulative = (await db.execute(select(EntitlementUsage).where(EntitlementUsage.subscription_id == subscription.id))).scalars().all()
     for row in cumulative:

@@ -13,6 +13,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { EntitlementLimitNotice } from "@/components/EntitlementLimitNotice";
 import { ContactSalesModal } from "@/components/ContactSalesModal";
+import { DepartmentDoctorSelect } from "@/components/hospital/DepartmentDoctorSelect";
+import { canManageHeadStaff, isBranchManager, getRoleBadgeLabel } from "@/lib/roles";
 
 const PAGE_SIZE = 20;
 const DEBOUNCE_MS = 350;
@@ -118,14 +120,17 @@ function StatusBadge({ active }: { active: boolean; presence?: PresenceState }) 
 }
 
 function RoleBadge({ role }: { role: string }) {
-  const isAdmin = role === "admin";
+  const isAdmin = role === "admin" || role === "branch_admin";
+  const isHead = role === "head_staff";
   return (
-    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
-      isAdmin 
-        ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-900/40" 
-        : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700"
+    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+      isAdmin
+        ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-900/40"
+        : isHead
+        ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900/40"
+        : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700"
     }`}>
-      {isAdmin ? "Admin" : "Staff"}
+      {getRoleBadgeLabel(role)}
     </span>
   );
 }
@@ -165,18 +170,24 @@ function StatCard({ label, value, color }: { label: string; value: number | stri
 
 // ─── Staff Modal ──────────────────────────────────────────────────────────────
 
-function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospitalQueues = [] }: {
+function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospitalQueues = [], departments = [], callerRole }: {
   mode: "create" | "edit";
   member?: StaffMember;
   onClose: () => void;
   onSaved: (m: StaffMember) => void;
   isHospital?: boolean;
   hospitalQueues?: QueueResponse[];
+  departments?: Array<{ id: string; name: string }>;
+  callerRole?: string | null;
 }) {
   const isEdit = mode === "edit";
+  const allowHeadStaffChoice = canManageHeadStaff(callerRole);
   const [firstName, setFirstName] = useState(member?.first_name ?? "");
   const [lastName, setLastName] = useState(member?.last_name ?? "");
   const [email, setEmail] = useState(member?.email ?? "");
+  const [selectedRole, setSelectedRole] = useState<"staff" | "head_staff">(
+    member?.role === "head_staff" ? "head_staff" : "staff"
+  );
   const [isActive, setIsActive] = useState(member?.is_active ?? true);
   const [assignedQueueIds, setAssignedQueueIds] = useState<string[]>(member?.assigned_queue_ids ?? []);
   const [password, setPassword] = useState("");
@@ -222,12 +233,17 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
         if (email !== member.email) update.email = email;
         if (isActive !== member.is_active) update.is_active = isActive;
         if (newPassword) update.new_password = newPassword;
-        if (isHospital) update.assigned_queue_ids = assignedQueueIds;
+        if (isHospital && selectedRole === "staff") update.assigned_queue_ids = assignedQueueIds;
         result = await api.updateStaff(member.id, update);
       } else {
-        result = await api.createStaff({ 
-          email, first_name: firstName, last_name: lastName, password,
-          ...(isHospital ? { assigned_queue_ids: assignedQueueIds } : {}),
+        const effectiveRole: "staff" | "head_staff" = allowHeadStaffChoice ? selectedRole : "staff";
+        result = await api.createStaff({
+          email,
+          first_name: firstName,
+          last_name: lastName,
+          password,
+          role: effectiveRole,
+          ...(isHospital && effectiveRole === "staff" ? { assigned_queue_ids: assignedQueueIds } : {}),
         });
       }
       onSaved(result);
@@ -350,48 +366,71 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
             </div>
           )}
 
-          {/* Hospital Assigned Queue(s) Multi-Select */}
-          {isHospital && (
+          {/* Role Selection (create: visible only to admin/org_admin/super_admin, hidden for head_staff) */}
+          {!isEdit && allowHeadStaffChoice && (
+            <div>
+              <label className={labelCls}>Role <span className="text-rose-500">*</span></label>
+              <select
+                value={selectedRole}
+                disabled={isSaving}
+                onChange={(e) => {
+                  const next = e.target.value as "staff" | "head_staff";
+                  setSelectedRole(next);
+                  if (next === "head_staff") setAssignedQueueIds([]);
+                }}
+                className={inputCls}
+              >
+                <option value="staff">Staff</option>
+                <option value="head_staff">Head Staff</option>
+              </select>
+              {selectedRole === "head_staff" && (
+                <p className="text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/50 rounded-lg px-3 py-2 mt-2">
+                  Head Staff has full branch access across all queues, displays, and settings, except creating or managing other Head Staff accounts.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Read-only role indicator when editing */}
+          {isEdit && (
+            <div className="flex items-center justify-between bg-slate-50/70 dark:bg-slate-800/50 border border-slate-100 dark:border-white/10 rounded-xl px-3.5 py-2.5">
+              <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">Role</span>
+              <RoleBadge role={selectedRole} />
+            </div>
+          )}
+
+          {/* Hospital Assigned Queue(s) — Cascading Department -> Doctor (only for normal staff) */}
+          {isHospital && selectedRole === "staff" && (
             <div className="pt-1">
-              <label className={labelCls}>Assigned Doctor Queue(s)</label>
+              <label className={labelCls}>Assigned Doctor (Department → Doctor)</label>
               {hospitalQueues.length === 0 ? (
                 <p className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-white/10 rounded-xl px-3 py-2.5">
                   No queues created yet. Create doctor queues first, then assign staff here.
                 </p>
               ) : (
-                <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 dark:divide-white/5 border border-slate-200 dark:border-white/10 rounded-xl bg-slate-50/50 dark:bg-slate-800/40">
-                  {hospitalQueues.map((q) => {
-                    const checked = assignedQueueIds.includes(q.id);
-                    return (
-                      <label
-                        key={q.id}
-                        className="flex items-center gap-2.5 px-3 py-2 text-xs cursor-pointer hover:bg-indigo-50/60 dark:hover:bg-indigo-950/30"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            setAssignedQueueIds((prev) =>
-                              e.target.checked ? [...prev, q.id] : prev.filter((id) => id !== q.id)
-                            );
-                          }}
-                          className="w-4 h-4 rounded text-indigo-600 border-slate-300"
-                        />
-                        <span className="flex-1 min-w-0">
-                          <span className="font-semibold text-slate-900 dark:text-white block truncate">
-                            {q.doctor_name || q.name}
-                          </span>
-                          <span className="text-[11px] text-slate-500 truncate block">
-                            {q.name}{q.room_number ? ` · Room ${q.room_number}` : ""}
-                          </span>
-                        </span>
-                      </label>
-                    );
-                  })}
+                <div className="p-3.5 rounded-xl bg-slate-50/60 dark:bg-slate-800/40 border border-slate-200 dark:border-white/10">
+                  <DepartmentDoctorSelect
+                    mode="multi"
+                    size="sm"
+                    isHospital={true}
+                    departments={departments}
+                    queues={hospitalQueues.map((q) => ({
+                      id: q.id,
+                      name: q.name,
+                      doctor_name: q.doctor_name,
+                      room_number: q.room_number,
+                      department_id: q.department_id,
+                      department_name:
+                        departments.find((d) => d.id === q.department_id)?.name || "General",
+                    }))}
+                    values={assignedQueueIds}
+                    onChangeValues={setAssignedQueueIds}
+                    disabled={isSaving}
+                  />
                 </div>
               )}
               <p className="text-[11px] text-slate-500 mt-1.5">
-                Hospital staff can only manage and view analytics/displays for their assigned queue(s).
+                Hospital staff can only manage and view analytics/displays for their assigned doctor queue(s).
               </p>
             </div>
           )}
@@ -528,7 +567,7 @@ export default function StaffPage() {
   const orgSlug = params?.orgSlug as string;
   const dashBase = useDashBase();
   const { user, isReadOnly } = useAuth();
-  const isAdmin = user?.role === "admin";
+  const isAdmin = isBranchManager(user?.role);
   const canEdit = isAdmin && !isReadOnly;
 
   const [members, setMembers] = useState<StaffMember[]>([]);
@@ -639,7 +678,7 @@ export default function StaffPage() {
   }, [deleteMember, toast]);
 
   const tz = useBranchTimezone();
-  const { isHospital } = useBranch();
+  const { isHospital, departments } = useBranch();
   const [hospitalQueues, setHospitalQueues] = useState<QueueResponse[]>([]);
   useEffect(() => {
     if (!isHospital) return;
@@ -702,8 +741,8 @@ export default function StaffPage() {
       <style>{FONT_IMPORT}</style>
 
       <Toast toasts={toasts} onDismiss={dismissToast} />
-      {showCreate && <StaffModal mode="create" onClose={() => setShowCreate(false)} onSaved={handleSaved} isHospital={isHospital} hospitalQueues={hospitalQueues} />}
-      {editMember && <StaffModal mode="edit" member={editMember} onClose={() => setEditMember(null)} onSaved={handleSaved} isHospital={isHospital} hospitalQueues={hospitalQueues} />}
+      {showCreate && <StaffModal mode="create" onClose={() => setShowCreate(false)} onSaved={handleSaved} isHospital={isHospital} hospitalQueues={hospitalQueues} departments={departments} callerRole={user?.role} />}
+      {editMember && <StaffModal mode="edit" member={editMember} onClose={() => setEditMember(null)} onSaved={handleSaved} isHospital={isHospital} hospitalQueues={hospitalQueues} departments={departments} callerRole={user?.role} />}
       {deactivateMember && <ConfirmDeactivateModal member={deactivateMember} onClose={() => setDeactivateMember(null)} onConfirm={handleDeactivate} isLoading={isDeactivating} />}
       {deleteMember && <ConfirmDeleteModal member={deleteMember} onClose={() => setDeleteMember(null)} onConfirm={handleDelete} isLoading={isDeleting} />}
 
@@ -869,7 +908,7 @@ export default function StaffPage() {
 
                         {isHospital && (
                           <td style={tdStyle}>
-                            {m.role === "admin" ? (
+                            {m.role === "admin" || m.role === "head_staff" ? (
                               <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">All Queues</span>
                             ) : (m.assigned_queue_ids && m.assigned_queue_ids.length > 0) ? (
                               <div className="flex flex-wrap gap-1 max-w-[260px]">
@@ -904,6 +943,9 @@ export default function StaffPage() {
                         {/* Actions */}
                         {canEdit && (
                           <td style={{ ...tdStyle, textAlign: "right" }}>
+                            {m.role === "head_staff" && !canManageHeadStaff(user?.role) ? (
+                              <span className="text-[11px] font-medium text-slate-400 pr-2">Admin only</span>
+                            ) : (
                             <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 6 }}>
                               <button
                                 onClick={() => setEditMember(m)}
@@ -943,6 +985,7 @@ export default function StaffPage() {
                                 <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></svg>
                               </button>
                             </div>
+                            )}
                           </td>
                         )}
                       </tr>

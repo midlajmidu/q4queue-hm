@@ -215,7 +215,7 @@ export default function QueueTokenSettings({
     isDineMode,
     onUpdate
 }: QueueTokenSettingsProps) {
-    const { hasAppointmentFeature, branchType, settings } = useBranch();
+    const { branchType, settings } = useBranch();
     const [queueIsDine, setQueueIsDine] = useState<boolean>(false);
 
     const effectiveIsDine = Boolean(
@@ -236,38 +236,13 @@ export default function QueueTokenSettings({
         return false;
     };
 
-    const [activeTab, setActiveTab] = useState<"fields" | "appointments">("fields");
     const [fields, setFields] = useState<CustomField[]>(() => ensureMandatoryFields(initialFields, effectiveIsDine));
     const [isSaving, setIsSaving] = useState(false);
     const [isDirty, setIsDirty] = useState(false);
 
-    useEffect(() => {
-        if (!hasAppointmentFeature && activeTab === "appointments") {
-            setActiveTab("fields");
-        }
-    }, [hasAppointmentFeature, activeTab]);
-
-    // Appointment settings state
-    const [appointmentEnabled, setAppointmentEnabled] = useState<boolean>(true);
-    const [slotDuration, setSlotDuration] = useState<number>(15);
-    const [slotCapacity, setSlotCapacity] = useState<number>(1);
-    const [advanceDays, setAdvanceDays] = useState<number>(7);
-    const [minLeadTimeMins, setMinLeadTimeMins] = useState<number | string>(60);
-    const [approvalMode, setApprovalMode] = useState<string>("instant");
-    const [industryTemplate, setIndustryTemplate] = useState<string>("general");
-    const [isSavingAppt, setIsSavingAppt] = useState<boolean>(false);
-    const [copied, setCopied] = useState<boolean>(false);
-
-    // Load queue appointment settings on mount
+    // Check if queue is Dine mode on mount
     useEffect(() => {
         api.getQueue(queueId).then((q: any) => {
-            if (q.appointment_enabled !== undefined) setAppointmentEnabled(q.appointment_enabled);
-            if (q.slot_duration) setSlotDuration(q.slot_duration);
-            if (q.slot_capacity) setSlotCapacity(q.slot_capacity);
-            if (q.advance_booking_days) setAdvanceDays(q.advance_booking_days);
-            if (q.min_lead_time_mins !== undefined && q.min_lead_time_mins !== null) setMinLeadTimeMins(q.min_lead_time_mins);
-            if (q.approval_mode) setApprovalMode(q.approval_mode === "manual" ? "requires_approval" : q.approval_mode);
-            if (q.industry_template) setIndustryTemplate(q.industry_template);
             if (Array.isArray(q.table_config) && q.table_config.length > 0) {
                 setQueueIsDine(true);
             }
@@ -411,40 +386,7 @@ export default function QueueTokenSettings({
         }
     };
 
-    const handleSaveAppointmentSettings = async () => {
-        if (readOnly) return;
-        setIsSavingAppt(true);
-        try {
-            await api.updateQueue(queueId, {
-                appointment_enabled: appointmentEnabled,
-                slot_duration: slotDuration,
-                slot_capacity: slotCapacity,
-                advance_booking_days: advanceDays,
-                min_lead_time_mins: typeof minLeadTimeMins === "number" ? minLeadTimeMins : (isNaN(parseInt(minLeadTimeMins, 10)) ? 0 : Math.max(0, parseInt(minLeadTimeMins, 10))),
-                approval_mode: (approvalMode === "manual" ? "requires_approval" : approvalMode) as "instant" | "requires_approval",
-                industry_template: industryTemplate
-            });
-            toast.success("Appointment booking settings updated successfully!");
-        } catch (err: any) {
-            toast.error(err.message || "Failed to update appointment settings");
-        } finally {
-            setIsSavingAppt(false);
-        }
-    };
-
-    const params = useParams();
-    const branchSlug = (params?.orgSlug as string) || (params?.branchSlug as string) || "";
-    const bookingUrl = typeof window !== "undefined"
-        ? (branchSlug ? `${window.location.origin}/${branchSlug}/book?queueId=${queueId}` : `${window.location.origin}/book/${queueId}`)
-        : (branchSlug ? `/${branchSlug}/book?queueId=${queueId}` : `/book/${queueId}`);
-
-    const copyBookingUrl = () => {
-        navigator.clipboard.writeText(bookingUrl);
-        setCopied(true);
-        toast.success("Branch booking link copied to clipboard!");
-        setTimeout(() => setCopied(false), 2000);
-    };
-
+    // Form fields settings live here; appointment scheduling rules live in Settings -> Appointments.
 
     return (
         <div className="bg-white dark:bg-slate-950 rounded-2xl border border-slate-200/80 dark:border-white/10 overflow-hidden shadow-sm">
@@ -463,42 +405,13 @@ export default function QueueTokenSettings({
                         Queue Configuration
                     </h2>
                     <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-                        {hasAppointmentFeature
-                            ? "Customize registration inputs and manage early appointment booking rules."
-                            : "Customize registration inputs asked to customers joining on-site."}
+                        Customize registration inputs asked to customers joining on-site.
                     </p>
                 </div>
-
-                {hasAppointmentFeature && (
-                    <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800">
-                        <button
-                            onClick={() => setActiveTab("fields")}
-                            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                                activeTab === "fields"
-                                    ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm"
-                                    : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                            }`}
-                        >
-                            <Sliders size={14} />
-                            <span>Form Fields</span>
-                        </button>
-                        <button
-                            onClick={() => setActiveTab("appointments")}
-                            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                                activeTab === "appointments"
-                                    ? "bg-white dark:bg-slate-800 text-purple-600 dark:text-purple-400 shadow-sm"
-                                    : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                            }`}
-                        >
-                            <CalendarDays size={14} />
-                            <span>Appointments</span>
-                        </button>
-                    </div>
-                )}
             </div>
 
-            {/* TAB 1: FORM FIELDS */}
-            {activeTab === "fields" && (
+            {/* FORM FIELDS */}
+            {(
                 <div>
                     <div className="p-6 border-b border-slate-100 dark:border-white/5 flex items-center justify-between bg-slate-50/50 dark:bg-slate-900/30">
                         <div>
@@ -687,175 +600,6 @@ export default function QueueTokenSettings({
                             </div>
                         )}
                     </div>
-                </div>
-            )}
-
-            {/* TAB 2: APPOINTMENT SETTINGS */}
-            {hasAppointmentFeature && activeTab === "appointments" && (
-                <div className="p-6 space-y-6">
-                    {/* Shareable Booking Link Banner */}
-                    <div className="bg-gradient-to-r from-purple-500/10 via-indigo-500/10 to-transparent p-5 rounded-2xl border border-purple-200/60 dark:border-purple-800/40 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                        <div className="space-y-1">
-                            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-purple-700 dark:text-purple-300 uppercase tracking-wider">
-                                <CalendarDays size={14} /> Unified Branch Booking Link
-                            </span>
-                            <p className="text-xs text-slate-600 dark:text-slate-300">
-                                Customers use this single booking link to choose any service. This link pre-selects this queue.
-                            </p>
-                            <div className="font-mono text-xs text-indigo-600 dark:text-indigo-400 break-all select-all pt-1">
-                                {bookingUrl}
-                            </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                            <button
-                                onClick={copyBookingUrl}
-                                className="inline-flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl transition-colors shadow-sm"
-                            >
-                                {copied ? <CheckCircle size={14} className="text-emerald-500" /> : <Copy size={14} />}
-                                <span>{copied ? "Copied" : "Copy Link"}</span>
-                            </button>
-                            <a
-                                href={bookingUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-colors shadow-sm"
-                            >
-                                <span>Preview Portal</span>
-                                <ExternalLink size={14} />
-                            </a>
-                        </div>
-                    </div>
-
-
-                    {/* Enable Switch */}
-                    <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
-                        <div>
-                            <h4 className="text-sm font-bold text-slate-900 dark:text-white">Enable Early Appointments</h4>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                                Allow customers to book time slots in advance before arriving at your branch.
-                            </p>
-                        </div>
-                        <label className="relative inline-flex items-center cursor-pointer">
-                            <input
-                                type="checkbox"
-                                checked={appointmentEnabled}
-                                disabled={readOnly}
-                                onChange={(e) => setAppointmentEnabled(e.target.checked)}
-                                className="sr-only peer"
-                            />
-                            <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-slate-600 peer-checked:bg-purple-600"></div>
-                        </label>
-                    </div>
-
-                    {/* Slot Configuration */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                                Slot Duration (Minutes)
-                            </label>
-                            <p className="text-[11px] text-slate-500">How long each appointment takes.</p>
-                            <select
-                                value={slotDuration}
-                                disabled={readOnly || !appointmentEnabled}
-                                onChange={(e) => setSlotDuration(parseInt(e.target.value))}
-                                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white outline-none"
-                            >
-                                <option value={10}>10 minutes</option>
-                                <option value={15}>15 minutes (Standard)</option>
-                                <option value={20}>20 minutes</option>
-                                <option value={30}>30 minutes</option>
-                                <option value={45}>45 minutes</option>
-                                <option value={60}>60 minutes (1 hour)</option>
-                            </select>
-                        </div>
-
-                        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                                Slot Capacity
-                            </label>
-                            <p className="text-[11px] text-slate-500">Max concurrent bookings permitted per slot.</p>
-                            <input
-                                type="number"
-                                min={1}
-                                max={50}
-                                value={slotCapacity}
-                                disabled={readOnly || !appointmentEnabled}
-                                onChange={(e) => setSlotCapacity(parseInt(e.target.value) || 1)}
-                                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white outline-none"
-                            />
-                        </div>
-
-                        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                                Advance Booking Window (Days)
-                            </label>
-                            <p className="text-[11px] text-slate-500">How many days in advance customers can schedule.</p>
-                            <input
-                                type="number"
-                                min={1}
-                                max={90}
-                                value={advanceDays}
-                                disabled={readOnly || !appointmentEnabled}
-                                onChange={(e) => setAdvanceDays(parseInt(e.target.value) || 7)}
-                                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white outline-none"
-                            />
-                        </div>
-
-                        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                                Minimum Lead Time (Minutes)
-                            </label>
-                            <p className="text-[11px] text-slate-500">Minimum notice required before an appointment (default: 60 mins).</p>
-                            <input
-                                type="number"
-                                min={0}
-                                max={10080}
-                                value={minLeadTimeMins}
-                                disabled={readOnly || !appointmentEnabled}
-                                onChange={(e) => {
-                                    const val = e.target.value;
-                                    if (val === "") {
-                                        setMinLeadTimeMins("");
-                                    } else {
-                                        const parsed = parseInt(val, 10);
-                                        setMinLeadTimeMins(isNaN(parsed) ? "" : Math.max(0, parsed));
-                                    }
-                                }}
-                                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white outline-none"
-                            />
-                        </div>
-
-                        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                                Approval Mode
-                            </label>
-                            <p className="text-[11px] text-slate-500">Control if bookings are immediately confirmed or need review.</p>
-                            <select
-                                value={approvalMode === "manual" ? "requires_approval" : approvalMode}
-                                disabled={readOnly || !appointmentEnabled}
-                                onChange={(e) => setApprovalMode(e.target.value)}
-                                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white outline-none"
-                            >
-                                <option value="instant">Instant Auto-Confirmation</option>
-                                <option value="requires_approval">Manual Staff Approval Required</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    {/* Save Button */}
-                    {!readOnly && (
-                        <div className="flex justify-end pt-4 border-t border-slate-100 dark:border-slate-800">
-                            <button
-                                onClick={handleSaveAppointmentSettings}
-                                disabled={isSavingAppt}
-                                className="flex items-center gap-2 px-5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm hover:scale-[1.01] disabled:opacity-50"
-                            >
-                                <Save size={15} />
-                                <span>{isSavingAppt ? "Saving..." : "Save Appointment Settings"}</span>
-                            </button>
-                        </div>
-                    )}
                 </div>
             )}
         </div>

@@ -267,7 +267,7 @@ async def _report_executive_summary(job: ExportJob, db: AsyncSession, file_path:
         User.org_id,
         func.count(User.id).label("total"),
         func.count(User.id).filter(User.is_active.is_(True)).label("active")
-    ).where(User.org_id.in_(org_ids), User.role.in_(["admin", "staff"])).group_by(User.org_id)
+    ).where(User.org_id.in_(org_ids), User.role.in_(["admin", "head_staff", "staff"])).group_by(User.org_id)
     staff_res = await db.execute(staff_stmt)
     staff_counts = {row.org_id: {"total": row.total, "active": row.active} for row in staff_res.fetchall()}
     
@@ -424,7 +424,7 @@ async def _report_branch_performance(job: ExportJob, db: AsyncSession, file_path
         User.org_id,
         func.count(User.id).label("total"),
         func.count(User.id).filter(User.is_active.is_(True)).label("active")
-    ).where(User.org_id.in_(org_ids), User.role.in_(["admin", "staff"])).group_by(User.org_id)
+    ).where(User.org_id.in_(org_ids), User.role.in_(["admin", "head_staff", "staff"])).group_by(User.org_id)
     staff_res = await db.execute(staff_stmt)
     staff_counts = {row.org_id: {"total": row.total, "active": row.active} for row in staff_res.fetchall()}
     
@@ -524,7 +524,7 @@ async def _report_staff_performance(job: ExportJob, db: AsyncSession, file_path:
         end_dt = datetime.combine(end_date, datetime.max.time()).replace(tzinfo=tz)
         stmt = stmt.where(or_(Token.created_at <= end_dt, Token.id == None))
 
-    stmt = stmt.where(User.org_id.in_(org_ids), User.role.in_(["admin", "staff"]))
+    stmt = stmt.where(User.org_id.in_(org_ids), User.role.in_(["admin", "head_staff", "staff"]))
     stmt = stmt.group_by(User.id)
     
     res = await db.execute(stmt)

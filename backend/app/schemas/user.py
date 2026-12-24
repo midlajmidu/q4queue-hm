@@ -5,7 +5,7 @@ password_hash is DELIBERATELY excluded from all response schemas.
 """
 import uuid
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, EmailStr, Field
 
@@ -65,11 +65,12 @@ class OrganizationResponse(BaseModel):
 # ── Staff Management Schemas ───────────────────────────────────────────────────
 
 class StaffCreate(BaseModel):
-    """Payload for creating a new staff member. Role is always 'staff'."""
+    """Payload for creating a new staff or head_staff member."""
     email: EmailStr
     first_name: str
     last_name: str
     password: str = Field(..., min_length=8, description="Minimum 8 characters")
+    role: Literal["staff", "head_staff"] = "staff"
     assigned_queue_ids: Optional[list[uuid.UUID]] = None
 
 

@@ -3,8 +3,10 @@
 import React, { useState, useEffect } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { OrganizationSettingsResponse, User } from "@/types/api";
-import { Lock, CheckCircle, AlertCircle, Eye, EyeOff, Building2, Shield, Zap, Globe, Stethoscope } from "lucide-react";
+import { Lock, CheckCircle, AlertCircle, Eye, EyeOff, Building2, Shield, Zap, Globe, Stethoscope, CalendarDays } from "lucide-react";
 import { HospitalSetupTab } from "@/components/hospital/HospitalSetupTab";
+import { AppointmentsSettingsTab } from "@/components/settings/AppointmentsSettingsTab";
+import { isBranchManager } from "@/lib/roles";
 import { PageWrapper } from "@/components/PageWrapper";
 import { useParams } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
@@ -168,16 +170,16 @@ const STYLES = `
 
 export default function SettingsPage() {
     // Layout State
-    const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'hospital'>('profile');
+    const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'appointments' | 'hospital'>('profile');
     const [showUnsavedModal, setShowUnsavedModal] = useState(false);
-    const [pendingTab, setPendingTab] = useState<'profile' | 'security' | 'hospital' | null>(null);
+    const [pendingTab, setPendingTab] = useState<'profile' | 'security' | 'appointments' | 'hospital' | null>(null);
     const params = useParams();
     const orgSlug = params?.orgSlug as string;
     const { user, isReadOnly: authReadOnly } = useAuth();
     const dashBase = useDashBase();
     const isGlobalOrOrgAdmin = user?.role === "super_admin" || user?.role === "organization_admin";
     const isReadOnly = !!authReadOnly || isGlobalOrOrgAdmin;
-    const isAdmin = user?.role === "admin" || user?.role === "branch_admin";
+    const isAdmin = isBranchManager(user?.role);
 
     // Clinic Info State
     const [settings, setSettings] = useState<OrganizationSettingsResponse | null>(null);
@@ -322,7 +324,7 @@ export default function SettingsPage() {
         }
     };
 
-    const handleTabChange = (tab: 'profile' | 'security' | 'hospital') => {
+    const handleTabChange = (tab: 'profile' | 'security' | 'appointments' | 'hospital') => {
         if (hasUnsavedChanges) {
             setPendingTab(tab);
             setShowUnsavedModal(true);
@@ -494,6 +496,14 @@ export default function SettingsPage() {
                             >
                                 <Shield size={18} /> Security
                             </button>
+                            {settings?.appointment_feature_enabled && (isAdmin || isGlobalOrOrgAdmin) && (
+                                <button
+                                    onClick={() => handleTabChange('appointments')}
+                                    className={`tab-btn ${activeTab === 'appointments' ? 'active' : ''}`}
+                                >
+                                    <CalendarDays size={18} /> Appointments
+                                </button>
+                            )}
                             {settings?.branch_type === "hospital" && (
                                 <button
                                     onClick={() => handleTabChange('hospital')}
@@ -920,6 +930,10 @@ export default function SettingsPage() {
                                     </form>
                                     )}
                                 </div>
+                            )}
+
+                            {activeTab === 'appointments' && settings?.appointment_feature_enabled && (isAdmin || isGlobalOrOrgAdmin) && (
+                                <AppointmentsSettingsTab orgSlug={orgSlug} canEdit={isAdmin && !isReadOnly} />
                             )}
 
                             {activeTab === 'hospital' && settings?.branch_type === "hospital" && (

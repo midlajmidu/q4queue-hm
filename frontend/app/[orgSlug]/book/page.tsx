@@ -33,6 +33,8 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
+import { DepartmentDoctorSelect } from "@/components/hospital/DepartmentDoctorSelect";
+import { PoweredByQ4Queue } from "@/components/ui/PoweredByQ4Queue";
 import type {
     BranchDirectoryResponse,
     BranchDirectoryQueue,
@@ -490,7 +492,7 @@ function BranchBookingContent({ orgSlug }: { orgSlug: string }) {
             : (branch?.branch_name || branch?.org_name || displayName);
         const hasPhone = Boolean(branch?.phone_number);
         const hasAddress = Boolean(branch?.address);
-        const isStaff = Boolean(user && (user.org_slug === orgSlug || user.role === "org_admin" || user.role === "super_admin"));
+        const isStaff = Boolean(user && (user.org_slug === orgSlug || user.role === "organization_admin" || user.role === "org_admin" || user.role === "admin" || user.role === "head_staff" || user.role === "super_admin"));
 
         return (
             <div className="min-h-screen bg-slate-50/70 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-between relative overflow-hidden">
@@ -682,12 +684,11 @@ function BranchBookingContent({ orgSlug }: { orgSlug: string }) {
 
                 {/* Minimalist Professional Footer */}
                 <footer className="relative z-10 w-full py-5 text-center text-xs text-slate-400 dark:text-slate-600 border-t border-slate-200/40 dark:border-white/5">
-                    <p className="flex items-center justify-center gap-1.5">
-                        <span>Powered by</span>
-                        <span className="font-bold text-slate-600 dark:text-slate-400">Q4Queue</span>
+                    <div className="flex items-center justify-center gap-2">
+                        <PoweredByQ4Queue theme="light" size="sm" />
                         <span>•</span>
-                        <span>Intelligent Waitlist & Appointment System</span>
-                    </p>
+                        <span>Intelligent Waitlist &amp; Appointment System</span>
+                    </div>
                 </footer>
             </div>
         );
@@ -771,43 +772,65 @@ function BranchBookingContent({ orgSlug }: { orgSlug: string }) {
                                         1
                                     </span>
                                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                                        {isHospitalBooking ? "Select Department / Doctor" : "Select Service / Person"}
+                                        {isHospitalBooking ? "Select Department & Doctor" : "Select Service / Person"}
                                     </h3>
                                 </div>
 
-                                <div className="relative">
-                                    <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
-                                        <User className="w-4 h-4" />
-                                    </div>
-                                    <select
+                                {isHospitalBooking ? (
+                                    <DepartmentDoctorSelect
+                                        mode="single"
+                                        layout="inline"
+                                        size="lg"
+                                        isHospital={true}
+                                        departmentLabel="Department"
+                                        doctorLabel="Doctor"
+                                        queues={eligibleQueues.map((q) => ({
+                                            id: q.id,
+                                            name: q.name,
+                                            doctor_name: q.doctor_name,
+                                            room_number: q.room_number,
+                                            department_id: q.department_id,
+                                            department_name: q.department_name || "General",
+                                            cap_reached: q.cap_reached,
+                                        }))}
                                         value={selectedQueue?.id || ""}
-                                        onChange={(e) => handleSelectQueue(e.target.value)}
-                                        className="w-full pl-10 pr-10 py-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-white/10 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-slate-800 transition-all cursor-pointer appearance-none"
-                                    >
-                                        {isHospitalBooking || hasMultipleBranches ? (
-                                            Object.entries(groupedQueues).map(([groupLabel, queues]) => (
-                                                <optgroup key={groupLabel} label={groupLabel}>
-                                                    {queues.map((q) => (
-                                                        <option key={q.id} value={q.id}>
-                                                            {isHospitalBooking
-                                                                ? `${q.doctor_name || q.name}${q.room_number ? ` · Room ${q.room_number}` : ""}${q.cap_reached ? " (OPD Full)" : ""}`
-                                                                : `${q.name} (${formatTime12(q.open_time || "09:00")} – ${formatTime12(q.close_time || "18:00")})`}
-                                                        </option>
-                                                    ))}
-                                                </optgroup>
-                                            ))
-                                        ) : (
-                                            eligibleQueues.map((q) => (
-                                                <option key={q.id} value={q.id}>
-                                                    {q.name} ({formatTime12(q.open_time || "09:00")} – {formatTime12(q.close_time || "18:00")})
-                                                </option>
-                                            ))
-                                        )}
-                                    </select>
-                                    <div className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
-                                        <ChevronRight className="w-4 h-4 rotate-90" />
+                                        onChange={(qid) => {
+                                            if (qid) handleSelectQueue(qid);
+                                        }}
+                                    />
+                                ) : (
+                                    <div className="relative">
+                                        <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
+                                            <User className="w-4 h-4" />
+                                        </div>
+                                        <select
+                                            value={selectedQueue?.id || ""}
+                                            onChange={(e) => handleSelectQueue(e.target.value)}
+                                            className="w-full pl-10 pr-10 py-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-white/10 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-slate-800 transition-all cursor-pointer appearance-none"
+                                        >
+                                            {hasMultipleBranches ? (
+                                                Object.entries(groupedQueues).map(([groupLabel, queues]) => (
+                                                    <optgroup key={groupLabel} label={groupLabel}>
+                                                        {queues.map((q) => (
+                                                            <option key={q.id} value={q.id}>
+                                                                {q.name} ({formatTime12(q.open_time || "09:00")} – {formatTime12(q.close_time || "18:00")})
+                                                            </option>
+                                                        ))}
+                                                    </optgroup>
+                                                ))
+                                            ) : (
+                                                eligibleQueues.map((q) => (
+                                                    <option key={q.id} value={q.id}>
+                                                        {q.name} ({formatTime12(q.open_time || "09:00")} – {formatTime12(q.close_time || "18:00")})
+                                                    </option>
+                                                ))
+                                            )}
+                                        </select>
+                                        <div className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
+                                            <ChevronRight className="w-4 h-4 rotate-90" />
+                                        </div>
                                     </div>
-                                </div>
+                                )}
 
                                 {selectedQueue && (
                                     isHospitalBooking ? (

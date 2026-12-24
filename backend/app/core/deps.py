@@ -144,7 +144,7 @@ async def get_current_user(
         raise _INACTIVE_USER_EXCEPTION
         
     # ── Branch Deactivation Check ──────────────────────────────────
-    if user.org_id and user.role in ("admin", "staff", "branch_admin"):
+    if user.org_id and user.role in ("admin", "staff", "branch_admin", "head_staff"):
         from app.models.organization import Organization
         org_res = await db.execute(select(Organization.is_active).where(Organization.id == user.org_id))
         org_is_active = org_res.scalar_one_or_none()
@@ -237,8 +237,8 @@ async def get_current_active_user(
 async def get_current_admin_or_staff(
     current_user: User = Depends(get_current_active_user),
 ) -> User:
-    """Allows access only to admins, staff, super_admins, or organization_admins impersonating a branch."""
-    if current_user.role not in ["admin", "branch_admin", "staff", "super_admin", "organization_admin"]:
+    """Allows access only to admins, head_staff, staff, super_admins, or organization_admins impersonating a branch."""
+    if current_user.role not in ["admin", "branch_admin", "head_staff", "staff", "super_admin", "organization_admin"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Staff or Admin access required",
@@ -255,8 +255,8 @@ async def get_current_admin_or_staff(
 async def get_current_admin(
     current_user: User = Depends(get_current_active_user),
 ) -> User:
-    """Allows access only to admins, super_admins, or organization_admins impersonating a branch."""
-    if current_user.role not in ["admin", "branch_admin", "super_admin", "organization_admin"]:
+    """Allows access only to admins, head_staff, super_admins, or organization_admins impersonating a branch."""
+    if current_user.role not in ["admin", "branch_admin", "head_staff", "super_admin", "organization_admin"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin access required",

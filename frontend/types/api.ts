@@ -893,7 +893,8 @@ export interface QueueSnapshot {
     current_serving: number;
     serving_details: {
         token_number: number;
-        customer_name: string;
+        customer_name?: string | null;
+        mr_number_display?: string | null;
         customer_age: number | null;
         customer_phone: string;
         pax_count?: number;
@@ -923,7 +924,10 @@ export interface QueueSnapshot {
     doctor_status?: DoctorStatus | string | null;
     session_token_cap?: number | null;
     department_id?: string | null;
+    department_name?: string | null;
     floor_id?: string | null;
+    floor_name?: string | null;
+    hospital_settings?: HospitalSettings | null;
 }
 
 export type QueueUpdate = QueueSnapshot;
@@ -997,7 +1001,7 @@ export interface StaffMember {
     first_name?: string;
     last_name?: string;
     org_id: string;
-    role: "admin" | "staff";
+    role: "admin" | "branch_admin" | "head_staff" | "staff";
     is_active: boolean;
     is_deleted?: boolean;
     deleted_at?: string | null;
@@ -1011,6 +1015,7 @@ export interface StaffCreate {
     first_name: string;
     last_name: string;
     password: string;
+    role?: "staff" | "head_staff";
     assigned_queue_ids?: string[];
 }
 
@@ -1976,9 +1981,38 @@ export interface HospitalFloor {
 export interface HospitalSettings {
     show_mr_no_on_display: boolean;
     mask_mr_no_on_display: boolean;
+    show_patient_name_on_display?: boolean;
+    mask_patient_name_on_display?: boolean;
     display_rotate_seconds: number;
     show_qr_on_display: boolean;
     enable_feedback_rating: boolean;
+}
+
+export interface AppointmentSettingsValues {
+    appointment_enabled: boolean;
+    slot_duration: number;
+    slot_capacity: number;
+    advance_booking_days: number;
+    min_lead_time_mins: number;
+    approval_mode: "instant" | "requires_approval";
+}
+
+export interface QueueAppointmentSettingsItem extends AppointmentSettingsValues {
+    queue_id: string;
+    queue_name: string;
+    doctor_name: string;
+    room_number?: string | null;
+    department_id?: string | null;
+    floor_id?: string | null;
+    is_custom: boolean;
+}
+
+export interface BranchAppointmentSettingsResponse {
+    branch_slug: string;
+    branch_type: string;
+    defaults: AppointmentSettingsValues;
+    custom_queue_ids: string[];
+    queues: QueueAppointmentSettingsItem[];
 }
 
 export interface HospitalSettingsResponse {

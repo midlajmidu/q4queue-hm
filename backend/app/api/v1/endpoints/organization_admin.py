@@ -153,7 +153,7 @@ async def get_branch_details(
     users = users_result.scalars().all()
     
     admins = [u for u in users if u.role == "admin"]
-    staff_count = len([u for u in users if u.role == "staff"])
+    staff_count = len([u for u in users if u.role in ("staff", "head_staff")])
 
     admin_responses = [
         BranchAdminResponse(

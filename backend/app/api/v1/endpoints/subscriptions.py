@@ -92,7 +92,7 @@ async def _customer_detail(db: AsyncSession, parent: ParentOrganization) -> Mana
     branch_items: list[ManagedBranchItem] = []
     for branch in branches:
         queue_count = await db.scalar(select(func.count(Queue.id)).where(Queue.org_id == branch.id, Queue.is_deleted == False)) or 0
-        staff_count = await db.scalar(select(func.count(User.id)).where(User.org_id == branch.id, User.role == "staff", User.is_active == True)) or 0
+        staff_count = await db.scalar(select(func.count(User.id)).where(User.org_id == branch.id, User.role.in_(["staff", "head_staff"]), User.is_active == True)) or 0
         branch_items.append(ManagedBranchItem(
             id=str(branch.id), name=branch.name, slug=branch.slug, is_active=branch.is_active,
             queues=queue_count, staff=staff_count,

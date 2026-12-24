@@ -146,9 +146,12 @@ export default function SmartTVPairingPage() {
             </div>
 
             <div className="z-10 flex flex-col items-center w-full max-w-2xl text-center px-4">
-                <div className="mb-8 sm:mb-12 flex items-center gap-3">
-                    <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center font-black text-lg sm:text-xl shadow-lg shadow-blue-600/20">Q</div>
-                    <span className="text-2xl sm:text-3xl font-bold tracking-tight text-white">Q4Queue</span>
+                <div className="mb-8 sm:mb-12 flex items-center justify-center">
+                    <img
+                        src="/q4queue-darkThemeLogo.png"
+                        alt="Q4Queue"
+                        className="h-9 sm:h-11 w-auto object-contain"
+                    />
                 </div>
 
                 <div className="bg-white/5 border border-white/10 p-6 sm:p-12 rounded-3xl backdrop-blur-md shadow-2xl flex flex-col items-center w-full max-w-sm sm:max-w-none sm:min-w-[500px]">
