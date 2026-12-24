@@ -399,6 +399,10 @@ export default function BranchesPage() {
                                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/20 whitespace-nowrap">
                                                         <span>🍽️</span> Hotel & Dine
                                                     </span>
+                                                ) : o.branch_type === "hospital" ? (
+                                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/20 whitespace-nowrap">
+                                                        <span>🏥</span> Hospital
+                                                    </span>
                                                 ) : (
                                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-violet-500/15 text-violet-400 border border-violet-500/20 whitespace-nowrap">
                                                         <span>🎮</span> Gaming & Arcade

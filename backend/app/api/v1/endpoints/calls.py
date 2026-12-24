@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.deps import get_db
-from app.core.deps import get_current_active_user
+from app.core.deps import get_allowed_queue_ids, get_current_active_user
 from app.models.user import User
 from app.models.call_log import CallLog
 from app.schemas.call_log import (
@@ -145,6 +145,9 @@ async def get_call_logs(
     org_id = current_user.org_id
     if not org_id:
         raise HTTPException(status_code=400, detail="User does not belong to any organization")
+    allowed = await get_allowed_queue_ids(db, current_user)
+    if queue_id is not None and allowed is not None and queue_id not in allowed:
+        raise HTTPException(status_code=403, detail="You are not assigned to this queue.")
     
     return await call_log_service.get_call_logs_paginated(
         db,
@@ -152,6 +155,7 @@ async def get_call_logs(
         page=page,
         limit=limit,
         queue_id=queue_id,
+        allowed_queue_ids=allowed,
         staff_id=staff_id,
         search=search,
         start_date=start_date,
@@ -172,11 +176,15 @@ async def get_call_logs_overview(
     org_id = current_user.org_id
     if not org_id:
         raise HTTPException(status_code=400, detail="User does not belong to any organization")
+    allowed = await get_allowed_queue_ids(db, current_user)
+    if queue_id is not None and allowed is not None and queue_id not in allowed:
+        raise HTTPException(status_code=403, detail="You are not assigned to this queue.")
 
     return await call_log_service.get_call_logs_overview(
         db,
         org_id=org_id,
         queue_id=queue_id,
+        allowed_queue_ids=allowed,
         start_date=start_date,
         end_date=end_date,
     )
@@ -197,6 +205,9 @@ async def export_call_logs_csv(
     org_id = current_user.org_id
     if not org_id:
         raise HTTPException(status_code=400, detail="User does not belong to any organization")
+    allowed = await get_allowed_queue_ids(db, current_user)
+    if queue_id is not None and allowed is not None and queue_id not in allowed:
+        raise HTTPException(status_code=403, detail="You are not assigned to this queue.")
 
     # Fetch all logs (no pagination for export)
     result = await call_log_service.get_call_logs_paginated(
@@ -205,6 +216,7 @@ async def export_call_logs_csv(
         page=1,
         limit=10000,
         queue_id=queue_id,
+        allowed_queue_ids=allowed,
         staff_id=staff_id,
         search=search,
         start_date=start_date,

@@ -81,13 +81,30 @@ export default function SmartTVPairingPage() {
             ws.onmessage = (event) => {
                 try {
                     const data = JSON.parse(event.data);
-                    if (data.action === "redirect" && data.queue_id) {
-                        isPaired = true;
-                        setStatus("paired");
-                        ws.close();
-                        setTimeout(() => {
-                            router.push(`/display/${data.queue_id}`);
-                        }, 1500); // 1.5s success delay
+                    if (data.action === "redirect") {
+                        if (data.display_type === "hospital_overall" && data.branch_slug) {
+                            isPaired = true;
+                            setStatus("paired");
+                            ws.close();
+                            setTimeout(() => {
+                                router.push(`/display/hospital/${data.branch_slug}`);
+                            }, 1500);
+                        } else if (data.display_type === "hospital_floor" && data.branch_slug) {
+                            isPaired = true;
+                            setStatus("paired");
+                            ws.close();
+                            const qs = data.floor_id ? `?floor=${encodeURIComponent(data.floor_id)}` : "";
+                            setTimeout(() => {
+                                router.push(`/display/hospital/${data.branch_slug}${qs}`);
+                            }, 1500);
+                        } else if (data.queue_id) {
+                            isPaired = true;
+                            setStatus("paired");
+                            ws.close();
+                            setTimeout(() => {
+                                router.push(`/display/${data.queue_id}`);
+                            }, 1500); // 1.5s success delay
+                        }
                     }
                 } catch (err) {
                     console.error("Failed to parse WebSocket message", err);

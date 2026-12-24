@@ -78,13 +78,14 @@ async def create_branch(
     if existing_org_result.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Organization slug already exists")
 
-    branch_type = request.branch_type if request.branch_type in ("standard", "dine") else "standard"
+    from app.core.constants import BRANCH_TYPES
+    branch_type = request.branch_type if request.branch_type in BRANCH_TYPES else "standard"
     new_branch = Organization(
         name=request.name,
         slug=request.slug,
         branch_type=branch_type,
-        appointment_feature_enabled=request.appointment_feature_enabled,
-        dine_3d_view_enabled=request.dine_3d_view_enabled,
+        appointment_feature_enabled=True if branch_type == "hospital" else request.appointment_feature_enabled,
+        dine_3d_view_enabled=False if branch_type == "hospital" else request.dine_3d_view_enabled,
         address=request.address,
         phone_number=request.phone_number,
         timezone=request.timezone,
@@ -211,7 +212,13 @@ async def update_branch(
 
     if request.name is not None:
         branch.name = request.name
-    if request.branch_type is not None and request.branch_type in ("standard", "dine"):
+    from app.core.constants import BRANCH_TYPES
+    if request.branch_type is not None and request.branch_type != branch.branch_type:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Branch type is permanently set during creation and cannot be changed.",
+        )
+    if request.branch_type is not None and request.branch_type in BRANCH_TYPES:
         branch.branch_type = request.branch_type
         if request.branch_type == "dine":
             from sqlalchemy.orm.attributes import flag_modified
@@ -239,8 +246,13 @@ async def update_branch(
     if request.phone_number is not None:
         branch.phone_number = request.phone_number
     if request.appointment_feature_enabled is not None:
+        if branch.branch_type == "hospital" and request.appointment_feature_enabled is False:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Appointment System is required and cannot be disabled for Hospital branches.",
+            )
         branch.appointment_feature_enabled = request.appointment_feature_enabled
-    if request.dine_3d_view_enabled is not None:
+    if request.dine_3d_view_enabled is not None and branch.branch_type != "hospital":
         branch.dine_3d_view_enabled = request.dine_3d_view_enabled
 
     await db.commit()

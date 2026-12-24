@@ -12,6 +12,7 @@ import { Logo } from "@/components/ui/Logo";
 import { ServingToken, TableConfig } from "@/types/api";
 import type { DisplayTheme } from "@/components/display/displayTheme";
 import { NowServingDineTable } from "@/components/display/NowServingDineTable";
+import { NowServingHospitalBoard } from "@/components/display/NowServingHospitalBoard";
 import { getAllTokens } from "@/lib/auth";
 import { config } from "@/lib/config";
 import type { RestaurantLayout } from "@/components/dine/hooks/useFloorLayout";
@@ -25,6 +26,7 @@ export default function DisplayQueuePage({ params }: PageProps) {
     const rawQueueId = use(params).queueId;
     const queueId = rawQueueId.length >= 36 ? rawQueueId.slice(-36) : rawQueueId;
     const [verifiedWsToken, setVerifiedWsToken] = useState<string | undefined>(undefined);
+    const [accessDeniedMsg, setAccessDeniedMsg] = useState<string | null>(null);
     const [queueFloorLayout, setQueueFloorLayout] = useState<RestaurantLayout | null>(null);
     const { state, status } = useQueueSocket(queueId, { token: verifiedWsToken });
 
@@ -53,6 +55,17 @@ export default function DisplayQueuePage({ params }: PageProps) {
             for (const candidate of candidates) {
                 if (controller.signal.aborted) return;
                 try {
+                    const accessRes = await fetch(`${config.apiBaseUrl}/hospital/queues/${queueId}/display-access`, {
+                        headers: { Authorization: `Bearer ${candidate}` },
+                        signal: controller.signal,
+                    });
+                    if (accessRes.status === 403) {
+                        if (!controller.signal.aborted) {
+                            const body = await accessRes.json().catch(() => ({}));
+                            setAccessDeniedMsg(body?.detail || "You are not assigned to this doctor's display screen.");
+                        }
+                        return;
+                    }
                     const res = await fetch(`${config.apiBaseUrl}/queues/${queueId}`, {
                         headers: { Authorization: `Bearer ${candidate}` },
                         signal: controller.signal,
@@ -173,8 +186,66 @@ export default function DisplayQueuePage({ params }: PageProps) {
     const isPaused = Boolean(state?.is_paused);
     const isActive = state?.is_active ?? false;
     const isDineMode = Boolean((state?.table_config && state.table_config.length > 0) || state?.branch_type === "dine");
+    const isHospitalQueueDisplay = state?.branch_type === "hospital";
     const statusLabel = !isConnected ? "OFFLINE" : isPaused ? "PAUSED" : !isActive ? "CLOSED" : "LIVE";
     const statusDotClass = !isConnected ? "bg-red-500" : isPaused ? "bg-amber-500" : !isActive ? "bg-slate-400" : "bg-[#10B981] animate-pulse";
+
+    if (accessDeniedMsg) {
+        return (
+            <div className="min-h-screen bg-[#F7F8FC] flex items-center justify-center p-8 text-center">
+                <div className="bg-white border border-rose-200 rounded-2xl p-8 max-w-md shadow-sm space-y-3">
+                    <div className="text-xs font-extrabold uppercase tracking-widest text-rose-600">403 · Access Restricted</div>
+                    <h1 className="text-xl font-bold text-[#151B35]">Display Screen Locked</h1>
+                    <p className="text-sm text-[#71809F]">{accessDeniedMsg}</p>
+                </div>
+            </div>
+        );
+    }
+
+    if (isHospitalQueueDisplay && state) {
+        const origin = typeof window !== "undefined" ? window.location.origin : "";
+        return (
+            <NowServingHospitalBoard
+                title={state.doctor_name || state.queue_name}
+                subtitle={[
+                    state.room_number ? `Room ${state.room_number}` : null,
+                    state.queue_name !== state.doctor_name ? state.queue_name : null,
+                ].filter(Boolean).join(" · ") || "Doctor OPD Display"}
+                rows={[
+                    {
+                        queue_id: state.queue_id,
+                        queue_name: state.queue_name,
+                        doctor_name: state.doctor_name || state.queue_name,
+                        doctor_photo_url: state.doctor_photo_url || null,
+                        doctor_status: state.doctor_status || "available",
+                        room_number: state.room_number || null,
+                        prefix: state.prefix || "",
+                        department_id: state.department_id || null,
+                        department_name: null,
+                        floor_id: state.floor_id || null,
+                        floor_name: null,
+                        is_paused: Boolean(state.is_paused),
+                        is_session_open: Boolean(state.is_active),
+                        current_token_number: state.current_serving > 0 ? state.current_serving : null,
+                        mr_number_display: null,
+                        waiting_count: state.waiting_count ?? 0,
+                        waiting_preview: (state.waiting_tokens || []).slice(0, 4).map((t) => ({ token_number: t.token_number })),
+                        session_token_cap: state.session_token_cap || null,
+                        cap_used: 0,
+                        cap_reached: false,
+                    },
+                ]}
+                waitingStripTokens={(state.waiting_tokens || []).slice(0, 12).map((t) => ({
+                    token_number: t.token_number,
+                    prefix: state.prefix || "",
+                }))}
+                qrUrl={`${origin}/join/${queueId}`}
+                qrLabel="Scan to join this doctor"
+                isConnected={isConnected}
+                pageSize={1}
+            />
+        );
+    }
 
     return (
         <>
@@ -541,7 +612,7 @@ function MobileNowServing({ serving, prefix, assignedLine, customerName, service
     tableConfig?: TableConfig[];
     floorLayout?: RestaurantLayout | null;
     servingPax?: number | null;
-    branchType?: "standard" | "dine";
+    branchType?: "standard" | "dine" | "hospital";
     recentTokens?: any[];
 }) {
     const isDineMode = Boolean((tableConfig && tableConfig.length > 0) || branchType === "dine");

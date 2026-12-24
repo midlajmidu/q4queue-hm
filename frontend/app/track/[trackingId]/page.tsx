@@ -2,7 +2,7 @@
 
 import React, { use, useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Clock, Share2, PlusCircle } from "lucide-react";
+import { CheckCircle2, Clock, Share2, PlusCircle, Star } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { useQueueSocket } from "@/hooks/useQueueSocket";
 import {
@@ -124,7 +124,21 @@ export default function TrackingPage({ params }: PageProps) {
     const [isPastSession, setIsPastSession] = useState(false);
     const [sessionDate, setSessionDate] = useState<string | null>(null);
     const [isCopied, setIsCopied] = useState(false);
-    const [branchType, setBranchType] = useState<"standard" | "dine">("standard");
+    const [branchType, setBranchType] = useState<"standard" | "dine" | "hospital">("standard");
+    const [hospitalMeta, setHospitalMeta] = useState<{
+        room_number?: string | null;
+        doctor_name?: string | null;
+        department_name?: string | null;
+        floor_name?: string | null;
+    }>({});
+    const [enableFeedback, setEnableFeedback] = useState(false);
+    const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
+    const [savedRating, setSavedRating] = useState<number | null>(null);
+    const [draftRating, setDraftRating] = useState<number>(0);
+    const [draftTags, setDraftTags] = useState<string[]>([]);
+    const [draftComment, setDraftComment] = useState("");
+    const [submittingFeedback, setSubmittingFeedback] = useState(false);
+    const [feedbackError, setFeedbackError] = useState<string | null>(null);
     const [tableConfig, setTableConfig] = useState<TableConfig[]>([]);
     const [queueType, setQueueType] = useState<string>("normal");
     const [maxCapacity, setMaxCapacity] = useState<number | null>(null);
@@ -141,7 +155,16 @@ export default function TrackingPage({ params }: PageProps) {
                     setQueueId(info.queue_id);
                     setIsPastSession(info.is_past_session === true);
                     setSessionDate(info.session_date || null);
-                    if (info.branch_type) setBranchType(info.branch_type);
+                    if (info.branch_type) setBranchType(info.branch_type as "standard" | "dine" | "hospital");
+                    setHospitalMeta({
+                        room_number: info.room_number,
+                        doctor_name: info.doctor_name,
+                        department_name: info.department_name,
+                        floor_name: info.floor_name,
+                    });
+                    setEnableFeedback(Boolean(info.enable_feedback_rating));
+                    setFeedbackSubmitted(Boolean(info.feedback_submitted));
+                    setSavedRating(info.feedback_rating ?? null);
                     if (info.table_config) setTableConfig(info.table_config);
                     if (info.queue_type) setQueueType(info.queue_type);
                     if (info.max_capacity) setMaxCapacity(info.max_capacity);
@@ -904,8 +927,119 @@ export default function TrackingPage({ params }: PageProps) {
                                     </div>
                                 </div>
 
+                                {branchType === "hospital" && (hospitalMeta.doctor_name || hospitalMeta.room_number || hospitalMeta.department_name || hospitalMeta.floor_name) && (
+                                    <div className="px-4 pb-4 text-center">
+                                        <div className="inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-3.5 py-2 rounded-xl bg-indigo-50/80 border border-indigo-100 text-xs font-semibold text-indigo-800">
+                                            {hospitalMeta.doctor_name && <span>{hospitalMeta.doctor_name}</span>}
+                                            {hospitalMeta.department_name && <span>· {hospitalMeta.department_name}</span>}
+                                            {hospitalMeta.floor_name && <span>· {hospitalMeta.floor_name}</span>}
+                                            {hospitalMeta.room_number && <span>· Room {hospitalMeta.room_number}</span>}
+                                        </div>
+                                    </div>
+                                )}
 
                             </div>
+
+                            {branchType === "hospital" && alreadyServed && enableFeedback && (
+                                <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 mb-4 space-y-3.5">
+                                    {feedbackSubmitted ? (
+                                        <div className="text-center py-2 space-y-1.5">
+                                            <div className="inline-flex items-center gap-1 text-amber-500 justify-center">
+                                                {[1, 2, 3, 4, 5].map((n) => (
+                                                    <Star
+                                                        key={n}
+                                                        size={22}
+                                                        className={n <= (savedRating || 0) ? "fill-amber-400 text-amber-400" : "text-slate-300"}
+                                                    />
+                                                ))}
+                                            </div>
+                                            <p className="text-sm font-bold text-slate-900">Thank you for your feedback!</p>
+                                            <p className="text-xs text-slate-500">Your {savedRating}-star rating has been recorded.</p>
+                                        </div>
+                                    ) : (
+                                        <>
+                                            <div className="text-center">
+                                                <h3 className="text-sm font-extrabold text-slate-900">How was your visit?</h3>
+                                                <p className="text-xs text-slate-500 mt-0.5">Optional 1-tap rating helps us improve care.</p>
+                                            </div>
+                                            <div className="flex items-center justify-center gap-2">
+                                                {[1, 2, 3, 4, 5].map((n) => (
+                                                    <button
+                                                        key={n}
+                                                        type="button"
+                                                        onClick={() => { setDraftRating(n); setFeedbackError(null); }}
+                                                        aria-label={`Rate ${n} stars`}
+                                                        className="p-1.5 rounded-full hover:bg-amber-50 transition-transform active:scale-95 cursor-pointer"
+                                                    >
+                                                        <Star
+                                                            size={30}
+                                                            className={n <= draftRating ? "fill-amber-400 text-amber-400" : "text-slate-300 hover:text-amber-300"}
+                                                        />
+                                                    </button>
+                                                ))}
+                                            </div>
+                                            <div className="flex flex-wrap justify-center gap-1.5">
+                                                {["Quick", "Friendly", "Clear Guidance", "Long Wait", "Clean Facility"].map((tag) => {
+                                                    const active = draftTags.includes(tag);
+                                                    return (
+                                                        <button
+                                                            key={tag}
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setDraftTags((prev) =>
+                                                                    prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag].slice(0, 5)
+                                                                )
+                                                            }
+                                                            className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                                                                active
+                                                                    ? "bg-indigo-600 text-white border-indigo-600"
+                                                                    : "bg-slate-50 text-slate-600 border-slate-200 hover:border-indigo-300"
+                                                            }`}
+                                                        >
+                                                            {tag}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                            <textarea
+                                                rows={2}
+                                                maxLength={500}
+                                                value={draftComment}
+                                                onChange={(e) => setDraftComment(e.target.value)}
+                                                placeholder="Optional comment…"
+                                                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 focus:bg-white focus:border-indigo-500 focus:outline-none resize-none"
+                                            />
+                                            {feedbackError && (
+                                                <p className="text-xs font-semibold text-rose-600 text-center">{feedbackError}</p>
+                                            )}
+                                            <button
+                                                type="button"
+                                                disabled={draftRating < 1 || submittingFeedback}
+                                                onClick={async () => {
+                                                    setSubmittingFeedback(true);
+                                                    setFeedbackError(null);
+                                                    try {
+                                                        const res = await api.submitTokenFeedback(trackingId, {
+                                                            rating: draftRating,
+                                                            tags: draftTags,
+                                                            comment: draftComment.trim() || undefined,
+                                                        });
+                                                        setFeedbackSubmitted(true);
+                                                        setSavedRating(res.rating);
+                                                    } catch (err) {
+                                                        setFeedbackError(err instanceof ApiError ? err.detail : "Could not save rating.");
+                                                    } finally {
+                                                        setSubmittingFeedback(false);
+                                                    }
+                                                }}
+                                                className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-bold cursor-pointer"
+                                            >
+                                                {submittingFeedback ? "Submitting…" : "Submit Feedback"}
+                                            </button>
+                                        </>
+                                    )}
+                                </div>
+                            )}
 
                             <div className="flex justify-center my-4">
                                 <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-slate-50/80 border border-slate-200/50 rounded-full shadow-[0_1px_2px_rgb(0,0,0,0.02)]">

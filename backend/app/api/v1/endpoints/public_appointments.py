@@ -315,7 +315,8 @@ async def public_get_branch_directory(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointments are not enabled for this branch.")
 
         # Check if this branch belongs to a ParentOrganization
-        if branch.parent_organization_id:
+        # Hospital branches strictly show ONLY their own branch's doctors/departments.
+        if branch.parent_organization_id and branch.branch_type != "hospital":
             po = await db.get(ParentOrganization, branch.parent_organization_id)
             branches_res = await db.execute(
                 select(Organization).where(
@@ -422,11 +423,39 @@ async def public_get_branch_directory(
     logo_url = getattr(branch, "logo_url", None) if branch else (po.logo_url if po else None)
     brand_color = getattr(branch, "brand_color", None) if branch else (getattr(po, "brand_color", None) if po else None)
 
+    dept_map: dict = {}
+    floor_map: dict = {}
+    cap_used_map: dict = {}
+    if branch and branch.branch_type == "hospital":
+        from app.models.hospital import HospitalDepartment, HospitalFloor
+        from app.models.token import Token, TokenStatus
+        from sqlalchemy import func
+        for d in (await db.execute(select(HospitalDepartment).where(HospitalDepartment.org_id == branch.id))).scalars().all():
+            dept_map[d.id] = d
+        for fl in (await db.execute(select(HospitalFloor).where(HospitalFloor.org_id == branch.id))).scalars().all():
+            floor_map[fl.id] = fl
+        sess_ids = [q.token_session_id for q in queues_list if q.token_session_id]
+        if sess_ids:
+            q_sess = {q.id: q.token_session_id for q in queues_list}
+            cnt_res = await db.execute(
+                select(Token.queue_id, Token.session_id, func.count(Token.id))
+                .where(
+                    Token.queue_id.in_([q.id for q in queues_list]),
+                    Token.session_id.in_(sess_ids),
+                    Token.status.in_([TokenStatus.waiting, TokenStatus.serving, TokenStatus.done]),
+                )
+                .group_by(Token.queue_id, Token.session_id)
+            )
+            for qid, sid, cnt in cnt_res.all():
+                if q_sess.get(qid) == sid:
+                    cap_used_map[qid] = int(cnt)
+
     return {
         "org_name": display_org_name,
         "org_slug": display_slug,
         "parent_org_name": parent_org_name,
         "branch_name": branch_name,
+        "branch_type": branch.branch_type if branch else "standard",
         "address": address,
         "phone_number": phone_number,
         "timezone": tz_str,
@@ -447,6 +476,17 @@ async def public_get_branch_directory(
                 "open_time": q.open_time or "09:00",
                 "close_time": q.close_time or "18:00",
                 "custom_fields": q.custom_fields or [],
+                "department_id": str(q.department_id) if getattr(q, "department_id", None) else None,
+                "department_name": dept_map[q.department_id].name if getattr(q, "department_id", None) in dept_map else None,
+                "floor_id": str(q.floor_id) if getattr(q, "floor_id", None) else None,
+                "floor_name": floor_map[q.floor_id].name if getattr(q, "floor_id", None) in floor_map else None,
+                "room_number": getattr(q, "room_number", None),
+                "doctor_name": getattr(q, "doctor_name", None) or q.name,
+                "doctor_photo_url": getattr(q, "doctor_photo_url", None),
+                "doctor_status": getattr(q, "doctor_status", None) or "available",
+                "session_token_cap": getattr(q, "session_token_cap", None),
+                "cap_used": cap_used_map.get(q.id, 0),
+                "cap_reached": bool(getattr(q, "session_token_cap", None) is not None and cap_used_map.get(q.id, 0) >= q.session_token_cap),
             }
             for q in queues_list
         ],

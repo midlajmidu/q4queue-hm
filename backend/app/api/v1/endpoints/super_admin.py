@@ -1116,13 +1116,16 @@ async def create_organization(
                     detail=f"Branch limit ({parent_org.max_branches}) reached for this organization.",
                 )
 
+    from app.core.constants import BRANCH_TYPES
+    resolved_branch_type = body.branch_type if body.branch_type in BRANCH_TYPES else "standard"
+    resolved_appt_enabled = True if resolved_branch_type == "hospital" else body.appointment_feature_enabled
     org = Organization(
         name=body.org_name, 
         slug=body.org_slug,
-        branch_type=body.branch_type if body.branch_type in ("standard", "dine") else "standard",
-        appointment_feature_enabled=body.appointment_feature_enabled,
+        branch_type=resolved_branch_type,
+        appointment_feature_enabled=resolved_appt_enabled,
         ai_overview_enabled=body.ai_overview_enabled,
-        dine_3d_view_enabled=body.dine_3d_view_enabled if body.dine_3d_view_enabled is not None else True,
+        dine_3d_view_enabled=(False if resolved_branch_type == "hospital" else (body.dine_3d_view_enabled if body.dine_3d_view_enabled is not None else True)),
         max_sessions=body.max_sessions if body.max_sessions is not None else IN_MEMORY_SETTINGS.get("default_session_limit", 10),
         max_queues_per_session=body.max_queues_per_session if body.max_queues_per_session is not None else IN_MEMORY_SETTINGS.get("default_queue_limit", 20),
         max_staff=body.max_staff if body.max_staff is not None else 5,
@@ -1351,10 +1354,15 @@ async def update_organization(
     if body.max_staff is not None:
         org.max_staff = body.max_staff
     if body.appointment_feature_enabled is not None:
+        if org.branch_type == "hospital" and body.appointment_feature_enabled is False:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Appointment System is required and cannot be disabled for Hospital branches.",
+            )
         org.appointment_feature_enabled = body.appointment_feature_enabled
     if body.ai_overview_enabled is not None:
         org.ai_overview_enabled = body.ai_overview_enabled
-    if body.dine_3d_view_enabled is not None:
+    if body.dine_3d_view_enabled is not None and org.branch_type != "hospital":
         org.dine_3d_view_enabled = body.dine_3d_view_enabled
 
     # Handle admin email update

@@ -8,7 +8,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status as http_status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_active_user
+from app.core.deps import get_allowed_queue_ids, get_current_active_user
 from app.db.deps import get_db
 from app.models.user import User
 from app.models.token import TokenStatus
@@ -52,12 +52,19 @@ async def get_overview(
             "longest_waiting_queue": None,
             "longest_waiting_session": None,
         }
+    allowed = await get_allowed_queue_ids(db, current_user)
+    if queue_id is not None and allowed is not None and queue_id not in allowed:
+        raise HTTPException(
+            status_code=http_status.HTTP_403_FORBIDDEN,
+            detail="You are not assigned to this queue.",
+        )
     try:
         return await get_overview_metrics(
             db,
             org_id=current_user.org_id,
             session_id=session_id,
             queue_id=queue_id,
+            allowed_queue_ids=allowed,
             search=search,
             status=status.value if status else None,
             start_date=start_date,
@@ -93,6 +100,12 @@ async def get_history(
     _require_customer_data_access(current_user)
     if not current_user.org_id:
         return {"items": [], "total": 0, "limit": limit, "offset": offset}
+    allowed = await get_allowed_queue_ids(db, current_user)
+    if queue_id is not None and allowed is not None and queue_id not in allowed:
+        raise HTTPException(
+            status_code=http_status.HTTP_403_FORBIDDEN,
+            detail="You are not assigned to this queue.",
+        )
     from app.services.analytics_service import get_history_details
     try:
         return await get_history_details(
@@ -100,6 +113,7 @@ async def get_history(
             org_id=current_user.org_id,
             session_id=session_id,
             queue_id=queue_id,
+            allowed_queue_ids=allowed,
             search=search,
             status=status.value if status else None,
             start_date=start_date,
@@ -134,11 +148,18 @@ async def export_analytics_csv(
     _require_customer_data_access(current_user)
     if not current_user.org_id:
         raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="Branch context is required.")
+    allowed = await get_allowed_queue_ids(db, current_user)
+    if queue_id is not None and allowed is not None and queue_id not in allowed:
+        raise HTTPException(
+            status_code=http_status.HTTP_403_FORBIDDEN,
+            detail="You are not assigned to this queue.",
+        )
     try:
         csv_data = await get_analytics_csv_data(
             db,
             org_id=current_user.org_id,
             queue_id=queue_id,
+            allowed_queue_ids=allowed,
             session_id=session_id,
             search=search,
             status=status.value if status else None,

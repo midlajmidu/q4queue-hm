@@ -3,7 +3,8 @@
 import React, { useState, useEffect } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { OrganizationSettingsResponse, User } from "@/types/api";
-import { Lock, CheckCircle, AlertCircle, Eye, EyeOff, Building2, Shield, Zap, Globe } from "lucide-react";
+import { Lock, CheckCircle, AlertCircle, Eye, EyeOff, Building2, Shield, Zap, Globe, Stethoscope } from "lucide-react";
+import { HospitalSetupTab } from "@/components/hospital/HospitalSetupTab";
 import { PageWrapper } from "@/components/PageWrapper";
 import { useParams } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
@@ -167,9 +168,9 @@ const STYLES = `
 
 export default function SettingsPage() {
     // Layout State
-    const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'operations'>('profile');
+    const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'hospital'>('profile');
     const [showUnsavedModal, setShowUnsavedModal] = useState(false);
-    const [pendingTab, setPendingTab] = useState<'profile' | 'security' | 'operations' | null>(null);
+    const [pendingTab, setPendingTab] = useState<'profile' | 'security' | 'hospital' | null>(null);
     const params = useParams();
     const orgSlug = params?.orgSlug as string;
     const { user, isReadOnly: authReadOnly } = useAuth();
@@ -321,7 +322,7 @@ export default function SettingsPage() {
         }
     };
 
-    const handleTabChange = (tab: 'profile' | 'security' | 'operations') => {
+    const handleTabChange = (tab: 'profile' | 'security' | 'hospital') => {
         if (hasUnsavedChanges) {
             setPendingTab(tab);
             setShowUnsavedModal(true);
@@ -493,6 +494,14 @@ export default function SettingsPage() {
                             >
                                 <Shield size={18} /> Security
                             </button>
+                            {settings?.branch_type === "hospital" && (
+                                <button
+                                    onClick={() => handleTabChange('hospital')}
+                                    className={`tab-btn ${activeTab === 'hospital' ? 'active' : ''}`}
+                                >
+                                    <Stethoscope size={18} /> Hospital Setup
+                                </button>
+                            )}
                         </div>
 
                         {/* Content Area */}
@@ -911,6 +920,10 @@ export default function SettingsPage() {
                                     </form>
                                     )}
                                 </div>
+                            )}
+
+                            {activeTab === 'hospital' && settings?.branch_type === "hospital" && (
+                                <HospitalSetupTab orgSlug={orgSlug} canEdit={isAdmin && !isReadOnly} />
                             )}
 
                         </div>

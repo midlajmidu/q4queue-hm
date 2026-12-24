@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status, Background
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import require_branch_admin_or_staff
+from app.core.deps import ensure_staff_can_access_queue, get_allowed_queue_ids, require_branch_admin_or_staff
 from app.db.deps import get_db
 from app.models.user import User
 from app.models.queue import Queue
@@ -65,10 +65,15 @@ async def get_appointments(
     db: AsyncSession = Depends(get_db),
 ):
     """List appointments for the current user's organization with optional filters."""
+    allowed = await get_allowed_queue_ids(db, current_user)
+    if queue_id is not None and allowed is not None and queue_id not in allowed:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not assigned to this queue.")
+
     appts = await list_appointments(
         db,
         org_id=current_user.org_id,
         queue_id=queue_id,
+        allowed_queue_ids=allowed,
         target_date=target_date,
         start_date=start_date,
         end_date=end_date,
@@ -150,6 +155,7 @@ async def staff_create_appointment(
     queue = q_res.scalar_one_or_none()
     if not queue:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Queue not found in this organization")
+    await ensure_staff_can_access_queue(db, current_user, queue.id)
 
     appt_create_data = AppointmentCreate(
         customer_name=data.customer_name,
@@ -158,6 +164,8 @@ async def staff_create_appointment(
         appointment_date=data.appointment_date,
         start_time=data.start_time,
         pax_count=data.pax_count,
+        mr_number=data.mr_number,
+        external_patient_id=data.external_patient_id,
         custom_data=data.custom_data,
     )
 
@@ -226,6 +234,7 @@ async def get_appointment_detail(
     appt = res.scalar_one_or_none()
     if not appt:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
+    await ensure_staff_can_access_queue(db, current_user, appt.queue_id)
 
     q = await db.get(Queue, appt.queue_id)
     appt.queue_name = q.name if q else ""
@@ -271,6 +280,7 @@ async def update_appointment(
     appt = res.scalar_one_or_none()
     if not appt:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
+    await ensure_staff_can_access_queue(db, current_user, appt.queue_id)
 
     if data.status is not None:
         appt.status = data.status
@@ -321,6 +331,7 @@ async def approve_appointment(
     appt = res.scalar_one_or_none()
     if not appt:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
+    await ensure_staff_can_access_queue(db, current_user, appt.queue_id)
 
     appt.status = AppointmentStatus.confirmed
     await db.commit()
@@ -346,6 +357,7 @@ async def reject_appointment(
     appt = res.scalar_one_or_none()
     if not appt:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
+    await ensure_staff_can_access_queue(db, current_user, appt.queue_id)
 
     appt.status = AppointmentStatus.cancelled
     await maybe_remove_appointment_token(db, appt)
@@ -366,6 +378,7 @@ async def staff_check_in_appointment(
     appointment_id: uuid.UUID,
     background_tasks: BackgroundTasks,
     session_id: Optional[uuid.UUID] = Query(None),
+    override_cap: bool = Query(False),
     current_user: User = Depends(require_branch_admin_or_staff()),
     db: AsyncSession = Depends(get_db),
 ):
@@ -379,6 +392,7 @@ async def staff_check_in_appointment(
     appt = res.scalar_one_or_none()
     if not appt:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
+    await ensure_staff_can_access_queue(db, current_user, appt.queue_id)
 
     try:
         updated_appt, token = await check_in_appointment(
@@ -386,6 +400,7 @@ async def staff_check_in_appointment(
             appointment=appt,
             session_id=session_id,
             checked_in_by=f"staff_{current_user.email or current_user.id}",
+            override_cap=override_cap,
         )
         await db.commit()
         q = await db.get(Queue, appt.queue_id)
@@ -453,6 +468,7 @@ async def delete_appointment(
     appt = res.scalar_one_or_none()
     if not appt:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
+    await ensure_staff_can_access_queue(db, current_user, appt.queue_id)
 
     await db.delete(appt)
     await db.commit()

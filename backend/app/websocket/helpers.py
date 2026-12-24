@@ -106,6 +106,7 @@ async def build_queue_snapshot(
             }
             if is_admin:
                 serving_details["payment_status"] = getattr(serving_token, "payment_status", "pending")
+                serving_details["mr_number"] = getattr(serving_token, "mr_number", None)
                 serving_details["customer_age"] = serving_token.customer_age
                 serving_details["customer_phone"] = serving_token.customer_phone
                 serving_details["companion_names"] = serving_token.companion_names
@@ -128,6 +129,7 @@ async def build_queue_snapshot(
             if is_admin:
                 sd["id"] = str(t.id)
                 sd["payment_status"] = getattr(t, "payment_status", "pending")
+                sd["mr_number"] = getattr(t, "mr_number", None)
                 sd["customer_phone"] = t.customer_phone
                 sd["customer_age"] = t.customer_age
                 sd["custom_data"] = getattr(t, "custom_data", None)
@@ -446,6 +448,13 @@ async def build_queue_snapshot(
         "floor_layout": queue.floor_layout,
         "table_config": getattr(queue, "table_config", []) or [],
         "branch_type": getattr(org, "branch_type", "standard") or "standard",
+        "room_number": getattr(queue, "room_number", None),
+        "doctor_name": getattr(queue, "doctor_name", None),
+        "doctor_photo_url": getattr(queue, "doctor_photo_url", None),
+        "doctor_status": getattr(queue, "doctor_status", None) or "available",
+        "session_token_cap": getattr(queue, "session_token_cap", None),
+        "department_id": str(queue.department_id) if getattr(queue, "department_id", None) else None,
+        "floor_id": str(queue.floor_id) if getattr(queue, "floor_id", None) else None,
         "open_time": queue.open_time,
         "close_time": queue.close_time,
         "current_serving": current_serving,

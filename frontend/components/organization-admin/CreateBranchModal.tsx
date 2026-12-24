@@ -38,7 +38,7 @@ export default function CreateBranchModal({ isOpen, onClose, onCreated }: Create
     const [formData, setFormData] = useState({
         name: "",
         slug: "",
-        branch_type: "standard" as "standard" | "dine",
+        branch_type: "standard" as "standard" | "dine" | "hospital",
         address: "",
         phone_number: "",
         assignAdmin: false,
@@ -119,6 +119,9 @@ export default function CreateBranchModal({ isOpen, onClose, onCreated }: Create
                 name: formData.name,
                 slug: formData.slug,
                 branch_type: formData.branch_type || "standard",
+                ...(formData.branch_type === "hospital"
+                    ? { appointment_feature_enabled: true, dine_3d_view_enabled: false }
+                    : {}),
                 address: formData.address || null,
                 phone_number: formData.phone_number ? `${countryCode}${formData.phone_number}` : null,
                 timezone: "Asia/Kolkata", // Hardcoded default for now
@@ -237,12 +240,12 @@ export default function CreateBranchModal({ isOpen, onClose, onCreated }: Create
 
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-1.5">Branch Operating Mode</label>
-                                    <div className="grid grid-cols-2 gap-3">
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                                         <button
                                             type="button"
                                             onClick={() => setFormData(prev => ({ ...prev, branch_type: "standard" }))}
                                             className={`p-3 rounded-lg border text-left transition-all ${
-                                                formData.branch_type !== "dine"
+                                                formData.branch_type === "standard"
                                                     ? "bg-indigo-50/70 border-indigo-500 text-indigo-950 ring-1 ring-indigo-500"
                                                     : "bg-white border-gray-200 text-gray-500 hover:border-gray-300"
                                             }`}
@@ -267,7 +270,27 @@ export default function CreateBranchModal({ isOpen, onClose, onCreated }: Create
                                             </div>
                                             <p className="text-[11px] text-gray-500 mt-0.5">Tables & pax seating</p>
                                         </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => setFormData(prev => ({ ...prev, branch_type: "hospital" }))}
+                                            className={`p-3 rounded-lg border text-left transition-all ${
+                                                formData.branch_type === "hospital"
+                                                    ? "bg-emerald-50/70 border-emerald-500 text-emerald-950 ring-1 ring-emerald-500"
+                                                    : "bg-white border-gray-200 text-gray-500 hover:border-gray-300"
+                                            }`}
+                                        >
+                                            <div className="text-xs font-semibold text-gray-900 flex items-center gap-1.5">
+                                                <span>🏥</span> Hospital
+                                            </div>
+                                            <p className="text-[11px] text-gray-500 mt-0.5">Depts & OPD</p>
+                                        </button>
                                     </div>
+                                    {formData.branch_type === "hospital" && (
+                                        <p className="mt-2 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1.5">
+                                            Appointments are automatically enabled for Hospital branches.
+                                        </p>
+                                    )}
                                 </div>
                             </div>
                         )}

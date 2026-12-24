@@ -47,6 +47,10 @@ export function EditOrgModal({ org, onClose, onSaved }: { org: OrgDetail; onClos
         try {
             const payload = { ...form };
             delete payload.branch_type; // Branch type is permanently set at creation
+            if (org.branch_type === "hospital") {
+                payload.appointment_feature_enabled = true;
+                payload.dine_3d_view_enabled = false;
+            }
             if (payload.admin_email === org.admin_email || payload.admin_email === "") {
                 delete payload.admin_email; // Don't send if unchanged or empty
             }
@@ -126,13 +130,19 @@ export function EditOrgModal({ org, onClose, onSaved }: { org: OrgDetail; onClos
                         <label className="block text-xs font-medium text-slate-300 mb-1.5">Branch Type</label>
                         <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-950/40 border border-slate-800/80">
                             <div className="flex items-center gap-2.5">
-                                <span className="text-base select-none">{org.branch_type === "dine" ? "🍽️" : "🎮"}</span>
+                                <span className="text-base select-none">
+                                    {org.branch_type === "dine" ? "🍽️" : org.branch_type === "hospital" ? "🏥" : "🎮"}
+                                </span>
                                 <div>
                                     <span className="text-xs font-semibold text-slate-200 block">
-                                        {org.branch_type === "dine" ? "Hotel & Dine" : "Gaming & Arcades"}
+                                        {org.branch_type === "dine" ? "Hotel & Dine" : org.branch_type === "hospital" ? "Hospital & Clinic" : "Gaming & Arcades"}
                                     </span>
                                     <span className="text-[11px] text-slate-400">
-                                        {org.branch_type === "dine" ? "Tables & Pax seating system" : "Station & token queue system"}
+                                        {org.branch_type === "dine"
+                                            ? "Tables & Pax seating system"
+                                            : org.branch_type === "hospital"
+                                                ? "Departments, floors, doctors & OPD queues"
+                                                : "Station & token queue system"}
                                     </span>
                                 </div>
                             </div>
@@ -235,23 +245,33 @@ export function EditOrgModal({ org, onClose, onSaved }: { org: OrgDetail; onClos
                             {/* Appointment System */}
                             <div className="flex items-center justify-between p-3 sm:px-3.5">
                                 <div>
-                                    <span className="text-xs font-medium text-white block">Appointment System</span>
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-xs font-medium text-white block">Appointment System</span>
+                                        {org.branch_type === "hospital" && (
+                                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full text-emerald-300 bg-emerald-500/15 border border-emerald-500/30">
+                                                Required for Hospital
+                                            </span>
+                                        )}
+                                    </div>
                                     <p className="text-[11px] text-slate-400 mt-0.5">Enable advance reservations and public booking portal</p>
                                 </div>
                                 <button
                                     type="button"
                                     role="switch"
-                                    aria-checked={form.appointment_feature_enabled}
-                                    onClick={() => setForm(f => ({ ...f, appointment_feature_enabled: !f.appointment_feature_enabled }))}
-                                    disabled={isSaving}
-                                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-violet-500/30 ${form.appointment_feature_enabled ? "bg-violet-600" : "bg-slate-700"}`}
+                                    aria-checked={org.branch_type === "hospital" ? true : form.appointment_feature_enabled}
+                                    onClick={() => {
+                                        if (org.branch_type === "hospital") return;
+                                        setForm(f => ({ ...f, appointment_feature_enabled: !f.appointment_feature_enabled }));
+                                    }}
+                                    disabled={isSaving || org.branch_type === "hospital"}
+                                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-violet-500/30 disabled:opacity-70 disabled:cursor-not-allowed ${(org.branch_type === "hospital" ? true : form.appointment_feature_enabled) ? "bg-violet-600" : "bg-slate-700"}`}
                                 >
-                                    <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${form.appointment_feature_enabled ? "translate-x-4.5" : "translate-x-1"}`} />
+                                    <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${(org.branch_type === "hospital" ? true : form.appointment_feature_enabled) ? "translate-x-4.5" : "translate-x-1"}`} />
                                 </button>
                             </div>
 
                             {/* AI Queue Overview */}
-                            <div className="flex items-center justify-between p-3 sm:px-3.5 border-b border-slate-800/60">
+                            <div className={`flex items-center justify-between p-3 sm:px-3.5 ${org.branch_type === "dine" ? "border-b border-slate-800/60" : ""}`}>
                                 <div>
                                     <span className="text-xs font-medium text-white block">AI Queue Intelligence</span>
                                     <p className="text-[11px] text-slate-400 mt-0.5">Predictive wait times and AI queue pacing insights</p>
@@ -268,28 +288,30 @@ export function EditOrgModal({ org, onClose, onSaved }: { org: OrgDetail; onClos
                                 </button>
                             </div>
 
-                            {/* 3D Spatial Floor View (Hotel & Dine) */}
-                            <div className="flex items-center justify-between p-3 sm:px-3.5">
-                                <div>
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-xs font-medium text-white block">3D Spatial Floor Plan</span>
-                                        <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded-full text-indigo-300 bg-indigo-500/15 border border-indigo-500/30">
-                                            🍽️ Hotel & Dine
-                                        </span>
+                            {/* 3D Spatial Floor View (Hotel & Dine only) */}
+                            {org.branch_type !== "hospital" && (
+                                <div className="flex items-center justify-between p-3 sm:px-3.5">
+                                    <div>
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-xs font-medium text-white block">3D Spatial Floor Plan</span>
+                                            <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded-full text-indigo-300 bg-indigo-500/15 border border-indigo-500/30">
+                                                🍽️ Hotel & Dine
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] text-slate-400 mt-0.5">Enable interactive 3D WebGL floor model and spatial table layout in the dine dashboard</p>
                                     </div>
-                                    <p className="text-[11px] text-slate-400 mt-0.5">Enable interactive 3D WebGL floor model and spatial table layout in the dine dashboard</p>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={form.dine_3d_view_enabled ?? true}
+                                        onClick={() => setForm(f => ({ ...f, dine_3d_view_enabled: !(f.dine_3d_view_enabled ?? true) }))}
+                                        disabled={isSaving}
+                                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${(form.dine_3d_view_enabled ?? true) ? "bg-indigo-600" : "bg-slate-700"}`}
+                                    >
+                                        <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${(form.dine_3d_view_enabled ?? true) ? "translate-x-4.5" : "translate-x-1"}`} />
+                                    </button>
                                 </div>
-                                <button
-                                    type="button"
-                                    role="switch"
-                                    aria-checked={form.dine_3d_view_enabled ?? true}
-                                    onClick={() => setForm(f => ({ ...f, dine_3d_view_enabled: !(f.dine_3d_view_enabled ?? true) }))}
-                                    disabled={isSaving}
-                                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${(form.dine_3d_view_enabled ?? true) ? "bg-indigo-600" : "bg-slate-700"}`}
-                                >
-                                    <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${(form.dine_3d_view_enabled ?? true) ? "translate-x-4.5" : "translate-x-1"}`} />
-                                </button>
-                            </div>
+                            )}
                         </div>
                     </div>
                 </form>
@@ -519,7 +541,11 @@ export function CreateOrgModal({ onClose, onCreated }: { onClose: () => void; on
         setIsSubmitting(true);
         setSubmitError(null);
         try {
-            await api.createOrganization(form);
+            const payload =
+                form.branch_type === "hospital"
+                    ? { ...form, appointment_feature_enabled: true, dine_3d_view_enabled: false }
+                    : form;
+            await api.createOrganization(payload);
             onCreated();
         } catch (err) {
             setSubmitError(err instanceof ApiError ? err.detail : "Failed to create branch.");
@@ -600,12 +626,12 @@ export function CreateOrgModal({ onClose, onCreated }: { onClose: () => void; on
                             </label>
                             <span className="text-[11px] text-slate-500">Fixed after creation</span>
                         </div>
-                        <div className="grid grid-cols-2 gap-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <button
                                 type="button"
                                 onClick={() => setForm(f => ({ ...f, branch_type: "standard" }))}
                                 className={`p-3 rounded-xl border text-left transition-all ${
-                                    form.branch_type !== "dine"
+                                    form.branch_type === "standard" || !form.branch_type
                                         ? "bg-violet-600/15 border-violet-500 text-white shadow-sm ring-1 ring-violet-500/20"
                                         : "bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-300"
                                 }`}
@@ -629,6 +655,26 @@ export function CreateOrgModal({ onClose, onCreated }: { onClose: () => void; on
                                     <span>🍽️</span> Hotel & Dine
                                 </div>
                                 <p className="text-[11px] text-slate-400 mt-0.5">Tables & pax seating</p>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setForm(f => ({
+                                    ...f,
+                                    branch_type: "hospital",
+                                    appointment_feature_enabled: true,
+                                    dine_3d_view_enabled: false,
+                                }))}
+                                className={`p-3 rounded-xl border text-left transition-all ${
+                                    form.branch_type === "hospital"
+                                        ? "bg-emerald-500/15 border-emerald-500 text-white shadow-sm ring-1 ring-emerald-500/20"
+                                        : "bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-300"
+                                }`}
+                            >
+                                <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                                    <span>🏥</span> Hospital
+                                </div>
+                                <p className="text-[11px] text-slate-400 mt-0.5">Depts, doctors & OPD</p>
                             </button>
                         </div>
                     </div>
@@ -706,23 +752,33 @@ export function CreateOrgModal({ onClose, onCreated }: { onClose: () => void; on
                             {/* Appointment System */}
                             <div className="flex items-center justify-between p-3 sm:px-3.5">
                                 <div>
-                                    <span className="text-xs font-medium text-white block">Appointment System</span>
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-xs font-medium text-white block">Appointment System</span>
+                                        {form.branch_type === "hospital" && (
+                                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full text-emerald-300 bg-emerald-500/15 border border-emerald-500/30">
+                                                Required for Hospital
+                                            </span>
+                                        )}
+                                    </div>
                                     <p className="text-[11px] text-slate-400 mt-0.5">Enable advance reservations and public booking portal</p>
                                 </div>
                                 <button
                                     type="button"
                                     role="switch"
-                                    aria-checked={form.appointment_feature_enabled}
-                                    onClick={() => setForm(f => ({ ...f, appointment_feature_enabled: !f.appointment_feature_enabled }))}
-                                    disabled={isSubmitting}
-                                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-violet-500/30 ${form.appointment_feature_enabled ? "bg-violet-600" : "bg-slate-700"}`}
+                                    aria-checked={form.branch_type === "hospital" ? true : form.appointment_feature_enabled}
+                                    onClick={() => {
+                                        if (form.branch_type === "hospital") return;
+                                        setForm(f => ({ ...f, appointment_feature_enabled: !f.appointment_feature_enabled }));
+                                    }}
+                                    disabled={isSubmitting || form.branch_type === "hospital"}
+                                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-violet-500/30 disabled:opacity-70 disabled:cursor-not-allowed ${(form.branch_type === "hospital" ? true : form.appointment_feature_enabled) ? "bg-violet-600" : "bg-slate-700"}`}
                                 >
-                                    <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${form.appointment_feature_enabled ? "translate-x-4.5" : "translate-x-1"}`} />
+                                    <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${(form.branch_type === "hospital" ? true : form.appointment_feature_enabled) ? "translate-x-4.5" : "translate-x-1"}`} />
                                 </button>
                             </div>
 
                             {/* AI Queue Overview */}
-                            <div className="flex items-center justify-between p-3 sm:px-3.5 border-b border-slate-800/60">
+                            <div className={`flex items-center justify-between p-3 sm:px-3.5 ${form.branch_type !== "hospital" ? "border-b border-slate-800/60" : ""}`}>
                                 <div>
                                     <span className="text-xs font-medium text-white block">AI Queue Intelligence</span>
                                     <p className="text-[11px] text-slate-400 mt-0.5">Predictive wait times and AI queue pacing insights</p>
@@ -740,27 +796,29 @@ export function CreateOrgModal({ onClose, onCreated }: { onClose: () => void; on
                             </div>
 
                             {/* 3D Spatial Floor View (Hotel & Dine) */}
-                            <div className="flex items-center justify-between p-3 sm:px-3.5">
-                                <div>
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-xs font-medium text-white block">3D Spatial Floor Plan</span>
-                                        <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded-full text-indigo-300 bg-indigo-500/15 border border-indigo-500/30">
-                                            🍽️ Hotel & Dine
-                                        </span>
+                            {form.branch_type !== "hospital" && (
+                                <div className="flex items-center justify-between p-3 sm:px-3.5">
+                                    <div>
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-xs font-medium text-white block">3D Spatial Floor Plan</span>
+                                            <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded-full text-indigo-300 bg-indigo-500/15 border border-indigo-500/30">
+                                                🍽️ Hotel & Dine
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] text-slate-400 mt-0.5">Enable interactive 3D WebGL floor model and spatial table layout in the dine dashboard</p>
                                     </div>
-                                    <p className="text-[11px] text-slate-400 mt-0.5">Enable interactive 3D WebGL floor model and spatial table layout in the dine dashboard</p>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={form.dine_3d_view_enabled ?? true}
+                                        onClick={() => setForm(f => ({ ...f, dine_3d_view_enabled: !(f.dine_3d_view_enabled ?? true) }))}
+                                        disabled={isSubmitting}
+                                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${(form.dine_3d_view_enabled ?? true) ? "bg-indigo-600" : "bg-slate-700"}`}
+                                    >
+                                        <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${(form.dine_3d_view_enabled ?? true) ? "translate-x-4.5" : "translate-x-1"}`} />
+                                    </button>
                                 </div>
-                                <button
-                                    type="button"
-                                    role="switch"
-                                    aria-checked={form.dine_3d_view_enabled ?? true}
-                                    onClick={() => setForm(f => ({ ...f, dine_3d_view_enabled: !(f.dine_3d_view_enabled ?? true) }))}
-                                    disabled={isSubmitting}
-                                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${(form.dine_3d_view_enabled ?? true) ? "bg-indigo-600" : "bg-slate-700"}`}
-                                >
-                                    <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${(form.dine_3d_view_enabled ?? true) ? "translate-x-4.5" : "translate-x-1"}`} />
-                                </button>
-                            </div>
+                            )}
                         </div>
                     </div>
 

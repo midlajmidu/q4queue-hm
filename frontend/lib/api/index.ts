@@ -17,6 +17,7 @@ import { appointmentApi } from "./appointments";
 import { backupApi } from "./backups";
 import { superAdminApi } from "./super-admin";
 import { systemApi } from "./system";
+import { hospitalApi } from "./hospital";
 
 export { ApiError } from "./client";
 export {
@@ -44,4 +45,5 @@ export const api = {
     ...backupApi,
     ...superAdminApi,
     ...systemApi,
+    ...hospitalApi,
 };

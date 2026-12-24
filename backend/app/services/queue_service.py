@@ -82,6 +82,34 @@ async def create_queue(
         service_lines = len(data.table_config)
 
     is_dine = bool((org and getattr(org, "branch_type", "standard") in ("dine", "hotel", "restaurant")) or (data.table_config and len(data.table_config) > 0))
+    is_hospital = bool(org and getattr(org, "branch_type", "standard") == "hospital")
+
+    if is_hospital:
+        requested_type = (data.queue_type or "normal").lower()
+        if requested_type != "normal" or (data.service_lines or 0) > 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Hospital branches support Normal Queues only (Service Lanes and Zone/Capacity are disabled).",
+            )
+        from app.models.hospital import HospitalDepartment, HospitalFloor
+        if data.department_id:
+            dept_ok = await db.scalar(
+                select(HospitalDepartment.id).where(
+                    HospitalDepartment.id == data.department_id,
+                    HospitalDepartment.org_id == org_id,
+                )
+            )
+            if not dept_ok:
+                raise HTTPException(status_code=400, detail="Selected department does not belong to this branch.")
+        if data.floor_id:
+            fl_ok = await db.scalar(
+                select(HospitalFloor.id).where(
+                    HospitalFloor.id == data.floor_id,
+                    HospitalFloor.org_id == org_id,
+                )
+            )
+            if not fl_ok:
+                raise HTTPException(status_code=400, detail="Selected floor does not belong to this branch.")
 
     from app.schemas.queue import DEFAULT_CUSTOM_FIELDS
     fields = list(data.custom_fields) if data.custom_fields else [dict(f) for f in DEFAULT_CUSTOM_FIELDS]
@@ -100,8 +128,10 @@ async def create_queue(
             pax_field["required"] = True
             fields.append(pax_field)
 
-    queue_type = data.queue_type or "normal"
-    if queue_type != "zone" and service_lines > 0:
+    queue_type = "normal" if is_hospital else (data.queue_type or "normal")
+    if is_hospital:
+        service_lines = 0
+    elif queue_type != "zone" and service_lines > 0:
         queue_type = "service_lines"
 
     queue = Queue(
@@ -114,15 +144,24 @@ async def create_queue(
         queue_type=queue_type,
         max_capacity=data.max_capacity if queue_type == "zone" else 0,
         zone_duration_mins=data.zone_duration_mins if queue_type == "zone" else None,
-        table_config=data.table_config or [],
-        floor_layout=data.floor_layout.model_dump(mode="json", by_alias=True) if data.floor_layout else None,
+        table_config=[] if is_hospital else (data.table_config or []),
+        floor_layout=None if is_hospital else (data.floor_layout.model_dump(mode="json", by_alias=True) if data.floor_layout else None),
         custom_fields=fields if fields else None,
         open_time=data.open_time,
         close_time=data.close_time,
-        appointment_enabled=bool(data.appointment_enabled),
+        appointment_enabled=bool(data.appointment_enabled) if not is_hospital else (True if data.appointment_enabled is None else bool(data.appointment_enabled)),
         slot_duration=data.slot_duration or 15,
         slot_capacity=data.slot_capacity or 1,
         advance_booking_days=data.advance_booking_days or 14,
+        industry_template="hospital" if is_hospital else (data.industry_template or "general"),
+        department_id=data.department_id if is_hospital else None,
+        floor_id=data.floor_id if is_hospital else None,
+        room_number=(data.room_number.strip() if is_hospital and data.room_number else None),
+        doctor_name=(data.doctor_name.strip() if is_hospital and data.doctor_name else None),
+        doctor_email=(data.doctor_email.strip() if is_hospital and data.doctor_email else None),
+        doctor_photo_url=(data.doctor_photo_url.strip() if is_hospital and data.doctor_photo_url else None),
+        session_token_cap=data.session_token_cap if is_hospital else None,
+        doctor_status=(data.doctor_status or "available") if is_hospital else None,
     )
     try:
         db.add(queue)
@@ -169,12 +208,17 @@ async def list_queues(
     db: AsyncSession,
     *,
     org_id: uuid.UUID,
+    allowed_queue_ids: Optional[set[uuid.UUID]] = None,
 ) -> list[Queue]:
-    """List all non-deleted queues belonging to an org."""
+    """List all non-deleted queues belonging to an org (optionally scoped to allowed_queue_ids)."""
+    if allowed_queue_ids is not None and not allowed_queue_ids:
+        return []
     query = select(Queue).where(
         Queue.org_id == org_id,
         Queue.is_deleted == False
     )
+    if allowed_queue_ids is not None:
+        query = query.where(Queue.id.in_(list(allowed_queue_ids)))
     result = await db.execute(query.order_by(Queue.created_at.asc()))
     queues = list(result.scalars().all())
     for q in queues:
@@ -218,6 +262,36 @@ async def update_queue(
 ) -> Queue:
     """Update arbitrary fields on a queue, adhering to DRY principles."""
     queue = await get_queue_or_404(db, queue_id=queue_id, org_id=org_id)
+    from app.models.organization import Organization
+    org = await db.get(Organization, org_id)
+    if org and getattr(org, "branch_type", "standard") == "hospital":
+        if "queue_type" in kwargs and kwargs["queue_type"] and kwargs["queue_type"] != "normal":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Hospital branches support Normal Queues only.",
+            )
+        kwargs["queue_type"] = "normal"
+        kwargs["service_lines"] = 0
+        from app.models.hospital import HospitalDepartment, HospitalFloor
+        if kwargs.get("department_id"):
+            dept_ok = await db.scalar(
+                select(HospitalDepartment.id).where(
+                    HospitalDepartment.id == kwargs["department_id"],
+                    HospitalDepartment.org_id == org_id,
+                )
+            )
+            if not dept_ok:
+                raise HTTPException(status_code=400, detail="Selected department does not belong to this branch.")
+        if kwargs.get("floor_id"):
+            fl_ok = await db.scalar(
+                select(HospitalFloor.id).where(
+                    HospitalFloor.id == kwargs["floor_id"],
+                    HospitalFloor.org_id == org_id,
+                )
+            )
+            if not fl_ok:
+                raise HTTPException(status_code=400, detail="Selected floor does not belong to this branch.")
+
     if "name" in kwargs and kwargs["name"]:
         target_name = str(kwargs["name"]).strip()
         if not target_name:

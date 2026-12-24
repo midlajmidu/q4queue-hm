@@ -30,7 +30,7 @@ import {
 interface Props {
     queue: QueueResponse;
     onToggled: () => void;
-    branchType?: "standard" | "dine";
+    branchType?: "standard" | "dine" | "hospital";
 }
 
 const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBranchType }: Props) {
@@ -38,7 +38,7 @@ const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBr
     const router = useRouter();
     const dashBase = useDashBase();
     const tz = useBranchTimezone();
-    const { branchType: ctxBranchType, settings } = useBranch();
+    const { branchType: ctxBranchType, settings, isHospital: ctxIsHospital, departments, floors } = useBranch();
     const isStaff = user?.role === "staff";
     const isGlobalOrOrgAdmin = user?.role === "super_admin" || user?.role === "organization_admin";
 
@@ -61,8 +61,19 @@ const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBr
         (Array.isArray(queue.table_config) && queue.table_config.length > 0)
     );
 
+    const isHospitalQueue = Boolean(
+        !isBranchDine && (ctxIsHospital || effectiveBranchType === "hospital" || settings?.branch_type === "hospital")
+    );
+    const deptLabel = isHospitalQueue && queue.department_id
+        ? departments.find(d => d.id === queue.department_id)?.name
+        : undefined;
+    const floorLabel = isHospitalQueue && queue.floor_id
+        ? floors.find(f => f.id === queue.floor_id)?.name
+        : undefined;
+
     const isBranchClinic = Boolean(
         !isBranchDine && (
+            isHospitalQueue ||
             queue.industry_template === "clinic" ||
             queue.industry_template === "hospital"
         )
@@ -206,6 +217,13 @@ const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBr
             const tableCount = queue.table_config?.length || 0;
             return tableCount > 0 ? `Dine-in · ${tableCount} Tables` : "Dine-in · Service Area";
         }
+        if (isHospitalQueue) {
+            const parts: string[] = [];
+            if (queue.room_number) parts.push(`Room ${queue.room_number}`);
+            if (floorLabel) parts.push(floorLabel);
+            if (deptLabel) parts.push(deptLabel);
+            return parts.length > 0 ? parts.join(" · ") : "OPD Consultation";
+        }
         if (isBranchClinic) {
             return "Consultation Room";
         }
@@ -246,7 +264,7 @@ const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBr
                         </span>
                     </div>
 
-                    {!isGlobalOrOrgAdmin && (
+                    {!isGlobalOrOrgAdmin && !(isHospitalQueue && isStaff) && (
                         <div className="relative" ref={menuRef}>
                             <button
                                 type="button"
@@ -307,14 +325,50 @@ const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBr
                     )}
                 </div>
 
-                <div className="relative mt-3 min-w-0">
-                    <h3 className="truncate text-base leading-tight font-semibold tracking-tight text-slate-950 capitalize dark:text-white" title={queue.name}>
-                        {queue.name}
-                    </h3>
-                    <p className="mt-1 truncate text-xs text-slate-600 dark:text-slate-400">
-                        {getSubtitle()}
-                    </p>
+                <div className="relative mt-3 min-w-0 flex items-center gap-3">
+                    {isHospitalQueue && (
+                        <div className="w-10 h-10 rounded-full overflow-hidden bg-indigo-100 dark:bg-indigo-900/50 border border-indigo-200/70 dark:border-indigo-800/50 flex items-center justify-center shrink-0">
+                            {queue.doctor_photo_url ? (
+                                <img src={queue.doctor_photo_url} alt={queue.doctor_name || queue.name} className="w-full h-full object-cover" />
+                            ) : (
+                                <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                                    {(queue.doctor_name || queue.name).slice(0, 2).toUpperCase()}
+                                </span>
+                            )}
+                        </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                        <h3 className="truncate text-base leading-tight font-semibold tracking-tight text-slate-950 capitalize dark:text-white" title={queue.name}>
+                            {queue.name}
+                        </h3>
+                        <p className="mt-1 truncate text-xs text-slate-600 dark:text-slate-400">
+                            {getSubtitle()}
+                        </p>
+                    </div>
                 </div>
+                {isHospitalQueue && (
+                    <div className="relative mt-2.5 flex flex-wrap items-center gap-1.5">
+                        {queue.session_token_cap ? (
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${
+                                (queue.cap_used ?? 0) >= queue.session_token_cap
+                                    ? "bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/40 dark:text-rose-300"
+                                    : "bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-300"
+                            }`}>
+                                {(queue.cap_used ?? 0)} / {queue.session_token_cap} OPD cap
+                            </span>
+                        ) : null}
+                        {(queue.booked_appointments_today ?? 0) > 0 && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 tabular-nums">
+                                {queue.booked_appointments_today} booked
+                            </span>
+                        )}
+                        {queue.avg_rating != null && (queue.feedback_count ?? 0) > 0 && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 tabular-nums">
+                                {queue.avg_rating.toFixed(1)} ★ ({queue.feedback_count})
+                            </span>
+                        )}
+                    </div>
+                )}
 
                 <div className="relative mt-4 flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
                     <p className="flex min-w-0 flex-wrap items-baseline gap-x-2">

@@ -26,7 +26,13 @@ export const systemApi = {
         });
     },
 
-    connectPairingCode(data: { pair_code: string; queue_id: string }): Promise<{ status: string; message: string }> {
+    connectPairingCode(data: {
+        pair_code: string;
+        queue_id?: string;
+        display_type?: "queue" | "hospital_overall" | "hospital_floor";
+        branch_slug?: string;
+        floor_id?: string;
+    }): Promise<{ status: string; message: string }> {
         return request<{ status: string; message: string }>("/pairing/connect", {
             method: "POST",
             body: JSON.stringify(data),

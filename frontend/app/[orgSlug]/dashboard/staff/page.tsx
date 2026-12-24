@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { StaffMember, StaffCreate, StaffUpdate, QueueResponse } from "@/types/api";
 import { useBranchTimezone } from "@/context/BranchTimezoneContext";
+import { useBranch } from "@/context/BranchContext";
 import { fmtDate } from "@/lib/tzformat";
 import { useAuth } from "@/hooks/useAuth";
 import { useDashBase } from "@/hooks/useDashBase";
@@ -164,14 +165,20 @@ function StatCard({ label, value, color }: { label: string; value: number | stri
 
 // ─── Staff Modal ──────────────────────────────────────────────────────────────
 
-function StaffModal({ mode, member, onClose, onSaved }: {
-  mode: "create" | "edit"; member?: StaffMember; onClose: () => void; onSaved: (m: StaffMember) => void;
+function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospitalQueues = [] }: {
+  mode: "create" | "edit";
+  member?: StaffMember;
+  onClose: () => void;
+  onSaved: (m: StaffMember) => void;
+  isHospital?: boolean;
+  hospitalQueues?: QueueResponse[];
 }) {
   const isEdit = mode === "edit";
   const [firstName, setFirstName] = useState(member?.first_name ?? "");
   const [lastName, setLastName] = useState(member?.last_name ?? "");
   const [email, setEmail] = useState(member?.email ?? "");
   const [isActive, setIsActive] = useState(member?.is_active ?? true);
+  const [assignedQueueIds, setAssignedQueueIds] = useState<string[]>(member?.assigned_queue_ids ?? []);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -215,10 +222,12 @@ function StaffModal({ mode, member, onClose, onSaved }: {
         if (email !== member.email) update.email = email;
         if (isActive !== member.is_active) update.is_active = isActive;
         if (newPassword) update.new_password = newPassword;
+        if (isHospital) update.assigned_queue_ids = assignedQueueIds;
         result = await api.updateStaff(member.id, update);
       } else {
         result = await api.createStaff({ 
-          email, first_name: firstName, last_name: lastName, password
+          email, first_name: firstName, last_name: lastName, password,
+          ...(isHospital ? { assigned_queue_ids: assignedQueueIds } : {}),
         });
       }
       onSaved(result);
@@ -338,6 +347,52 @@ function StaffModal({ mode, member, onClose, onSaved }: {
                   <input type="password" value={confirmNew} onChange={e => setConfirmNew(e.target.value)} disabled={isSaving} placeholder="••••••••" className={inputCls} />
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Hospital Assigned Queue(s) Multi-Select */}
+          {isHospital && (
+            <div className="pt-1">
+              <label className={labelCls}>Assigned Doctor Queue(s)</label>
+              {hospitalQueues.length === 0 ? (
+                <p className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-white/10 rounded-xl px-3 py-2.5">
+                  No queues created yet. Create doctor queues first, then assign staff here.
+                </p>
+              ) : (
+                <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 dark:divide-white/5 border border-slate-200 dark:border-white/10 rounded-xl bg-slate-50/50 dark:bg-slate-800/40">
+                  {hospitalQueues.map((q) => {
+                    const checked = assignedQueueIds.includes(q.id);
+                    return (
+                      <label
+                        key={q.id}
+                        className="flex items-center gap-2.5 px-3 py-2 text-xs cursor-pointer hover:bg-indigo-50/60 dark:hover:bg-indigo-950/30"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            setAssignedQueueIds((prev) =>
+                              e.target.checked ? [...prev, q.id] : prev.filter((id) => id !== q.id)
+                            );
+                          }}
+                          className="w-4 h-4 rounded text-indigo-600 border-slate-300"
+                        />
+                        <span className="flex-1 min-w-0">
+                          <span className="font-semibold text-slate-900 dark:text-white block truncate">
+                            {q.doctor_name || q.name}
+                          </span>
+                          <span className="text-[11px] text-slate-500 truncate block">
+                            {q.name}{q.room_number ? ` · Room ${q.room_number}` : ""}
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+              <p className="text-[11px] text-slate-500 mt-1.5">
+                Hospital staff can only manage and view analytics/displays for their assigned queue(s).
+              </p>
             </div>
           )}
 
@@ -584,6 +639,13 @@ export default function StaffPage() {
   }, [deleteMember, toast]);
 
   const tz = useBranchTimezone();
+  const { isHospital } = useBranch();
+  const [hospitalQueues, setHospitalQueues] = useState<QueueResponse[]>([]);
+  useEffect(() => {
+    if (!isHospital) return;
+    api.listQueues().then((list) => setHospitalQueues(list.filter((q) => !q.is_deleted))).catch(() => setHospitalQueues([]));
+  }, [isHospital]);
+  const queueLabelMap = new Map(hospitalQueues.map((q) => [q.id, q.doctor_name || q.name]));
   const fmt = (iso: string) => fmtDate(iso, tz);
 
   const activeCount = members.filter(m => m.is_active).length;
@@ -640,8 +702,8 @@ export default function StaffPage() {
       <style>{FONT_IMPORT}</style>
 
       <Toast toasts={toasts} onDismiss={dismissToast} />
-      {showCreate && <StaffModal mode="create" onClose={() => setShowCreate(false)} onSaved={handleSaved} />}
-      {editMember && <StaffModal mode="edit" member={editMember} onClose={() => setEditMember(null)} onSaved={handleSaved} />}
+      {showCreate && <StaffModal mode="create" onClose={() => setShowCreate(false)} onSaved={handleSaved} isHospital={isHospital} hospitalQueues={hospitalQueues} />}
+      {editMember && <StaffModal mode="edit" member={editMember} onClose={() => setEditMember(null)} onSaved={handleSaved} isHospital={isHospital} hospitalQueues={hospitalQueues} />}
       {deactivateMember && <ConfirmDeactivateModal member={deactivateMember} onClose={() => setDeactivateMember(null)} onConfirm={handleDeactivate} isLoading={isDeactivating} />}
       {deleteMember && <ConfirmDeleteModal member={deleteMember} onClose={() => setDeleteMember(null)} onConfirm={handleDelete} isLoading={isDeleting} />}
 
@@ -745,6 +807,7 @@ export default function StaffPage() {
                 <tr>
                   <th style={thStyle}>Member</th>
                   <th style={thStyle}>Role</th>
+                  {isHospital && <th style={thStyle}>Assigned Queue(s)</th>}
                   <th style={thStyle}>Status</th>
                   <th style={thStyle}>Joined</th>
                   {canEdit && <th style={{ ...thStyle, textAlign: "right" }}>Actions</th>}
@@ -756,7 +819,7 @@ export default function StaffPage() {
                   : members.length === 0
                     ? (
                       <tr>
-                        <td colSpan={canEdit ? 5 : 4} style={{ padding: "64px 24px", textAlign: "center" }}>
+                        <td colSpan={(canEdit ? 5 : 4) + (isHospital ? 1 : 0)} style={{ padding: "64px 24px", textAlign: "center" }}>
                           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14 }}>
                             <div style={{ width: 52, height: 52, borderRadius: "50%", background: "var(--q-slate-bg)", display: "flex", alignItems: "center", justifyContent: "center" }}>
                               <svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="var(--q-text-muted)" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
@@ -803,6 +866,24 @@ export default function StaffPage() {
 
                         {/* Role */}
                         <td style={tdStyle}><RoleBadge role={m.role} /></td>
+
+                        {isHospital && (
+                          <td style={tdStyle}>
+                            {m.role === "admin" ? (
+                              <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">All Queues</span>
+                            ) : (m.assigned_queue_ids && m.assigned_queue_ids.length > 0) ? (
+                              <div className="flex flex-wrap gap-1 max-w-[260px]">
+                                {m.assigned_queue_ids.map((qid) => (
+                                  <span key={qid} className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/40">
+                                    {queueLabelMap.get(qid) || "Assigned"}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-[11px] font-medium text-amber-600">Unassigned</span>
+                            )}
+                          </td>
+                        )}
 
                         {/* Status */}
                         <td style={tdStyle}>

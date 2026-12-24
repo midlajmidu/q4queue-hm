@@ -381,7 +381,7 @@ export interface BranchStatItem {
     slug: string;
     is_active: boolean;
     created_at: string;
-    branch_type?: "standard" | "dine";
+    branch_type?: "standard" | "dine" | "hospital";
     appointment_feature_enabled?: boolean;
     dine_3d_view_enabled?: boolean;
 }
@@ -557,6 +557,15 @@ export interface QueueCreate {
     checkin_window_before?: number;
     checkin_window_after?: number;
     auto_noshow_mins?: number;
+    // Hospital branch metadata
+    department_id?: string | null;
+    floor_id?: string | null;
+    room_number?: string | null;
+    doctor_name?: string | null;
+    doctor_email?: string | null;
+    doctor_photo_url?: string | null;
+    session_token_cap?: number | null;
+    doctor_status?: DoctorStatus | string | null;
     industry_template?: string;
 }
 
@@ -595,6 +604,20 @@ export interface QueueResponse {
     checkin_window_after?: number;
     auto_noshow_mins?: number;
     industry_template?: string;
+    // Hospital branch metadata
+    department_id?: string | null;
+    floor_id?: string | null;
+    room_number?: string | null;
+    doctor_name?: string | null;
+    doctor_email?: string | null;
+    doctor_photo_url?: string | null;
+    session_token_cap?: number | null;
+    doctor_status?: DoctorStatus | string | null;
+    last_notified_at?: string | null;
+    cap_used?: number | null;
+    booked_appointments_today?: number | null;
+    avg_rating?: number | null;
+    feedback_count?: number | null;
     token_session_id?: string | null;
 }
 
@@ -676,11 +699,18 @@ export interface QueuePublicStatus {
     has_session: boolean;
     within_operating_hours?: boolean;
     is_current_session?: boolean;
-    branch_type?: "standard" | "dine" | string;
+    branch_type?: "standard" | "dine" | "hospital" | string;
     token_limit_reached?: boolean;
     tokens_used?: number;
     tokens_limit?: number | null;
     custom_fields?: CustomField[] | null;
+    room_number?: string | null;
+    doctor_name?: string | null;
+    doctor_photo_url?: string | null;
+    doctor_status?: DoctorStatus | string | null;
+    session_token_cap?: number | null;
+    cap_used?: number | null;
+    cap_reached?: boolean;
 }
 
 export interface QueueQrConfigResponse {
@@ -704,6 +734,9 @@ export interface JoinRequest {
     session_id?: string;
     force_new?: boolean;
     custom_data?: Record<string, any> | null;
+    mr_number?: string | null;
+    external_patient_id?: string | null;
+    override_cap?: boolean;
 }
 
 export interface JoinResponse {
@@ -735,6 +768,9 @@ export interface TokenRestoreResponse {
     served_at: string | null;
     completed_at: string | null;
     custom_data?: Record<string, any> | null;
+    mr_number?: string | null;
+    external_patient_id?: string | null;
+    override_cap?: boolean;
 }
 
 export interface PublicTokenResponse {
@@ -782,6 +818,7 @@ export interface RecentToken {
     appointment_time?: string | null;
     appointment_date?: string | null;
     appointment_booking_ref?: string | null;
+    mr_number?: string | null;
 }
 
 export interface WaitingToken {
@@ -806,6 +843,7 @@ export interface WaitingToken {
     appointment_time?: string | null;
     appointment_date?: string | null;
     appointment_booking_ref?: string | null;
+    mr_number?: string | null;
 }
 
 export interface ServingToken {
@@ -825,6 +863,7 @@ export interface ServingToken {
     appointment_time?: string | null;
     appointment_date?: string | null;
     appointment_booking_ref?: string | null;
+    mr_number?: string | null;
 }
 
 export interface QueueSnapshot {
@@ -848,7 +887,7 @@ export interface QueueSnapshot {
     zone_duration_mins?: number | null;
     table_config?: TableConfig[];
     floor_layout?: import("@/components/dine/hooks/useFloorLayout").RestaurantLayout | null;
-    branch_type?: "standard" | "dine";
+    branch_type?: "standard" | "dine" | "hospital";
     open_time?: string;
     close_time?: string;
     current_serving: number;
@@ -878,6 +917,13 @@ export interface QueueSnapshot {
     org_logo_url?: string | null;
     org_brand_color?: string | null;
     custom_fields?: CustomField[] | null;
+    room_number?: string | null;
+    doctor_name?: string | null;
+    doctor_photo_url?: string | null;
+    doctor_status?: DoctorStatus | string | null;
+    session_token_cap?: number | null;
+    department_id?: string | null;
+    floor_id?: string | null;
 }
 
 export type QueueUpdate = QueueSnapshot;
@@ -957,6 +1003,7 @@ export interface StaffMember {
     deleted_at?: string | null;
     last_active_at?: string | null;
     created_at: string;
+    assigned_queue_ids?: string[];
 }
 
 export interface StaffCreate {
@@ -964,6 +1011,7 @@ export interface StaffCreate {
     first_name: string;
     last_name: string;
     password: string;
+    assigned_queue_ids?: string[];
 }
 
 export interface StaffUpdate {
@@ -972,6 +1020,7 @@ export interface StaffUpdate {
     last_name?: string;
     is_active?: boolean;
     new_password?: string;
+    assigned_queue_ids?: string[];
 }
 
 export interface PaginatedStaffResponse {
@@ -1002,7 +1051,7 @@ export interface OrgDetail {
     id: string;
     name: string;
     slug: string;
-    branch_type?: "standard" | "dine";
+    branch_type?: "standard" | "dine" | "hospital";
     appointment_feature_enabled?: boolean;
     ai_overview_enabled?: boolean;
     dine_3d_view_enabled?: boolean;
@@ -1036,7 +1085,7 @@ export interface OrgUsageResponse {
 export interface OrgCreateRequest {
     org_name: string;
     org_slug: string;
-    branch_type?: "standard" | "dine";
+    branch_type?: "standard" | "dine" | "hospital";
     appointment_feature_enabled?: boolean;
     ai_overview_enabled?: boolean;
     dine_3d_view_enabled?: boolean;
@@ -1051,7 +1100,7 @@ export interface OrgCreateRequest {
 export interface OrgUpdateRequest {
     org_name: string;
     org_slug: string;
-    branch_type?: "standard" | "dine";
+    branch_type?: "standard" | "dine" | "hospital";
     appointment_feature_enabled?: boolean;
     ai_overview_enabled?: boolean;
     dine_3d_view_enabled?: boolean;
@@ -1230,10 +1279,11 @@ export interface ParentOrgSummary {
 export interface OrganizationSettingsResponse {
     name: string;
     slug: string;
-    branch_type?: "standard" | "dine";
+    branch_type?: "standard" | "dine" | "hospital";
     appointment_feature_enabled?: boolean;
     dine_3d_view_enabled?: boolean;
     enable_shared_tokens?: boolean;
+    hospital_settings?: HospitalSettings | null;
     email: string;
     address: string | null;
     phone_number?: string;
@@ -1311,6 +1361,7 @@ export interface TokenHistoryItem {
     appointment_time?: string | null;
     appointment_date?: string | null;
     appointment_booking_ref?: string | null;
+    mr_number?: string | null;
 }
 
 export interface PaginatedHistoryResponse {
@@ -1565,7 +1616,7 @@ export interface TrackingResponse {
     served_at?: string | null;
     completed_at?: string | null;
     removed_by?: string | null;
-    branch_type?: "standard" | "dine";
+    branch_type?: "standard" | "dine" | "hospital";
     ai_overview_enabled?: boolean;
     table_config?: TableConfig[];
     floor_layout?: import("@/components/dine/hooks/useFloorLayout").RestaurantLayout | null;
@@ -1573,6 +1624,13 @@ export interface TrackingResponse {
     queue_type?: "normal" | "service_lines" | "zone";
     max_capacity?: number;
     zone_duration_mins?: number | null;
+    room_number?: string | null;
+    doctor_name?: string | null;
+    department_name?: string | null;
+    floor_name?: string | null;
+    enable_feedback_rating?: boolean;
+    feedback_submitted?: boolean;
+    feedback_rating?: number | null;
 }
 
 export interface AIOverviewData {
@@ -1755,6 +1813,8 @@ export interface AppointmentCreateRequest {
     pax_count?: number;
     custom_data?: Record<string, any> | null;
     security_pin?: string;
+    mr_number?: string | null;
+    external_patient_id?: string | null;
 }
 
 export interface StaffAppointmentCreateRequest {
@@ -1769,6 +1829,8 @@ export interface StaffAppointmentCreateRequest {
     custom_data?: Record<string, any> | null;
     notes?: string;
     status?: AppointmentStatus;
+    mr_number?: string | null;
+    external_patient_id?: string | null;
 }
 
 export interface AppointmentUpdateRequest {
@@ -1777,6 +1839,9 @@ export interface AppointmentUpdateRequest {
     status?: AppointmentStatus;
     notes?: string;
     custom_data?: Record<string, any> | null;
+    mr_number?: string | null;
+    external_patient_id?: string | null;
+    override_cap?: boolean;
 }
 
 export interface AppointmentResponse {
@@ -1809,6 +1874,8 @@ export interface AppointmentResponse {
     call_count?: number;
     last_call_status?: string | null;
     last_called_at?: string | null;
+    mr_number?: string | null;
+    external_patient_id?: string | null;
     created_at: string;
     updated_at: string;
 }
@@ -1853,6 +1920,17 @@ export interface BranchDirectoryQueue {
     open_time?: string | null;
     close_time?: string | null;
     custom_fields?: CustomField[] | null;
+    department_id?: string | null;
+    department_name?: string | null;
+    floor_id?: string | null;
+    floor_name?: string | null;
+    room_number?: string | null;
+    doctor_name?: string | null;
+    doctor_photo_url?: string | null;
+    doctor_status?: DoctorStatus | string | null;
+    session_token_cap?: number | null;
+    cap_used?: number | null;
+    cap_reached?: boolean;
 }
 
 export interface BranchDirectoryResponse {
@@ -1860,6 +1938,7 @@ export interface BranchDirectoryResponse {
     org_slug: string;
     parent_org_name?: string | null;
     branch_name?: string | null;
+    branch_type?: BranchType;
     address?: string | null;
     phone_number?: string | null;
     timezone: string;
@@ -1867,6 +1946,158 @@ export interface BranchDirectoryResponse {
     logo_url?: string | null;
     brand_color?: string | null;
     queues: BranchDirectoryQueue[];
+}
+
+// ── Hospital Operating Mode ───────────────────────────────────────
+export type BranchType = "standard" | "dine" | "hospital";
+export type DoctorStatus = "available" | "in_consult" | "on_break" | "on_rounds" | "off_duty";
+
+export interface HospitalDepartment {
+    id: string;
+    org_id: string;
+    name: string;
+    code?: string | null;
+    sort_order: number;
+    is_active: boolean;
+    queue_count: number;
+    created_at: string;
+}
+
+export interface HospitalFloor {
+    id: string;
+    org_id: string;
+    name: string;
+    level?: number | null;
+    is_active: boolean;
+    queue_count: number;
+    created_at: string;
+}
+
+export interface HospitalSettings {
+    show_mr_no_on_display: boolean;
+    mask_mr_no_on_display: boolean;
+    display_rotate_seconds: number;
+    show_qr_on_display: boolean;
+    enable_feedback_rating: boolean;
+}
+
+export interface HospitalSettingsResponse {
+    branch_slug: string;
+    branch_name: string;
+    hospital_settings: HospitalSettings;
+    default_feedback_tags?: string[];
+}
+
+export interface NotifyDoctorResponse {
+    sent: boolean;
+    detail: string;
+    email: string;
+    last_notified_at: string | null;
+}
+
+export interface HospitalPublicDoctor {
+    id: string;
+    name: string;
+    doctor_name: string;
+    doctor_photo_url?: string | null;
+    doctor_status: DoctorStatus | string;
+    prefix: string;
+    room_number?: string | null;
+    department_id?: string | null;
+    department_name: string;
+    floor_id?: string | null;
+    floor_name?: string | null;
+    is_paused: boolean;
+    is_session_open: boolean;
+    waiting_count: number;
+    session_token_cap?: number | null;
+    cap_used: number;
+    cap_reached: boolean;
+    appointment_enabled: boolean;
+    open_time?: string | null;
+    close_time?: string | null;
+}
+
+export interface HospitalPublicDirectory {
+    branch_slug: string;
+    branch_name: string;
+    address?: string | null;
+    phone_number?: string | null;
+    timezone: string;
+    departments: Array<{ id: string; name: string; code?: string | null }>;
+    floors: Array<{ id: string; name: string; level?: number | null }>;
+    doctors: HospitalPublicDoctor[];
+}
+
+export interface HospitalDisplayRow {
+    queue_id: string;
+    queue_name: string;
+    doctor_name: string;
+    doctor_photo_url?: string | null;
+    doctor_status: DoctorStatus | string;
+    room_number?: string | null;
+    prefix: string;
+    department_id?: string | null;
+    department_name?: string | null;
+    department_code?: string | null;
+    floor_id?: string | null;
+    floor_name?: string | null;
+    floor_level?: number | null;
+    is_paused: boolean;
+    is_session_open: boolean;
+    current_token_number?: number | null;
+    mr_number_display?: string | null;
+    waiting_count: number;
+    waiting_preview: Array<{ token_number: number }>;
+    session_token_cap?: number | null;
+    cap_used: number;
+    cap_reached: boolean;
+}
+
+export interface HospitalDisplayResponse {
+    type: string;
+    branch_slug: string;
+    branch_name: string;
+    floor_id?: string | null;
+    floor_name?: string | null;
+    department_id?: string | null;
+    department_name?: string | null;
+    hospital_settings: HospitalSettings;
+    departments: Array<{ id: string; name: string; code?: string | null }>;
+    floors: Array<{ id: string; name: string; level?: number | null }>;
+    rows: HospitalDisplayRow[];
+    total_waiting: number;
+    updated_at: string;
+}
+
+export interface FeedbackSummary {
+    total_count: number;
+    average_rating: number | null;
+    rating_distribution: Record<string, number>;
+    tag_counts: Record<string, number>;
+    by_queue: Array<{
+        queue_id: string;
+        doctor_name: string;
+        count: number;
+        average_rating: number;
+    }>;
+    recent: Array<{
+        id: string;
+        queue_id: string;
+        doctor_name: string;
+        rating: number;
+        tags: string[];
+        comment?: string | null;
+        created_at: string;
+    }>;
+}
+
+export interface TokenFeedbackSubmitResponse {
+    submitted: boolean;
+    duplicate: boolean;
+    rating: number;
+    tags: string[];
+    comment?: string | null;
 }
 
 

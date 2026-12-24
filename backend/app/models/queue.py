@@ -102,6 +102,31 @@ class Queue(Base):
     auto_noshow_mins: Mapped[int] = mapped_column(Integer, default=30, server_default="30", nullable=False)
     industry_template: Mapped[str] = mapped_column(String(30), default="general", server_default="general", nullable=False)
 
+    # ── Hospital Branch Configuration ──────────────────────────────
+    department_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("hospital_departments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    floor_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("hospital_floors.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    room_number: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    doctor_name: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    doctor_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    doctor_photo_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    session_token_cap: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    doctor_status: Mapped[Optional[str]] = mapped_column(
+        String(24), default="available", server_default="available", nullable=True
+    )
+    last_notified_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     # ── Relationships ──────────────────────────────────────────────
     tokens: Mapped[list["Token"]] = relationship(  # noqa: F821
         "Token", back_populates="queue", lazy="noload"

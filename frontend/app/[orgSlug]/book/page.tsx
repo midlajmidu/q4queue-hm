@@ -169,6 +169,7 @@ function BranchBookingContent({ orgSlug }: { orgSlug: string }) {
 
     // Dynamic Form values map & validation state
     const [formValues, setFormValues] = useState<Record<string, any>>({ pax: "1" });
+    const [mrNumber, setMrNumber] = useState("");
     const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({});
     const [submitting, setSubmitting] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -322,15 +323,18 @@ function BranchBookingContent({ orgSlug }: { orgSlug: string }) {
 
     const eligibleQueues = useMemo(() => branch?.queues || [], [branch?.queues]);
 
+    const isHospitalBooking = branch?.branch_type === "hospital";
     const groupedQueues = useMemo(() => {
         const groups: Record<string, BranchDirectoryQueue[]> = {};
         for (const q of eligibleQueues) {
-            const bName = q.branch_name || "Services";
-            if (!groups[bName]) groups[bName] = [];
-            groups[bName].push(q);
+            const label = isHospitalBooking
+                ? (q.department_name || "General")
+                : (q.branch_name || "Services");
+            if (!groups[label]) groups[label] = [];
+            groups[label].push(q);
         }
         return groups;
-    }, [eligibleQueues]);
+    }, [eligibleQueues, isHospitalBooking]);
 
     const hasMultipleBranches = useMemo(() => Object.keys(groupedQueues).length > 1, [groupedQueues]);
 
@@ -453,6 +457,7 @@ function BranchBookingContent({ orgSlug }: { orgSlug: string }) {
                 start_time: selectedSlot.start_time,
                 pax_count: resolvedPax,
                 custom_data: Object.keys(customData).length ? customData : undefined,
+                ...(isHospitalBooking && mrNumber.trim() ? { mr_number: mrNumber.trim() } : {}),
             });
             setBookedAppointment(res);
             if (selectedQueue && selectedDate) {
@@ -766,7 +771,7 @@ function BranchBookingContent({ orgSlug }: { orgSlug: string }) {
                                         1
                                     </span>
                                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                                        Select Service / Person
+                                        {isHospitalBooking ? "Select Department / Doctor" : "Select Service / Person"}
                                     </h3>
                                 </div>
 
@@ -779,12 +784,14 @@ function BranchBookingContent({ orgSlug }: { orgSlug: string }) {
                                         onChange={(e) => handleSelectQueue(e.target.value)}
                                         className="w-full pl-10 pr-10 py-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-white/10 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-slate-800 transition-all cursor-pointer appearance-none"
                                     >
-                                        {hasMultipleBranches ? (
-                                            Object.entries(groupedQueues).map(([branchName, queues]) => (
-                                                <optgroup key={branchName} label={branchName}>
+                                        {isHospitalBooking || hasMultipleBranches ? (
+                                            Object.entries(groupedQueues).map(([groupLabel, queues]) => (
+                                                <optgroup key={groupLabel} label={groupLabel}>
                                                     {queues.map((q) => (
                                                         <option key={q.id} value={q.id}>
-                                                            {q.name} ({formatTime12(q.open_time || "09:00")} – {formatTime12(q.close_time || "18:00")})
+                                                            {isHospitalBooking
+                                                                ? `${q.doctor_name || q.name}${q.room_number ? ` · Room ${q.room_number}` : ""}${q.cap_reached ? " (OPD Full)" : ""}`
+                                                                : `${q.name} (${formatTime12(q.open_time || "09:00")} – ${formatTime12(q.close_time || "18:00")})`}
                                                         </option>
                                                     ))}
                                                 </optgroup>
@@ -803,10 +810,39 @@ function BranchBookingContent({ orgSlug }: { orgSlug: string }) {
                                 </div>
 
                                 {selectedQueue && (
-                                    <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1.5 ml-1">
-                                        Hours: {openTimeDisplay} – {closeTimeDisplay} • {selectedQueue.slot_duration || 15} mins per slot
-                                        {selectedQueue.branch_name && hasMultipleBranches ? ` • Location: ${selectedQueue.branch_name}` : ""}
-                                    </p>
+                                    isHospitalBooking ? (
+                                        <div className="mt-2.5 flex items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-white/10">
+                                            <div className="w-10 h-10 rounded-full overflow-hidden bg-indigo-100 dark:bg-indigo-900/50 flex items-center justify-center shrink-0">
+                                                {selectedQueue.doctor_photo_url ? (
+                                                    <img src={selectedQueue.doctor_photo_url} alt={selectedQueue.doctor_name || selectedQueue.name} className="w-full h-full object-cover" />
+                                                ) : (
+                                                    <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                                                        {(selectedQueue.doctor_name || selectedQueue.name).slice(0, 2).toUpperCase()}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <div className="min-w-0 flex-1">
+                                                <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                                                    <span>{selectedQueue.doctor_name || selectedQueue.name}</span>
+                                                    {selectedQueue.cap_reached && (
+                                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700">OPD Full</span>
+                                                    )}
+                                                </div>
+                                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                    {[selectedQueue.department_name, selectedQueue.floor_name, selectedQueue.room_number ? `Room ${selectedQueue.room_number}` : null]
+                                                        .filter(Boolean)
+                                                        .join(" · ")}
+                                                    {" · "}
+                                                    {openTimeDisplay} – {closeTimeDisplay}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1.5 ml-1">
+                                            Hours: {openTimeDisplay} – {closeTimeDisplay} • {selectedQueue.slot_duration || 15} mins per slot
+                                            {selectedQueue.branch_name && hasMultipleBranches ? ` • Location: ${selectedQueue.branch_name}` : ""}
+                                        </p>
+                                    )
                                 )}
                             </div>
 
@@ -1154,6 +1190,21 @@ function BranchBookingContent({ orgSlug }: { orgSlug: string }) {
                                             </div>
                                         );
                                     })}
+                                    {isHospitalBooking && (
+                                        <div className="pt-1">
+                                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                                                MR Number <span className="text-slate-400 font-normal">(Optional — if returning patient)</span>
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={mrNumber}
+                                                onChange={(e) => setMrNumber(e.target.value)}
+                                                maxLength={64}
+                                                placeholder="e.g. MR2026/001234"
+                                                className="w-full px-4 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-white/10 text-sm font-mono font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-slate-800 transition-all"
+                                            />
+                                        </div>
+                                    )}
                                 </div>
                             </div>
 

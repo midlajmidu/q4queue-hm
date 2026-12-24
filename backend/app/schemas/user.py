@@ -70,6 +70,7 @@ class StaffCreate(BaseModel):
     first_name: str
     last_name: str
     password: str = Field(..., min_length=8, description="Minimum 8 characters")
+    assigned_queue_ids: Optional[list[uuid.UUID]] = None
 
 
 class StaffUpdate(BaseModel):
@@ -79,6 +80,7 @@ class StaffUpdate(BaseModel):
     last_name: Optional[str] = None
     is_active: Optional[bool] = None
     new_password: Optional[str] = Field(default=None, min_length=8)
+    assigned_queue_ids: Optional[list[uuid.UUID]] = None
 
 
 class StaffResponse(BaseModel):
@@ -95,6 +97,7 @@ class StaffResponse(BaseModel):
     is_first_login: bool
     last_active_at: datetime | None = None
     created_at: datetime
+    assigned_queue_ids: list[uuid.UUID] = []
 
     model_config = {"from_attributes": True}
 

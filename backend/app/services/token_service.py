@@ -512,6 +512,23 @@ async def join_queue(
                 is_existing=True,
             )
 
+    # ── OPD Consultation Cap per Session (Hospital per-doctor quota) ──
+    if getattr(queue, "session_token_cap", None) is not None and not getattr(data, "override_cap", False):
+        cap_used_res = await db.scalar(
+            select(func.count(Token.id)).where(
+                Token.queue_id == queue_id,
+                Token.session_id == target_session_id,
+                Token.status.in_([TokenStatus.waiting, TokenStatus.serving, TokenStatus.done]),
+            )
+        )
+        cap_used = int(cap_used_res or 0)
+        if cap_used >= queue.session_token_cap:
+            doc_label = getattr(queue, "doctor_name", None) or queue.name
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"OPD consultation limit reached ({cap_used}/{queue.session_token_cap}) for {doc_label} today.",
+            )
+
     # ── No active token found — create a new one ──
     from app.services.entitlement_service import consume, is_session_token_limit_reached
     limit_reached, used_cnt, limit_val = await is_session_token_limit_reached(
@@ -572,6 +589,8 @@ async def join_queue(
         is_whatsapp_enabled=data.send_whatsapp,
         custom_data=data.custom_data,
         field_schema=queue.custom_fields,
+        mr_number=(data.mr_number.strip() if getattr(data, "mr_number", None) and data.mr_number.strip() else None),
+        external_patient_id=(data.external_patient_id.strip() if getattr(data, "external_patient_id", None) and data.external_patient_id.strip() else None),
     )
     db.add(token)
     await db.flush()

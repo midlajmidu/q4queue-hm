@@ -74,8 +74,11 @@ export const appointmentApi = {
         });
     },
 
-    staffCheckInAppointment: (appointmentId: string, sessionId?: string) => {
-        const query = sessionId ? `?session_id=${sessionId}` : "";
+    staffCheckInAppointment: (appointmentId: string, sessionId?: string, overrideCap = false) => {
+        const qs = new URLSearchParams();
+        if (sessionId) qs.set("session_id", sessionId);
+        if (overrideCap) qs.set("override_cap", "true");
+        const query = qs.toString() ? `?${qs.toString()}` : "";
         return request<{ message: string; token_id: string; token_number: number; prefix: string; status: string }>(
             `/appointments/${appointmentId}/check-in${query}`,
             { method: "POST" }

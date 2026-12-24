@@ -22,7 +22,10 @@ router = APIRouter()
 
 class ConnectPairingRequest(BaseModel):
     pair_code: str
-    queue_id: uuid.UUID
+    queue_id: uuid.UUID | None = None
+    display_type: str = "queue"  # "queue" | "hospital_overall" | "hospital_floor"
+    branch_slug: str | None = None
+    floor_id: uuid.UUID | None = None
 
 
 @router.post(
@@ -60,18 +63,45 @@ async def connect_pairing_code(
     db: AsyncSession = Depends(get_db)
 ) -> Dict[str, Any]:
     """
-    Called by the Staff Dashboard to connect a pairing code to a queue.
+    Called by the Staff Dashboard to connect a pairing code to a queue or hospital display board.
     """
-    # 1. Validate the queue ownership
-    queue = await db.scalar(
-        select(Queue).where(
-            Queue.id == req.queue_id,
-            Queue.org_id == current_user.org_id,
-            Queue.is_deleted == False,
+    from app.core.deps import ensure_staff_can_access_queue
+    from app.models.organization import Organization
+
+    display_type = (req.display_type or "queue").strip().lower()
+    if display_type not in ("queue", "hospital_overall", "hospital_floor"):
+        raise HTTPException(status_code=400, detail="Invalid display_type.")
+
+    redirect_payload: Dict[str, Any]
+    if display_type in ("hospital_overall", "hospital_floor"):
+        org = await db.get(Organization, current_user.org_id) if current_user.org_id else None
+        if not org or org.branch_type != "hospital":
+            raise HTTPException(status_code=400, detail="Hospital display pairing requires a Hospital branch.")
+        redirect_payload = {
+            "action": "redirect",
+            "display_type": display_type,
+            "branch_slug": req.branch_slug or org.slug,
+            "floor_id": str(req.floor_id) if (display_type == "hospital_floor" and req.floor_id) else None,
+        }
+    else:
+        if not req.queue_id:
+            raise HTTPException(status_code=400, detail="queue_id is required for queue display pairing.")
+        # 1. Validate the queue ownership & hospital staff assignment
+        queue = await db.scalar(
+            select(Queue).where(
+                Queue.id == req.queue_id,
+                Queue.org_id == current_user.org_id,
+                Queue.is_deleted == False,
+            )
         )
-    )
-    if not queue:
-        raise HTTPException(status_code=404, detail="Queue not found")
+        if not queue:
+            raise HTTPException(status_code=404, detail="Queue not found")
+        await ensure_staff_can_access_queue(db, current_user, queue.id)
+        redirect_payload = {
+            "action": "redirect",
+            "display_type": "queue",
+            "queue_id": str(req.queue_id),
+        }
 
     redis = get_redis()
     code = req.pair_code.strip().upper()
@@ -86,12 +116,8 @@ async def connect_pairing_code(
         
     # 3. Publish the redirect action to the TV's waiting channel
     pubsub_channel = f"pairing_channel:{code}"
-    redirect_payload = {
-        "action": "redirect",
-        "queue_id": str(req.queue_id)
-    }
     
     await redis.publish(pubsub_channel, json.dumps(redirect_payload))
-    logger.info("Pairing code connected successfully | queue_id=%s user_id=%s", req.queue_id, current_user.id)
+    logger.info("Pairing code connected successfully | type=%s user_id=%s", display_type, current_user.id)
     
     return {"status": "success", "message": "Display connected successfully"}

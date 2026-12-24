@@ -219,6 +219,15 @@ class QueueCreate(BaseModel):
     checkin_window_after: int = Field(default=15, ge=0, le=1440)
     auto_noshow_mins: int = Field(default=30, ge=0, le=1440)
     industry_template: str = Field(default="general", max_length=30)
+    # Hospital branch metadata (optional; ignored on non-hospital branches)
+    department_id: Optional[uuid.UUID] = None
+    floor_id: Optional[uuid.UUID] = None
+    room_number: Optional[str] = Field(None, max_length=30)
+    doctor_name: Optional[str] = Field(None, max_length=150)
+    doctor_email: Optional[str] = Field(None, max_length=255)
+    doctor_photo_url: Optional[str] = Field(None, max_length=500)
+    session_token_cap: Optional[int] = Field(None, ge=1, le=5000)
+    doctor_status: Optional[str] = Field(None, max_length=24)
 
     @field_validator("approval_mode", mode="before")
     @classmethod
@@ -263,6 +272,15 @@ class QueueUpdate(BaseModel):
     checkin_window_after: Optional[int] = Field(None, ge=0, le=1440)
     auto_noshow_mins: Optional[int] = Field(None, ge=0, le=1440)
     industry_template: Optional[str] = Field(None, max_length=30)
+    # Hospital branch metadata
+    department_id: Optional[uuid.UUID] = None
+    floor_id: Optional[uuid.UUID] = None
+    room_number: Optional[str] = Field(None, max_length=30)
+    doctor_name: Optional[str] = Field(None, max_length=150)
+    doctor_email: Optional[str] = Field(None, max_length=255)
+    doctor_photo_url: Optional[str] = Field(None, max_length=500)
+    session_token_cap: Optional[int] = Field(None, ge=1, le=5000)
+    doctor_status: Optional[str] = Field(None, max_length=24)
 
     @field_validator("approval_mode", mode="before")
     @classmethod
@@ -319,6 +337,19 @@ class QueueResponse(BaseModel):
     checkin_window_after: int = 15
     auto_noshow_mins: int = 30
     industry_template: Optional[str] = "general"
+    department_id: Optional[uuid.UUID] = None
+    floor_id: Optional[uuid.UUID] = None
+    room_number: Optional[str] = None
+    doctor_name: Optional[str] = None
+    doctor_email: Optional[str] = None
+    doctor_photo_url: Optional[str] = None
+    session_token_cap: Optional[int] = None
+    doctor_status: Optional[str] = "available"
+    last_notified_at: Optional[datetime] = None
+    cap_used: Optional[int] = None
+    booked_appointments_today: Optional[int] = None
+    avg_rating: Optional[float] = None
+    feedback_count: Optional[int] = None
     token_session_id: Optional[uuid.UUID] = None
     created_at: datetime
 
@@ -353,6 +384,9 @@ class JoinRequest(BaseModel):
     session_id: Optional[uuid.UUID] = Field(default=None, description="Optional target session ID to join")
     force_new: bool = Field(default=False, description="Explicitly request a new token, bypassing phone duplicate check")
     custom_data: Optional[dict] = None
+    mr_number: Optional[str] = Field(default=None, max_length=64)
+    external_patient_id: Optional[str] = Field(default=None, max_length=128)
+    override_cap: bool = Field(default=False, description="Admin/staff override for doctor session_token_cap")
 
     @field_validator("pax_count", mode="before")
     @classmethod

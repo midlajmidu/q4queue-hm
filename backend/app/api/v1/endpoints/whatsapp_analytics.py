@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
 
-from app.core.deps import require_branch_admin_or_staff, get_current_super_admin
+from app.core.deps import get_allowed_queue_ids, require_branch_admin_or_staff, get_current_super_admin
 from app.db.deps import get_db
 from app.models.user import User
 from app.whatsapp import config_service, analytics_service
@@ -102,8 +102,11 @@ async def get_analytics_overview(
     """High level metrics (total sent, delivered, read, success rate)."""
     if current_user.org_id is None:
         raise HTTPException(status_code=403, detail="No organization context")
+    allowed = await get_allowed_queue_ids(db, current_user)
+    if queue_id is not None and allowed is not None and queue_id not in allowed:
+        raise HTTPException(status_code=403, detail="You are not assigned to this queue.")
     return await analytics_service.get_org_stats(
-        db, current_user.org_id, start_date=start_date, end_date=end_date, queue_id=queue_id, session_id=session_id
+        db, current_user.org_id, start_date=start_date, end_date=end_date, queue_id=queue_id, session_id=session_id, allowed_queue_ids=allowed
     )
 
 
@@ -119,8 +122,11 @@ async def get_analytics_events(
     """Return counts grouped by event_type."""
     if current_user.org_id is None:
         raise HTTPException(status_code=403, detail="No organization context")
+    allowed = await get_allowed_queue_ids(db, current_user)
+    if queue_id is not None and allowed is not None and queue_id not in allowed:
+        raise HTTPException(status_code=403, detail="You are not assigned to this queue.")
     return await analytics_service.get_stats_by_event(
-        db, current_user.org_id, start_date=start_date, end_date=end_date, queue_id=queue_id, session_id=session_id
+        db, current_user.org_id, start_date=start_date, end_date=end_date, queue_id=queue_id, session_id=session_id, allowed_queue_ids=allowed
     )
 
 
@@ -145,13 +151,16 @@ async def get_analytics_history(
     """Paginated detailed message log with advanced filtering."""
     if current_user.org_id is None:
         raise HTTPException(status_code=403, detail="No organization context")
+    allowed = await get_allowed_queue_ids(db, current_user)
+    if queue_id is not None and allowed is not None and queue_id not in allowed:
+        raise HTTPException(status_code=403, detail="You are not assigned to this queue.")
     
     messages, total = await analytics_service.get_org_messages(
         db, current_user.org_id, limit=limit, offset=offset,
         start_date=start_date, end_date=end_date, 
         customer_phone=customer_phone, customer_name=customer_name,
         status=status, event_type=event_type, 
-        queue_id=queue_id, session_id=session_id
+        queue_id=queue_id, session_id=session_id, allowed_queue_ids=allowed
     )
     
     return {

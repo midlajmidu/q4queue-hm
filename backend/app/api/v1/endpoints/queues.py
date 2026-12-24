@@ -39,9 +39,12 @@ def get_qr_secret_seed(queue_id: uuid.UUID, secret_key: str) -> str:
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status, BackgroundTasks, Query
 from fastapi.responses import RedirectResponse
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import (
+    ensure_staff_can_access_queue,
+    get_allowed_queue_ids,
     get_current_active_user,
     require_branch_admin_or_staff,
     require_branch_admin,
@@ -131,8 +134,70 @@ async def list_queues(
     try:
         if not current_user.org_id:
             return []
-        queues = await queue_service.list_queues(db, org_id=current_user.org_id)
-        return [QueueResponse.model_validate(q) for q in queues]
+        allowed = await get_allowed_queue_ids(db, current_user)
+        queues = await queue_service.list_queues(
+            db, org_id=current_user.org_id, allowed_queue_ids=allowed
+        )
+        responses = [QueueResponse.model_validate(q) for q in queues]
+        if queues:
+            from app.models.organization import Organization
+            org_bt = await db.scalar(
+                select(Organization.branch_type).where(Organization.id == current_user.org_id)
+            )
+            if org_bt == "hospital":
+                from sqlalchemy import func as sa_func
+                from app.models.token import Token as TokM
+                from app.models.appointment import Appointment, AppointmentStatus
+                from app.models.hospital import TokenFeedback
+                from app.core.tz_helpers import queue_business_date
+                from zoneinfo import ZoneInfo
+
+                q_ids = [q.id for q in queues]
+                q_sess = {q.id: q.token_session_id for q in queues if q.token_session_id}
+                cap_map: dict[uuid.UUID, int] = {}
+                if q_sess:
+                    c_res = await db.execute(
+                        select(TokM.queue_id, TokM.session_id, sa_func.count(TokM.id))
+                        .where(
+                            TokM.queue_id.in_(list(q_sess.keys())),
+                            TokM.session_id.in_(list(q_sess.values())),
+                            TokM.status.in_([TokenStatus.waiting, TokenStatus.serving, TokenStatus.done]),
+                        )
+                        .group_by(TokM.queue_id, TokM.session_id)
+                    )
+                    for qid, sid, cnt in c_res.all():
+                        if q_sess.get(qid) == sid:
+                            cap_map[qid] = int(cnt)
+
+                org_tz = await db.scalar(select(Organization.timezone).where(Organization.id == current_user.org_id)) or "Asia/Kolkata"
+                today_dt = datetime.now(ZoneInfo(org_tz)).date()
+                appt_res = await db.execute(
+                    select(Appointment.queue_id, sa_func.count(Appointment.id))
+                    .where(
+                        Appointment.queue_id.in_(q_ids),
+                        Appointment.appointment_date == today_dt,
+                        Appointment.status.in_([AppointmentStatus.pending_approval, AppointmentStatus.confirmed]),
+                    )
+                    .group_by(Appointment.queue_id)
+                )
+                appt_map = dict(appt_res.all())
+
+                fb_res = await db.execute(
+                    select(TokenFeedback.queue_id, sa_func.avg(TokenFeedback.rating), sa_func.count(TokenFeedback.id))
+                    .where(TokenFeedback.queue_id.in_(q_ids))
+                    .group_by(TokenFeedback.queue_id)
+                )
+                fb_map = {qid: (round(float(avg_v), 2), int(cnt)) for qid, avg_v, cnt in fb_res.all()}
+
+                for resp in responses:
+                    resp.cap_used = cap_map.get(resp.id, 0)
+                    resp.booked_appointments_today = int(appt_map.get(resp.id, 0))
+                    if resp.id in fb_map:
+                        resp.avg_rating, resp.feedback_count = fb_map[resp.id]
+                    else:
+                        resp.avg_rating = None
+                        resp.feedback_count = 0
+        return responses
     except Exception as exc:
         logger.error("Failed to list queues: %s", exc, exc_info=True)
         return []
@@ -173,6 +238,7 @@ async def create_queue_session(
     current_user: User = Depends(require_branch_admin_or_staff()),
 ) -> SessionResponse:
     """Create a new session for a queue on a specified date. Limit 1 session per day per queue."""
+    await ensure_staff_can_access_queue(db, current_user, queue_id)
     from app.services.session_service import create_queue_session as create_session_service
     try:
         session = await create_session_service(
@@ -212,6 +278,7 @@ async def get_active_session(
     current_user: User = Depends(require_branch_admin_or_staff()),
 ) -> SessionResponse:
     """Return the queue's current session without mutating operational state."""
+    await ensure_staff_can_access_queue(db, current_user, queue_id)
     queue = await queue_service.get_queue_or_404(
         db, queue_id=queue_id, org_id=current_user.org_id
     )
@@ -235,6 +302,7 @@ async def ensure_active_session(
     current_user: User = Depends(require_branch_admin_or_staff()),
 ) -> SessionResponse:
     """Explicit command for creating today's session; never reopens an ended one."""
+    await ensure_staff_can_access_queue(db, current_user, queue_id)
     from app.services.session_service import get_or_create_active_session
     try:
         session = await get_or_create_active_session(
@@ -258,6 +326,7 @@ async def list_queue_sessions(
     current_user: User = Depends(require_branch_admin_or_staff()),
 ) -> PaginatedSessionResponse:
     """Lists historical sessions for a queue."""
+    await ensure_staff_can_access_queue(db, current_user, queue_id)
     from app.services.session_service import list_sessions
     try:
         res = await list_sessions(
@@ -569,11 +638,25 @@ async def get_queue_public_status(
     is_limit_reached = False
     used_tokens = 0
     token_limit = None
+    cap_used = 0
+    session_cap = getattr(queue, "session_token_cap", None)
     if target_session_id:
         from app.services.entitlement_service import is_session_token_limit_reached
         is_limit_reached, used_tokens, token_limit = await is_session_token_limit_reached(
             db, queue.org_id, target_session_id
         )
+        if session_cap is not None:
+            from app.models.token import Token as TokM
+            cap_used = int(
+                (await db.scalar(
+                    select(func.count(TokM.id)).where(
+                        TokM.queue_id == queue_id,
+                        TokM.session_id == target_session_id,
+                        TokM.status.in_([TokenStatus.waiting, TokenStatus.serving, TokenStatus.done]),
+                    )
+                )) or 0
+            )
+    cap_reached = bool(session_cap is not None and cap_used >= session_cap)
 
     return {
         "queue_id": str(queue_id),
@@ -586,9 +669,16 @@ async def get_queue_public_status(
         "has_session": queue.token_session_id is not None,
         "within_operating_hours": True,
         "branch_type": branch_type_val or "standard",
-        "token_limit_reached": is_limit_reached,
+        "token_limit_reached": is_limit_reached or cap_reached,
         "tokens_used": used_tokens,
         "tokens_limit": token_limit,
+        "session_token_cap": session_cap,
+        "cap_used": cap_used,
+        "cap_reached": cap_reached,
+        "doctor_name": getattr(queue, "doctor_name", None) or queue.name,
+        "room_number": getattr(queue, "room_number", None),
+        "doctor_photo_url": getattr(queue, "doctor_photo_url", None),
+        "doctor_status": getattr(queue, "doctor_status", None) or "available",
         "custom_fields": getattr(queue, "custom_fields", None) or [
             {"id": "default_name", "key": "name", "label": "Full Name", "type": "text", "required": True, "order": 0},
             {"id": "default_phone", "key": "phone", "label": "Phone Number", "type": "phone", "required": True, "order": 1},

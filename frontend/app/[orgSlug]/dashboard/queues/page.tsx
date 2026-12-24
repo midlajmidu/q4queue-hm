@@ -7,7 +7,7 @@ import type { QueueResponse, SessionResponse } from "@/types/api";
 import { useAuth } from "@/hooks/useAuth";
 import { useDashBase } from "@/hooks/useDashBase";
 import QueueCard from "@/components/QueueCard";
-import { Calendar, Plus, ChevronLeft, ChevronRight, ChevronDown, Check, Clock, CalendarDays, CalendarOff, CheckCircle2, AlertCircle, Utensils, Coffee, Users, Trash2, PlusCircle, X, Building2, Layers, ArrowRightLeft, Search, UserCheck } from "lucide-react";
+import { Calendar, Plus, ChevronLeft, ChevronRight, ChevronDown, Check, Clock, CalendarDays, CalendarOff, CheckCircle2, AlertCircle, Utensils, Coffee, Users, Trash2, PlusCircle, X, Building2, Layers, ArrowRightLeft, Search, UserCheck, Tv, QrCode, Tablet, Stethoscope, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { Bookmark } from "lucide-react";
 import type { QueueTemplate, TableConfig } from "@/types/api";
@@ -87,13 +87,12 @@ function generateDefaultTables(count: number, defaultCapacity = 4, floorId = "gr
 export default function QueuesPage({ params }: PageProps) {
     const { orgSlug } = use(params);
     const { user, isReadOnly } = useAuth();
-    const { hasAppointmentFeature } = useBranch();
+    const { hasAppointmentFeature, isHospital: ctxIsHospital, departments: hospitalDepartments, floors: hospitalFloors } = useBranch();
     const router = useRouter();
     const searchParams = useSearchParams();
     const dashBase = useDashBase();
     const isStaff = user?.role === "staff";
     const isGlobalOrOrgAdmin = user?.role === "super_admin" || user?.role === "organization_admin";
-    const canManageQueues = !isGlobalOrOrgAdmin && !isReadOnly;
     const tz = useBranchTimezone();
 
     const [queues, setQueues] = useState<QueueResponse[]>([]);
@@ -109,20 +108,31 @@ export default function QueuesPage({ params }: PageProps) {
     const datePickerRef = useRef<HTMLInputElement>(null);
 
     // Create queue modal state
-    const [branchType, setBranchType] = useState<"standard" | "dine">(() => {
+    const [branchType, setBranchType] = useState<"standard" | "dine" | "hospital">(() => {
         if (typeof window !== "undefined" && orgSlug) {
             try {
                 const cached = sessionStorage.getItem(`org_branch_type_${orgSlug}`);
-                if (cached === "dine" || cached === "standard") return cached;
+                if (cached === "dine" || cached === "standard" || cached === "hospital") return cached;
                 const cachedSettings = sessionStorage.getItem(`org_settings_${orgSlug}`);
                 if (cachedSettings) {
                     const parsed = JSON.parse(cachedSettings);
-                    if (parsed.branch_type === "dine" || parsed.branch_type === "standard") return parsed.branch_type;
+                    if (parsed.branch_type === "dine" || parsed.branch_type === "standard" || parsed.branch_type === "hospital") return parsed.branch_type;
                 }
             } catch { }
         }
         return "standard";
     });
+    const isHospital = ctxIsHospital || branchType === "hospital";
+    const canManageQueues = !isGlobalOrOrgAdmin && !isReadOnly && !(isHospital && isStaff);
+    // Hospital metadata & grouping state
+    const [selectedHospitalFloorId, setSelectedHospitalFloorId] = useState<string>("all");
+    const [newDepartmentId, setNewDepartmentId] = useState("");
+    const [newFloorId, setNewFloorId] = useState("");
+    const [newRoomNumber, setNewRoomNumber] = useState("");
+    const [newDoctorName, setNewDoctorName] = useState("");
+    const [newDoctorEmail, setNewDoctorEmail] = useState("");
+    const [newSessionTokenCap, setNewSessionTokenCap] = useState("");
+    const [sendDoctorEmailOnCreate, setSendDoctorEmailOnCreate] = useState(false);
     const [showCreate, setShowCreate] = useState(false);
     const [newName, setNewName] = useState("");
     const [newPrefix, setNewPrefix] = useState("A");
@@ -478,21 +488,33 @@ export default function QueuesPage({ params }: PageProps) {
                 setDefaultCapacityInput("4");
                 setNewTables(generateDefaultTables(10, 4, "ground"));
                 setShowCustomTableList(true);
+                setNewAppointmentEnabled(false);
+            } else if (isHospital) {
+                setNewName("");
+                setNewPrefix(getAvailablePrefix("D", queues));
+                setNewAppointmentEnabled(true);
+                setNewDepartmentId("");
+                setNewFloorId("");
+                setNewRoomNumber("");
+                setNewDoctorName("");
+                setNewDoctorEmail("");
+                setNewSessionTokenCap("");
+                setSendDoctorEmailOnCreate(false);
             } else {
                 setNewName("");
                 setNewPrefix(getAvailablePrefix("A", queues));
+                setNewAppointmentEnabled(false);
             }
             setNewStartingSequence(1);
             setNewQueueType("normal");
             setNewServiceLines(2);
             setNewOpenTime("");
             setNewCloseTime("");
-            setNewAppointmentEnabled(false);
             setCreateError(null);
             setSelectedTemplateId("");
             setTimeout(() => nameRef.current?.focus(), 100);
         }
-    }, [showCreate, branchType]);
+    }, [showCreate, branchType, isHospital]);
 
     useEffect(() => {
         function onKey(e: KeyboardEvent) {
@@ -567,6 +589,38 @@ export default function QueuesPage({ params }: PageProps) {
                         localStorage.setItem(`floor_layout_${created.id}`, JSON.stringify(initialFloorLayout));
                     } catch (err) {
                         console.error("Failed to seed localStorage floors:", err);
+                    }
+                }
+            } else if (isHospital) {
+                const capParsed = newSessionTokenCap.trim() ? parseInt(newSessionTokenCap.trim(), 10) : null;
+                const created = await api.createQueue({
+                    name: newName.trim(),
+                    prefix: newPrefix.trim() || "D",
+                    starting_sequence: newStartingSequence || 1,
+                    queue_type: "normal",
+                    service_lines: 0,
+                    max_capacity: 0,
+                    open_time: newOpenTime || undefined,
+                    close_time: newCloseTime || undefined,
+                    appointment_enabled: newAppointmentEnabled,
+                    department_id: newDepartmentId || null,
+                    floor_id: newFloorId || null,
+                    room_number: newRoomNumber.trim() || null,
+                    doctor_name: newDoctorName.trim() || newName.trim(),
+                    doctor_email: newDoctorEmail.trim() || null,
+                    session_token_cap: capParsed && capParsed > 0 ? capParsed : null,
+                    industry_template: "hospital",
+                });
+                if (sendDoctorEmailOnCreate && newDoctorEmail.trim() && created?.id) {
+                    try {
+                        const mailRes = await api.notifyDoctor(created.id, newDoctorEmail.trim());
+                        if (mailRes.sent) {
+                            toast.success(`Notification email sent to ${mailRes.email}`);
+                        } else {
+                            toast.warning(mailRes.detail || "Doctor email could not be sent (SMTP not configured).");
+                        }
+                    } catch (mailErr) {
+                        toast.warning(mailErr instanceof ApiError ? mailErr.detail : "Queue created, but email notification failed.");
                     }
                 }
             } else {
@@ -673,8 +727,43 @@ export default function QueuesPage({ params }: PageProps) {
                         </span>
                     </div>
 
-                    {/* Right: Search & Create Queue Button */}
-                    <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                    {/* Right: Search, Hospital Shortcuts & Create Queue Button */}
+                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                        {isHospital && (
+                            <>
+                                <a
+                                    href={`/display/hospital/${orgSlug}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="h-9 px-3 rounded-lg border border-blue-200 dark:border-blue-800/50 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                                >
+                                    <Tv className="w-3.5 h-3.5" />
+                                    <span>Overall Display</span>
+                                </a>
+                                {!isStaff && (
+                                    <>
+                                        <a
+                                            href={`/qr/hospital/${orgSlug}`}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                                        >
+                                            <QrCode className="w-3.5 h-3.5" />
+                                            <span>Master QR</span>
+                                        </a>
+                                        <a
+                                            href={`/join/hospital/${orgSlug}?kiosk=1`}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="h-9 px-3 rounded-lg border border-emerald-200 dark:border-emerald-800/50 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                                        >
+                                            <Tablet className="w-3.5 h-3.5" />
+                                            <span>Kiosk</span>
+                                        </a>
+                                    </>
+                                )}
+                            </>
+                        )}
                         {/* Search Input with Keyboard Shortcut */}
                         <div className="relative flex-1 sm:w-60 md:w-72">
                             <div className="flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-lg px-2.5 h-9 focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all shadow-2xs">
@@ -744,6 +833,48 @@ export default function QueuesPage({ params }: PageProps) {
                 </div>
             )}
 
+            {/* ── Hospital Floor Filter Pills ── */}
+            {isHospital && hospitalFloors.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={() => setSelectedHospitalFloorId("all")}
+                        className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                            selectedHospitalFloorId === "all"
+                                ? "bg-indigo-600 text-white shadow-xs"
+                                : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50"
+                        }`}
+                    >
+                        All Floors
+                    </button>
+                    {hospitalFloors.map((fl) => (
+                        <button
+                            key={fl.id}
+                            type="button"
+                            onClick={() => setSelectedHospitalFloorId(fl.id)}
+                            className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                                selectedHospitalFloorId === fl.id
+                                    ? "bg-indigo-600 text-white shadow-xs"
+                                    : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50"
+                            }`}
+                        >
+                            {fl.name}
+                        </button>
+                    ))}
+                    {selectedHospitalFloorId !== "all" && (
+                        <a
+                            href={`/display/hospital/${orgSlug}?floor=${encodeURIComponent(selectedHospitalFloorId)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100"
+                        >
+                            <Tv className="w-3.5 h-3.5" />
+                            Open Floor Display
+                        </a>
+                    )}
+                </div>
+            )}
+
             {/* ── Queues Content ── */}
             <div className={`transition-opacity duration-200 ${isBackgroundLoading ? "opacity-60 pointer-events-none" : "opacity-100"}`}>
                 {queues.length === 0 ? (
@@ -771,17 +902,76 @@ export default function QueuesPage({ params }: PageProps) {
                         )}
                     </div>
                 ) : (
-                    <>
-                        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17.5rem),1fr))] gap-4">
-                            {queues.map((q) => (
-                                <QueueCard
-                                    key={q.id}
-                                    queue={q}
-                                    branchType={isHotelDineBranch ? "dine" : branchType}
-                                    onToggled={() => { loadQueues(false); }}
-                                />
-                            ))}
-                        </div>
+                    isHospital ? (() => {
+                        const visibleQueues = selectedHospitalFloorId === "all"
+                            ? queues
+                            : queues.filter((q) => q.floor_id === selectedHospitalFloorId);
+                        if (visibleQueues.length === 0) {
+                            return (
+                                <div className="bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-200 dark:border-white/10 py-14 text-center text-sm text-slate-500">
+                                    No doctors assigned to this floor yet.
+                                </div>
+                            );
+                        }
+                        const deptNameMap = new Map(hospitalDepartments.map((d) => [d.id, d.name]));
+                        const groups = new Map<string, { label: string; items: QueueResponse[] }>();
+                        visibleQueues.forEach((q) => {
+                            const key = q.department_id && deptNameMap.has(q.department_id) ? q.department_id : "__unassigned__";
+                            const label = key === "__unassigned__" ? "General / Unassigned" : (deptNameMap.get(key) || "Department");
+                            const existing = groups.get(key);
+                            if (existing) existing.items.push(q);
+                            else groups.set(key, { label, items: [q] });
+                        });
+                        return (
+                            <div className="space-y-6">
+                                {Array.from(groups.entries()).map(([key, group]) => (
+                                    <div key={key} className="space-y-3">
+                                        <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800 pb-2">
+                                            <div className="flex items-center gap-2">
+                                                <Stethoscope className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                                                <h2 className="text-sm font-bold text-slate-900 dark:text-white">{group.label}</h2>
+                                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300">
+                                                    {group.items.length}
+                                                </span>
+                                            </div>
+                                            {key !== "__unassigned__" && (
+                                                <a
+                                                    href={`/display/hospital/${orgSlug}?dept=${encodeURIComponent(key)}`}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
+                                                >
+                                                    <Tv className="w-3.5 h-3.5" />
+                                                    Dept Display
+                                                </a>
+                                            )}
+                                        </div>
+                                        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17.5rem),1fr))] gap-4">
+                                            {group.items.map((q) => (
+                                                <QueueCard
+                                                    key={q.id}
+                                                    queue={q}
+                                                    branchType="hospital"
+                                                    onToggled={() => { loadQueues(false); }}
+                                                />
+                                            ))}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        );
+                    })() : (
+                        <>
+                            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17.5rem),1fr))] gap-4">
+                                {queues.map((q) => (
+                                    <QueueCard
+                                        key={q.id}
+                                        queue={q}
+                                        branchType={isHotelDineBranch ? "dine" : branchType}
+                                        onToggled={() => { loadQueues(false); }}
+                                    />
+                                ))}
+                            </div>
 
                         {/* ── Pagination ── */}
                         {total > LIMIT && (
@@ -811,6 +1001,7 @@ export default function QueuesPage({ params }: PageProps) {
                             </div>
                         )}
                     </>
+                    )
                 )}
             </div>
 
@@ -1352,6 +1543,115 @@ export default function QueuesPage({ params }: PageProps) {
                                                     </div>
                                                 )}
                                             </div>
+                                        </div>
+                                    ) : isHospital ? (
+                                        <div className="space-y-4 pt-1">
+                                            <div className="p-3.5 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/40 flex items-start gap-2.5">
+                                                <Stethoscope className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                                                <div className="text-xs text-emerald-900 dark:text-emerald-200">
+                                                    <span className="font-bold">Doctor OPD Queue</span> — runs in standard Normal Queue mode with optional consultation cap, room assignment, and email notification.
+                                                </div>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                                <div>
+                                                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Department</label>
+                                                    <select
+                                                        value={newDepartmentId}
+                                                        onChange={(e) => setNewDepartmentId(e.target.value)}
+                                                        className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                                                    >
+                                                        <option value="">Select department…</option>
+                                                        {hospitalDepartments.map((d) => (
+                                                            <option key={d.id} value={d.id}>{d.name}{d.code ? ` (${d.code})` : ""}</option>
+                                                        ))}
+                                                    </select>
+                                                    {hospitalDepartments.length === 0 && (
+                                                        <p className="mt-1 text-[11px] text-amber-600">Add departments in Settings → Hospital Setup.</p>
+                                                    )}
+                                                </div>
+                                                <div>
+                                                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Floor</label>
+                                                    <select
+                                                        value={newFloorId}
+                                                        onChange={(e) => setNewFloorId(e.target.value)}
+                                                        className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                                                    >
+                                                        <option value="">Select floor…</option>
+                                                        {hospitalFloors.map((fl) => (
+                                                            <option key={fl.id} value={fl.id}>{fl.name}</option>
+                                                        ))}
+                                                    </select>
+                                                    {hospitalFloors.length === 0 && (
+                                                        <p className="mt-1 text-[11px] text-amber-600">Add floors in Settings → Hospital Setup.</p>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                                <div>
+                                                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Doctor Name</label>
+                                                    <input
+                                                        type="text"
+                                                        value={newDoctorName}
+                                                        onChange={(e) => setNewDoctorName(e.target.value)}
+                                                        placeholder="e.g. Dr. Arun Raj"
+                                                        maxLength={120}
+                                                        className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Room No</label>
+                                                    <input
+                                                        type="text"
+                                                        value={newRoomNumber}
+                                                        onChange={(e) => setNewRoomNumber(e.target.value)}
+                                                        placeholder="e.g. 3103 (shared allowed)"
+                                                        maxLength={30}
+                                                        className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                                                    />
+                                                </div>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                                <div>
+                                                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Doctor Email (Optional)</label>
+                                                    <input
+                                                        type="email"
+                                                        value={newDoctorEmail}
+                                                        onChange={(e) => setNewDoctorEmail(e.target.value)}
+                                                        placeholder="doctor@hospital.com"
+                                                        className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">OPD Cap per Session</label>
+                                                    <input
+                                                        type="number"
+                                                        min={1}
+                                                        max={5000}
+                                                        value={newSessionTokenCap}
+                                                        onChange={(e) => setNewSessionTokenCap(e.target.value)}
+                                                        placeholder="Unlimited if blank (e.g. 30)"
+                                                        className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                                                    />
+                                                </div>
+                                            </div>
+
+                                            {newDoctorEmail.trim() && (
+                                                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-white/10 cursor-pointer">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={sendDoctorEmailOnCreate}
+                                                        onChange={(e) => setSendDoctorEmailOnCreate(e.target.checked)}
+                                                        className="mt-0.5 w-4 h-4 rounded text-indigo-600 border-slate-300"
+                                                    />
+                                                    <span className="text-xs text-slate-700 dark:text-slate-200">
+                                                        <strong className="inline-flex items-center gap-1"><Mail className="w-3.5 h-3.5" /> Send email notification to doctor now</strong>
+                                                        <span className="block text-[11px] text-slate-500 mt-0.5">Optional manual dispatch — sends room, floor, and display links immediately.</span>
+                                                    </span>
+                                                </label>
+                                            )}
                                         </div>
                                     ) : (
                                         <>

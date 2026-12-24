@@ -22,6 +22,12 @@ from app.models.system_setting import SystemSetting
 from app.audit.models import AuditLog
 from app.models.call_log import CallLog
 from app.models.appointment import Appointment, AppointmentStatus
+from app.models.hospital import (
+    HospitalDepartment,
+    HospitalFloor,
+    StaffQueueAssignment,
+    TokenFeedback,
+)
 
 __all__ = [
     "ParentOrganization", "Organization", "User", "Queue", "Session", "Token", "Message", "MessageReceipt",
@@ -30,5 +36,6 @@ __all__ = [
     "WhatsAppConfig", "WhatsAppTemplate", "WhatsAppMessage",
     "WhatsAppWebhookLog", "WhatsAppUsageStat",
     "AuditLog", "CallLog",
-    "Appointment", "AppointmentStatus"
+    "Appointment", "AppointmentStatus",
+    "HospitalDepartment", "HospitalFloor", "StaffQueueAssignment", "TokenFeedback",
 ]

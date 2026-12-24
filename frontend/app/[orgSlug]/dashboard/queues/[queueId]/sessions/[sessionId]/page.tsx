@@ -509,15 +509,15 @@ export default function QueueDetailPage({ params }: PageProps) {
     });
     const [sessionInfo, setSessionInfo] = useState<{ session_date: string; title: string; is_active?: boolean; is_paused?: boolean } | null>(null);
     const [todaySessionId, setTodaySessionId] = useState<string | null>(null);
-    const [branchType, setBranchType] = useState<"standard" | "dine">(() => {
+    const [branchType, setBranchType] = useState<"standard" | "dine" | "hospital">(() => {
         if (typeof window !== "undefined" && orgSlug) {
             try {
                 const cached = sessionStorage.getItem(`org_branch_type_${orgSlug}`);
-                if (cached === "dine" || cached === "standard") return cached;
+                if (cached === "dine" || cached === "standard" || cached === "hospital") return cached;
                 const cachedSettings = sessionStorage.getItem(`org_settings_${orgSlug}`);
                 if (cachedSettings) {
                     const parsed = JSON.parse(cachedSettings);
-                    if (parsed.branch_type === "dine" || parsed.branch_type === "standard") return parsed.branch_type;
+                    if (parsed.branch_type === "dine" || parsed.branch_type === "standard" || parsed.branch_type === "hospital") return parsed.branch_type;
                 }
             } catch { }
         }
@@ -1447,7 +1447,11 @@ export default function QueueDetailPage({ params }: PageProps) {
     }, [addName]);
     const [addCountryCode, setAddCountryCode] = useState("+91");
     const [addPhone, setAddPhone] = useState("");
+    const isHospitalMode = ctxBranchType === "hospital" || branchType === "hospital";
     const [addPaxCount, setAddPaxCount] = useState<string>("1");
+    const [addMrNumber, setAddMrNumber] = useState<string>("");
+    const [addOverrideCap, setAddOverrideCap] = useState<boolean>(false);
+    const [doctorStatusUpdating, setDoctorStatusUpdating] = useState(false);
     const [showWhatsappConfirm, setShowWhatsappConfirm] = useState(false);
     const [addFormError, setAddFormError] = useState<string | null>(null);
     const [addCustomData, setAddCustomData] = useState<Record<string, any>>({});
@@ -1587,11 +1591,13 @@ export default function QueueDetailPage({ params }: PageProps) {
                 send_whatsapp: sendWhatsapp,
                 entry_type: "manual",
                 session_id: sessionId,
-                custom_data: hasAdminCustomFieldsConfigured ? addCustomData : undefined
+                custom_data: hasAdminCustomFieldsConfigured ? addCustomData : undefined,
+                ...(isHospitalMode && addMrNumber.trim() ? { mr_number: addMrNumber.trim() } : {}),
+                ...(isHospitalMode && addOverrideCap ? { override_cap: true } : {}),
             });
             toast(`Token ${state?.prefix || ""}${res.token_number} created`, "success");
             setShowAddForm(false);
-            setAddName(""); setAddPhone(""); setAddPaxCount("1"); setAddCustomData({});
+            setAddName(""); setAddPhone(""); setAddPaxCount("1"); setAddCustomData({}); setAddMrNumber(""); setAddOverrideCap(false);
             setAddFormError(null);
         } catch (err: unknown) {
             let msg = err instanceof ApiError ? err.detail : "Failed to add customer";
@@ -1601,7 +1607,7 @@ export default function QueueDetailPage({ params }: PageProps) {
             setAddFormError(msg);
             toast(msg, "error");
         } finally { setActionLoading(null); }
-    }, [isTodaySession, isActive, isPaused, queueId, sessionId, addName, addPhone, addPaxCount, addCountryCode, state?.prefix, hasAdminCustomFieldsConfigured, addCustomData, toast]);
+    }, [isTodaySession, isActive, isPaused, queueId, sessionId, addName, addPhone, addPaxCount, addCountryCode, state?.prefix, hasAdminCustomFieldsConfigured, addCustomData, isHospitalMode, addMrNumber, addOverrideCap, toast]);
 
     const handleSeatParty = useCallback(async (token: WaitingToken, preferredTableId?: number) => {
         const serving = (state?.all_serving_tokens ?? []) as ServingToken[];
@@ -2025,6 +2031,44 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-semibold shadow-sm mt-2">
                                                     <Clock className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
                                                     <span>{formatTime12(state?.open_time || initialQueue?.open_time)} - {formatTime12(state?.close_time || initialQueue?.close_time)}</span>
+                                                </div>
+                                            )}
+                                            {isHospitalMode && (
+                                                <div className="flex flex-wrap items-center gap-2 mt-2">
+                                                    {(state?.room_number || initialQueue?.room_number) && (
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/40 text-xs font-semibold">
+                                                            Room {state?.room_number || initialQueue?.room_number}
+                                                        </span>
+                                                    )}
+                                                    {(state?.session_token_cap || initialQueue?.session_token_cap) && (
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/40 text-xs font-semibold tabular-nums">
+                                                            OPD Cap: {initialQueue?.cap_used ?? 0} / {state?.session_token_cap || initialQueue?.session_token_cap}
+                                                        </span>
+                                                    )}
+                                                    <select
+                                                        value={state?.doctor_status || initialQueue?.doctor_status || "available"}
+                                                        disabled={doctorStatusUpdating || isReadOnly}
+                                                        onChange={async (e) => {
+                                                            const next = e.target.value as import("@/types/api").DoctorStatus;
+                                                            setDoctorStatusUpdating(true);
+                                                            try {
+                                                                await api.updateDoctorStatus(queueId, next);
+                                                                toast("Doctor status updated", "success");
+                                                            } catch (err) {
+                                                                toast(err instanceof ApiError ? err.detail : "Failed to update doctor status", "error");
+                                                            } finally {
+                                                                setDoctorStatusUpdating(false);
+                                                            }
+                                                        }}
+                                                        className="text-xs font-semibold px-2 py-1 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800/50 dark:text-emerald-300 focus:outline-none cursor-pointer"
+                                                        title="Doctor Status"
+                                                    >
+                                                        <option value="available">Available</option>
+                                                        <option value="in_consult">In Consultation</option>
+                                                        <option value="on_break">On Break</option>
+                                                        <option value="on_rounds">On Rounds</option>
+                                                        <option value="off_duty">Off Duty</option>
+                                                    </select>
                                                 </div>
                                             )}
                                         </div>
@@ -3644,6 +3688,36 @@ export default function QueueDetailPage({ params }: PageProps) {
                                 </div>
                             </>
                         )}
+
+                                {/* Hospital MR No & OPD Cap Override */}
+                                {isHospitalMode && (
+                                    <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-white/5">
+                                        <div className="space-y-1.5">
+                                            <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">MR Number (Optional)</label>
+                                            <input
+                                                type="text"
+                                                value={addMrNumber}
+                                                onChange={(e) => setAddMrNumber(e.target.value)}
+                                                placeholder="e.g. MR2026/001234"
+                                                maxLength={64}
+                                                className="w-full h-11 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl px-4 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all outline-none font-mono"
+                                            />
+                                        </div>
+                                        {(state?.session_token_cap || initialQueue?.session_token_cap) && (
+                                            <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/40 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={addOverrideCap}
+                                                    onChange={(e) => setAddOverrideCap(e.target.checked)}
+                                                    className="mt-0.5 w-4 h-4 rounded text-amber-600 border-amber-300"
+                                                />
+                                                <span className="text-xs text-amber-900 dark:text-amber-200">
+                                                    <strong>Override OPD session cap</strong> (if doctor&apos;s limit of {state?.session_token_cap || initialQueue?.session_token_cap} patients is reached)
+                                                </span>
+                                            </label>
+                                        )}
+                                    </div>
+                                )}
 
                                 {/* Full-width Inline Error Banner */}
                                 {addFormError && (

@@ -53,6 +53,7 @@ class OrganizationSettingsResponse(BaseModel):
     appointment_feature_enabled: bool = False
     dine_3d_view_enabled: bool = True
     enable_shared_tokens: bool = False
+    hospital_settings: Optional[dict] = None
     access_token: Optional[str] = None
     parent_org: Optional[ParentOrgSummary] = None
 
@@ -146,12 +147,21 @@ async def get_organization_settings(
             except Exception as exc:
                 logger.error("Failed to fetch parent org for settings: %s", exc)
 
-        is_appt_enabled = bool(getattr(org, "appointment_feature_enabled", False)) or (bool(getattr(po, "appointment_feature_enabled", False)) if po else False)
+        from app.core.constants import normalize_hospital_settings
+        b_type = getattr(org, "branch_type", "standard") or "standard"
+        is_appt_enabled = (
+            True
+            if b_type == "hospital"
+            else (
+                bool(getattr(org, "appointment_feature_enabled", False))
+                or (bool(getattr(po, "appointment_feature_enabled", False)) if po else False)
+            )
+        )
 
         return OrganizationSettingsResponse(
             name=org.name or "",
             slug=org.slug or "",
-            branch_type=getattr(org, "branch_type", "standard") or "standard",
+            branch_type=b_type,
             email=current_user.email,
             address=org.address,
             phone_number=org.phone_number,
@@ -162,6 +172,7 @@ async def get_organization_settings(
             appointment_feature_enabled=is_appt_enabled,
             dine_3d_view_enabled=bool(getattr(org, "dine_3d_view_enabled", True)),
             enable_shared_tokens=bool(getattr(org, "enable_shared_tokens", False)),
+            hospital_settings=normalize_hospital_settings(getattr(org, "hospital_settings", None)) if b_type == "hospital" else None,
             parent_org=parent_org_summary,
         )
     except HTTPException:
@@ -284,10 +295,12 @@ async def update_organization_settings(
         is_first_login=current_user.is_first_login,
     )
 
+    from app.core.constants import normalize_hospital_settings
+    b_type = getattr(org, "branch_type", "standard") or "standard"
     return OrganizationSettingsResponse(
         name=org.name,
         slug=org.slug,
-        branch_type=getattr(org, "branch_type", "standard") or "standard",
+        branch_type=b_type,
         email=current_user.email,
         address=org.address,
         phone_number=org.phone_number,
@@ -295,9 +308,10 @@ async def update_organization_settings(
         auto_session_enabled=org.auto_session_enabled,
         auto_session_time=org.auto_session_time,
         timezone=org.timezone or "Asia/Kolkata",
-        appointment_feature_enabled=bool(getattr(org, "appointment_feature_enabled", False)),
+        appointment_feature_enabled=True if b_type == "hospital" else bool(getattr(org, "appointment_feature_enabled", False)),
         dine_3d_view_enabled=bool(getattr(org, "dine_3d_view_enabled", True)),
         enable_shared_tokens=bool(getattr(org, "enable_shared_tokens", False)),
+        hospital_settings=normalize_hospital_settings(getattr(org, "hospital_settings", None)) if b_type == "hospital" else None,
         access_token=token,
     )
 

@@ -249,7 +249,6 @@ async def create_appointment(
                 Appointment.appointment_date == data.appointment_date,
                 Appointment.status.notin_([
                     AppointmentStatus.cancelled,
-                    AppointmentStatus.rejected,
                     AppointmentStatus.no_show,
                 ]),
                 or_(
@@ -318,6 +317,8 @@ async def create_appointment(
         custom_data=data.custom_data,
         field_schema=queue.custom_fields,
         booked_by=booked_by,
+        mr_number=(data.mr_number.strip() if getattr(data, "mr_number", None) and data.mr_number.strip() else None),
+        external_patient_id=(data.external_patient_id.strip() if getattr(data, "external_patient_id", None) and data.external_patient_id.strip() else None),
     )
 
     db.add(appointment)
@@ -350,6 +351,7 @@ async def check_in_appointment(
     appointment: Appointment,
     session_id: Optional[uuid.UUID] = None,
     checked_in_by: str = "self_qr",
+    override_cap: bool = False,
 ) -> Tuple[Appointment, Any]:
     """
     Check in an arriving appointment holder:
@@ -451,6 +453,21 @@ async def check_in_appointment(
     if existing_token:
         token = existing_token
     else:
+        # Enforce Hospital per-doctor OPD Consultation Cap per Session
+        if getattr(queue, "session_token_cap", None) is not None and not override_cap:
+            cap_used_res = await db.scalar(
+                select(func.count(Token.id)).where(
+                    Token.queue_id == queue.id,
+                    Token.session_id == target_session_id,
+                    Token.status.in_([TokenStatus.waiting, TokenStatus.serving, TokenStatus.done]),
+                )
+            )
+            cap_used = int(cap_used_res or 0)
+            if cap_used >= queue.session_token_cap:
+                raise ValueError(
+                    f"OPD consultation limit reached ({cap_used}/{queue.session_token_cap}) for {queue.doctor_name or queue.name} today. Enable override to admit anyway."
+                )
+
         # Assign next token number
         max_token_res = await db.execute(
             select(func.max(Token.token_number)).where(
@@ -468,6 +485,8 @@ async def check_in_appointment(
         t_custom_data["appointment_time"] = f"{start_str} - {end_str}"
         t_custom_data["appointment_date"] = str(appointment.appointment_date)
         t_custom_data["booking_reference"] = appointment.booking_reference
+        if getattr(appointment, "mr_number", None):
+            t_custom_data["mr_number"] = appointment.mr_number
 
         token = Token(
             org_id=queue.org_id,
@@ -483,6 +502,8 @@ async def check_in_appointment(
             is_whatsapp_enabled=True,
             custom_data=t_custom_data,
             field_schema=appointment.field_schema or queue.custom_fields,
+            mr_number=getattr(appointment, "mr_number", None),
+            external_patient_id=getattr(appointment, "external_patient_id", None),
         )
         db.add(token)
         await db.flush()
@@ -509,6 +530,7 @@ async def list_appointments(
     *,
     org_id: uuid.UUID,
     queue_id: Optional[uuid.UUID] = None,
+    allowed_queue_ids: Optional[set[uuid.UUID]] = None,
     target_date: Optional[date] = None,
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
@@ -523,6 +545,11 @@ async def list_appointments(
         .where(Appointment.org_id == org_id)
         .order_by(Appointment.appointment_date.asc(), Appointment.start_time.asc())
     )
+
+    if allowed_queue_ids is not None:
+        if not allowed_queue_ids:
+            return []
+        query = query.where(Appointment.queue_id.in_(list(allowed_queue_ids)))
 
     if queue_id:
         query = query.where(Appointment.queue_id == queue_id)

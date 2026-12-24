@@ -365,6 +365,7 @@ async def get_queue_for_org(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Queue not found",
         )
+    await ensure_staff_can_access_queue(db, current_user, queue.id)
     return queue
 
 
@@ -408,7 +409,52 @@ async def get_admin_queue_for_org(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Queue not found",
         )
+    await ensure_staff_can_access_queue(db, current_user, queue.id)
     return queue
+
+
+async def get_allowed_queue_ids(
+    db: AsyncSession,
+    user: User,
+) -> set[uuid.UUID] | None:
+    """Return allowed queue UUIDs for hospital staff, or None for unrestricted branch access.
+
+    - admin / organization_admin / super_admin: always None (all queues in scope).
+    - staff in non-hospital branches (standard / dine): None (existing behavior unchanged).
+    - staff in hospital branches: exact set of assigned queue UUIDs (empty set = no access).
+    """
+    if user.role != "staff" or not user.org_id:
+        return None
+    from app.models.organization import Organization
+    from app.models.hospital import StaffQueueAssignment
+
+    branch_type = await db.scalar(
+        select(Organization.branch_type).where(Organization.id == user.org_id)
+    )
+    if branch_type != "hospital":
+        return None
+
+    res = await db.execute(
+        select(StaffQueueAssignment.queue_id).where(
+            StaffQueueAssignment.org_id == user.org_id,
+            StaffQueueAssignment.user_id == user.id,
+        )
+    )
+    return set(res.scalars().all())
+
+
+async def ensure_staff_can_access_queue(
+    db: AsyncSession,
+    user: User,
+    queue_id: uuid.UUID,
+) -> None:
+    """Raise 403 if a hospital staff member is not assigned to queue_id."""
+    allowed = await get_allowed_queue_ids(db, user)
+    if allowed is not None and queue_id not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not assigned to this queue.",
+        )
 
 
 async def get_admin_or_staff_queue_for_org(
@@ -419,6 +465,7 @@ async def get_admin_or_staff_queue_for_org(
     """
     Same as get_queue_for_org but restricted to admin or staff users.
     Allows operational updates to queue configuration like token settings and announcements.
+    For hospital staff, also enforces StaffQueueAssignment scoping.
     """
     from app.models.queue import Queue as QueueModel
     from app.models.organization import Organization
@@ -451,6 +498,7 @@ async def get_admin_or_staff_queue_for_org(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Queue not found",
         )
+    await ensure_staff_can_access_queue(db, current_user, queue.id)
     return queue
 
 
@@ -462,6 +510,7 @@ async def get_token_for_org(
     """
     Dependency: fetch a Token by ID scoped to the authenticated org.
     Returns 404 for both "not found" AND "wrong org".
+    For hospital staff, enforces StaffQueueAssignment scoping (403 on unassigned queue).
     """
     from app.models.token import Token as TokenModel
     result = await db.execute(
@@ -476,4 +525,5 @@ async def get_token_for_org(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Token not found",
         )
+    await ensure_staff_can_access_queue(db, current_user, token.queue_id)
     return token

@@ -89,7 +89,7 @@ function formatFullDateDisplay(dateStr: string): string {
 export default function AppointmentsDashboardPage({ params }: PageProps) {
     const resolvedParams = use(params);
     const orgSlug = resolvedParams.orgSlug;
-    const { hasAppointmentFeature, loading: branchLoading } = useBranch();
+    const { hasAppointmentFeature, isHospital, loading: branchLoading } = useBranch();
     const tz = useBranchTimezone();
     const { user, isReadOnly: authReadOnly } = useAuth();
     const isReadOnly = !!authReadOnly || user?.role === "super_admin" || user?.role === "organization_admin";
@@ -178,6 +178,7 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
     const [modalName, setModalName] = useState("");
     const [modalPhone, setModalPhone] = useState("");
     const [modalNotes, setModalNotes] = useState("");
+    const [modalMrNumber, setModalMrNumber] = useState("");
     const [modalPax, setModalPax] = useState(1);
     const [modalSlots, setModalSlots] = useState<{ start_time: string; end_time: string; capacity: number; booked_count: number; available: boolean }[]>([]);
     const [loadingModalSlots, setLoadingModalSlots] = useState(false);
@@ -587,15 +588,32 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
         return { total, occupied, available, totalBookings, pendingInDate };
     }, [generatedSlots, appointments, slotDate]);
 
-    // Execute check-in with optional session_id
-    const executeCheckIn = async (appointmentId: string, sessionId?: string) => {
+    // Execute check-in with optional session_id and OPD cap override
+    const executeCheckIn = async (appointmentId: string, sessionId?: string, overrideCap = false) => {
         setActionLoadingId(appointmentId);
         try {
-            const res = await api.staffCheckInAppointment(appointmentId, sessionId);
+            const res = await api.staffCheckInAppointment(appointmentId, sessionId, overrideCap);
             toast.success(`Customer checked in! Assigned Token: ${res.prefix}${res.token_number}`);
             loadData();
         } catch (err: any) {
-            toast.error(err?.detail || err?.message || "Check-in failed. Ensure queue session is open.");
+            const msg = String(err?.detail || err?.message || "Check-in failed. Ensure queue session is open.");
+            if (isHospital && !overrideCap && /cap|limit/i.test(msg)) {
+                const confirmOverride = await Swal.fire({
+                    title: "OPD Session Cap Reached",
+                    text: `${msg} Do you want to override the cap and check this patient in?`,
+                    icon: "warning",
+                    showCancelButton: true,
+                    confirmButtonText: "Override & Check In",
+                    cancelButtonText: "Cancel",
+                    confirmButtonColor: "#4f46e5",
+                });
+                if (confirmOverride.isConfirmed) {
+                    setActionLoadingId(null);
+                    await executeCheckIn(appointmentId, sessionId, true);
+                    return;
+                }
+            }
+            toast.error(msg);
         } finally {
             setActionLoadingId(null);
         }
@@ -803,12 +821,14 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
                 start_time: modalSlotTime,
                 pax_count: modalPax,
                 notes: modalNotes.trim() || undefined,
+                ...(isHospital && modalMrNumber.trim() ? { mr_number: modalMrNumber.trim() } : {}),
             });
             toast.success("Appointment booked successfully!");
             setIsBookModalOpen(false);
             setModalName("");
             setModalPhone("");
             setModalNotes("");
+            setModalMrNumber("");
             setModalPax(1);
             setFormTouched(false);
             loadData();
@@ -1554,7 +1574,12 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
                                                         {appt.queue_name || "—"}
                                                     </td>
                                                     <td className="py-3.5 px-4 font-mono font-bold text-indigo-600 dark:text-indigo-400">
-                                                        {appt.booking_reference}
+                                                        <div>{appt.booking_reference}</div>
+                                                        {appt.mr_number && (
+                                                            <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                                                                MR: {appt.mr_number}
+                                                            </div>
+                                                        )}
                                                     </td>
                                                     <td className="py-3.5 px-4">
                                                         <span
@@ -1962,6 +1987,21 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
                                             </p>
                                         )}
                                     </div>
+
+                                    {isHospital && (
+                                        <div>
+                                            <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">MR Number (Optional)</label>
+                                            <input
+                                                type="text"
+                                                disabled={bookingSubmitting}
+                                                value={modalMrNumber}
+                                                onChange={(e) => setModalMrNumber(e.target.value)}
+                                                maxLength={64}
+                                                placeholder="e.g. MR2026/001234"
+                                                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-white/10 text-sm font-mono disabled:opacity-60"
+                                            />
+                                        </div>
+                                    )}
 
                                     <div>
                                         <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Internal Notes (Optional)</label>

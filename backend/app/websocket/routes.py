@@ -91,7 +91,13 @@ async def _can_operate_queue(payload: dict, queue: Queue, db) -> bool:
             select(Organization.parent_organization_id).where(Organization.id == queue.org_id)
         )
         return bool(queue_parent_id and queue_parent_id == user.parent_organization_id)
-    return user.role in {"admin", "branch_admin", "staff"} and user.org_id == queue.org_id
+    if user.role in {"admin", "branch_admin"} and user.org_id == queue.org_id:
+        return True
+    if user.role == "staff" and user.org_id == queue.org_id:
+        from app.core.deps import get_allowed_queue_ids
+        allowed = await get_allowed_queue_ids(db, user)
+        return allowed is None or queue.id in allowed
+    return False
 
 
 async def _allow_websocket_handshake(websocket: WebSocket, *, prefix: str, limit: int = 20) -> bool:
@@ -259,6 +265,7 @@ async def websocket_queue(
             WS_DISCONNECTIONS_TOTAL.inc()
         except Exception:
             pass
+
 
 @router.websocket("/notifications")
 async def websocket_notifications(
@@ -428,3 +435,109 @@ async def websocket_pairing(websocket: WebSocket, code: str):
             WS_DISCONNECTIONS_TOTAL.inc()
         except Exception:
             pass
+
+
+@router.websocket("/hospital/{branch_slug}")
+async def websocket_hospital_display(
+    websocket: WebSocket,
+    branch_slug: str,
+    floor_id: Optional[str] = Query(default=None),
+    department_id: Optional[str] = Query(default=None),
+):
+    """
+    Single multiplexed WebSocket for Overall / Floor / Department Hospital TV boards.
+    Pushes live hospital_display_snapshot updates whenever any queue in the branch changes.
+    """
+    from app.models.organization import Organization
+    from app.api.v1.endpoints.hospital import build_hospital_display_snapshot
+    from app.redis.client import get_redis
+
+    await websocket.accept()
+    if not await _allow_websocket_handshake(websocket, prefix="hospital_display"):
+        await websocket.close(code=4429, reason="Too many connection attempts")
+        return
+
+    parsed_floor = None
+    parsed_dept = None
+    try:
+        if floor_id:
+            parsed_floor = uuid.UUID(floor_id)
+        if department_id:
+            parsed_dept = uuid.UUID(department_id)
+    except ValueError:
+        await websocket.close(code=4400, reason="Invalid floor_id or department_id")
+        return
+
+    async with AsyncSessionLocal() as db:
+        org = await db.scalar(
+            select(Organization).where(
+                Organization.slug == branch_slug,
+                Organization.is_active == True,
+            )
+        )
+        if not org or org.branch_type != "hospital":
+            await websocket.close(code=4404, reason="Hospital branch not found")
+            return
+        org_id_str = str(org.id)
+        initial_snap = await build_hospital_display_snapshot(
+            db,
+            branch_slug=branch_slug,
+            floor_id=parsed_floor,
+            department_id=parsed_dept,
+            include_private=False,
+        )
+
+    await websocket.send_json(initial_snap)
+
+    pubsub = None
+    try:
+        redis = get_redis()
+        pubsub = redis.pubsub()
+        await pubsub.psubscribe(f"org_{org_id_str}_queue_*")
+
+        async def _listen_updates():
+            last_push = 0.0
+            while True:
+                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                if msg and msg.get("type") in ("pmessage", "message"):
+                    now_t = asyncio.get_running_loop().time()
+                    # Small debounce avoids thundering herd when multiple updates fire at once
+                    if now_t - last_push < 0.2:
+                        await asyncio.sleep(0.2)
+                    async with AsyncSessionLocal() as db:
+                        snap = await build_hospital_display_snapshot(
+                            db,
+                            branch_slug=branch_slug,
+                            floor_id=parsed_floor,
+                            department_id=parsed_dept,
+                            include_private=False,
+                        )
+                    await websocket.send_json(snap)
+                    last_push = asyncio.get_running_loop().time()
+                await asyncio.sleep(0.15)
+
+        async def _listen_client():
+            try:
+                while True:
+                    text = await websocket.receive_text()
+                    if text == "ping":
+                        await websocket.send_json({"type": "pong"})
+            except WebSocketDisconnect:
+                pass
+
+        t1 = asyncio.create_task(_listen_updates())
+        t2 = asyncio.create_task(_listen_client())
+        done, pending = await asyncio.wait([t1, t2], return_when=asyncio.FIRST_COMPLETED)
+        for task in pending:
+            task.cancel()
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        logger.error("Hospital display WS error | branch=%s err=%s", branch_slug, exc)
+    finally:
+        if pubsub is not None:
+            try:
+                await pubsub.punsubscribe(f"org_{org_id_str}_queue_*")
+                await pubsub.aclose()
+            except Exception:
+                pass

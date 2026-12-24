@@ -6,10 +6,12 @@ import { api } from "@/lib/api";
 import type { AnalyticsOverview, QueueResponse } from "@/types/api";
 import Link from "next/link";
 import { useAuth } from "@/hooks/useAuth";
+import { useBranch } from "@/context/BranchContext";
 import { useBranchTimezone } from "@/context/BranchTimezoneContext";
 import { fmtTime } from "@/lib/tzformat";
 
 import { formatDuration } from "./utils/formatters";
+import { Tv } from "lucide-react";
 import { Icons, type IconProps } from "./components/DashboardIcons";
 import { MetricCard } from "./components/MetricCard";
 import { SmartInsightCard } from "./components/SmartInsightCard";
@@ -494,6 +496,8 @@ export default function OverviewPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { user } = useAuth();
+  const { isHospital } = useBranch();
+  const orgSlug = user?.org_slug || "";
   const orgLogoUrl = user?.org_logo_url
     ? (user.org_logo_url.startsWith("http")
         ? user.org_logo_url
@@ -727,7 +731,11 @@ export default function OverviewPage() {
                     lineHeight: 1.2,
                     margin: 0,
                   }}>
-                    Organization Overview
+                    {isHospital ? (
+                      isStaff ? "My Doctor Queue Overview" : "Hospital Overview"
+                    ) : (
+                      "Organization Overview"
+                    )}
                   </h1>
                   <p style={{
                     fontSize: 13,
@@ -736,7 +744,9 @@ export default function OverviewPage() {
                     marginTop: 3,
                     fontWeight: 400,
                   }}>
-                    Live operational state and all-time outcomes
+                    {isHospital && isStaff
+                      ? "Showing live visitors and stats strictly for your assigned doctor queue(s)"
+                      : "Live operational state and all-time outcomes"}
                   </p>
                 </div>
               </div>
@@ -794,7 +804,98 @@ export default function OverviewPage() {
                 </div>
 
                 {/* Action Buttons — pushed right */}
-                <div className="flex flex-col md:flex-row gap-2.5 w-full md:w-auto md:ml-auto">
+                <div className="flex flex-wrap flex-col md:flex-row gap-2.5 w-full md:w-auto md:ml-auto">
+                  {isHospital && orgSlug && (
+                    <a
+                      href={`/display/hospital/${orgSlug}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="saas-btn w-full md:w-auto justify-center"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 7,
+                        padding: "7.5px 14px",
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        borderRadius: 8,
+                        background: "#eff6ff",
+                        color: "#1d4ed8",
+                        border: "1px solid #bfdbfe",
+                        textDecoration: "none",
+                      }}
+                    >
+                      <Tv size={13.5} color="#1d4ed8" strokeWidth={2} />
+                      Overall Display
+                    </a>
+                  )}
+                  {isHospital && isStaff && queues.length > 0 && (
+                    <>
+                      <Link
+                        href={`${dashBase}/queues/${queues[0].id}`}
+                        className="saas-btn w-full md:w-auto justify-center"
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 7,
+                          padding: "7.5px 14px",
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          borderRadius: 8,
+                          background: "#4f46e5",
+                          color: "#ffffff",
+                          border: "1px solid #4338ca",
+                          textDecoration: "none",
+                        }}
+                      >
+                        Open {queues[0].doctor_name || queues[0].name}
+                      </Link>
+                      <a
+                        href={`/display/${queues[0].id}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="saas-btn w-full md:w-auto justify-center"
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 7,
+                          padding: "7.5px 14px",
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          borderRadius: 8,
+                          background: "#f5f3ff",
+                          color: "#5b21b6",
+                          border: "1px solid #ddd6fe",
+                          textDecoration: "none",
+                        }}
+                      >
+                        Queue Display
+                      </a>
+                    </>
+                  )}
+                  {isHospital && !isStaff && orgSlug && (
+                    <a
+                      href={`/qr/hospital/${orgSlug}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="saas-btn w-full md:w-auto justify-center"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 7,
+                        padding: "7.5px 14px",
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        borderRadius: 8,
+                        background: "#ecfdf5",
+                        color: "#047857",
+                        border: "1px solid #a7f3d0",
+                        textDecoration: "none",
+                      }}
+                    >
+                      Master QR / Kiosk
+                    </a>
+                  )}
                   <button
                     onClick={handleDownloadReport}
                     disabled={isDownloading}
@@ -836,6 +937,7 @@ export default function OverviewPage() {
                     Download Report
                   </button>
 
+                  {!(isHospital && isStaff) && (
                   <Link
                     href={`${dashBase}/queues?action=create`}
                     className="saas-btn w-full md:w-auto justify-center"
@@ -865,6 +967,7 @@ export default function OverviewPage() {
                     <Icons.PlusCircle size={13.5} color="#ffffff" strokeWidth={2} />
                     Create Queue
                   </Link>
+                  )}
                 </div>
               </div>
             </div>

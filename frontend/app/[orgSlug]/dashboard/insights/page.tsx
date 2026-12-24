@@ -2,8 +2,9 @@
 "use client";
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { api } from "@/lib/api";
-import type { AnalyticsOverview } from "@/types/api";
+import type { AnalyticsOverview, FeedbackSummary } from "@/types/api";
 import { useAuth } from "@/hooks/useAuth";
+import { useBranch } from "@/context/BranchContext";
 import { PageWrapper } from "@/components/PageWrapper";
 import { useBranchTimezone } from "@/context/BranchTimezoneContext";
 import { localTodayStr, nowInTz, fmtDateShort } from "@/lib/tzformat";
@@ -102,10 +103,12 @@ const mono: React.CSSProperties = { fontVariantNumeric: "tabular-nums" };
 
 export default function InsightsPage() {
   const { user } = useAuth();
+  const { isHospital } = useBranch();
   const orgSlug = user?.org_slug || "";
   const dashBase = `/${orgSlug}/dashboard`;
 
   const [overview, setOverview] = useState<AnalyticsOverview | null>(null);
+  const [feedbackSummary, setFeedbackSummary] = useState<FeedbackSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const requestSequence = useRef(0);
@@ -149,6 +152,11 @@ export default function InsightsPage() {
   }, [startDate, endDate]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (!isHospital) return;
+    api.getFeedbackSummary().then(setFeedbackSummary).catch(() => setFeedbackSummary(null));
+  }, [isHospital]);
 
   const d = useMemo(() => {
     if (!overview) return null;
@@ -416,6 +424,70 @@ export default function InsightsPage() {
                   </table>
                 </div>
               </div>
+
+              {/* ═══ HOSPITAL FEEDBACK SUMMARY ═══ */}
+              {isHospital && feedbackSummary && (
+                <div className="ins-card ins-fade" style={{ animationDelay: "460ms", overflow: "hidden" }}>
+                  <div style={{ padding: "20px 24px", borderBottom: `1px solid ${C.borderLight}`, display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+                    <div>
+                      <h2 style={{ fontSize: 16, fontWeight: 700, color: C.text, marginBottom: 4 }}>Patient Feedback Summary</h2>
+                      <p style={{ fontSize: 13, color: C.textMuted }}>Post-visit star ratings scoped to your accessible doctor queue(s).</p>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <span style={{ fontSize: 28, fontWeight: 800, color: "#059669", ...mono }}>
+                        {feedbackSummary.average_rating != null ? feedbackSummary.average_rating.toFixed(1) : "—"} ★
+                      </span>
+                      <span style={{ fontSize: 12, fontWeight: 600, color: C.textMuted }}>
+                        ({feedbackSummary.total_count} {feedbackSummary.total_count === 1 ? "review" : "reviews"})
+                      </span>
+                    </div>
+                  </div>
+                  <div style={{ padding: "20px 24px", display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(240px,1fr))", gap: 24 }}>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                      {[5, 4, 3, 2, 1].map((star) => {
+                        const cnt = feedbackSummary.rating_distribution?.[String(star)] ?? 0;
+                        const pct = feedbackSummary.total_count > 0 ? Math.round((cnt / feedbackSummary.total_count) * 100) : 0;
+                        return (
+                          <div key={star} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12 }}>
+                            <span style={{ width: 28, fontWeight: 700, color: C.text }}>{star} ★</span>
+                            <div style={{ flex: 1, height: 8, background: "#f1f5f9", borderRadius: 99, overflow: "hidden" }}>
+                              <div style={{ width: `${pct}%`, height: "100%", background: star >= 4 ? "#10b981" : star === 3 ? "#f59e0b" : "#ef4444" }} />
+                            </div>
+                            <span style={{ width: 32, textAlign: "right", fontWeight: 600, color: C.textMuted, ...mono }}>{cnt}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: C.textMuted, textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 10 }}>Top Tags</div>
+                      {Object.keys(feedbackSummary.tag_counts || {}).length === 0 ? (
+                        <div style={{ fontSize: 13, color: C.textMuted }}>No tags submitted yet.</div>
+                      ) : (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                          {Object.entries(feedbackSummary.tag_counts).map(([tag, cnt]) => (
+                            <span key={tag} style={{ fontSize: 12, fontWeight: 600, padding: "4px 10px", borderRadius: 99, background: "#f0eeff", color: "#513bfa", border: "1px solid #ddd7fe" }}>
+                              {tag} ({cnt})
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {feedbackSummary.by_queue.length > 0 && (
+                        <div style={{ marginTop: 16 }}>
+                          <div style={{ fontSize: 11, fontWeight: 700, color: C.textMuted, textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 8 }}>By Doctor</div>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                            {feedbackSummary.by_queue.map((bq) => (
+                              <div key={bq.queue_id} style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                                <span style={{ fontWeight: 600, color: C.text }}>{bq.doctor_name}</span>
+                                <span style={{ fontWeight: 700, color: "#059669", ...mono }}>{bq.average_rating.toFixed(1)} ★ ({bq.count})</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
 
             </div>
           )}

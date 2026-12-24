@@ -150,3 +150,67 @@ async def send_sales_request_notification(
     </body></html>
     """
     return await asyncio.to_thread(_send_email_sync, to_email, subject, html_body)
+
+
+async def send_doctor_queue_notification(
+    to_email: str,
+    *,
+    doctor_name: str,
+    hospital_name: str,
+    department_name: str | None,
+    floor_name: str | None,
+    room_number: str | None,
+    queue_name: str,
+    queue_prefix: str,
+    session_token_cap: int | None,
+    dashboard_url: str,
+    display_url: str,
+) -> tuple[bool, str]:
+    """Send a manual queue assignment notification email to a doctor.
+
+    Returns (sent, detail) so the API never fails silently when SMTP is unconfigured.
+    """
+    if not settings.SMTP_HOST or not settings.SMTP_USER or not settings.SMTP_PASSWORD:
+        return (
+            False,
+            "SMTP email is not configured on this server. Configure SMTP_HOST, SMTP_USER, and SMTP_PASSWORD to send emails.",
+        )
+
+    subject = f"[{hospital_name}] Your Queue is Ready — {queue_name}"
+    cap_label = f"{session_token_cap} patients / session" if session_token_cap else "Unlimited"
+    html_body = f"""
+    <!DOCTYPE html>
+    <html>
+    <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+    <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#f7f8fc;margin:0;padding:36px 16px;color:#151b35;">
+      <div style="max-width:560px;margin:auto;background:#ffffff;border:1px solid #e6e4f8;border-radius:16px;overflow:hidden;box-shadow:0 8px 28px rgba(81,59,250,0.08);">
+        <div style="background:#513bfa;padding:24px 28px;color:#ffffff;">
+          <h1 style="margin:0;font-size:20px;font-weight:700;">{escape(hospital_name)}</h1>
+          <p style="margin:6px 0 0;font-size:13px;opacity:0.9;">Q4Queue Consultation Room Assignment</p>
+        </div>
+        <div style="padding:28px;">
+          <p style="margin:0 0 18px;font-size:15px;line-height:1.6;">Hello <strong>{escape(doctor_name)}</strong>,</p>
+          <p style="margin:0 0 20px;color:#475569;font-size:14px;line-height:1.6;">Your consultation queue has been set up in Q4Queue. Here are your details:</p>
+          <table style="width:100%;border-collapse:collapse;font-size:14px;background:#f8f7ff;border-radius:12px;overflow:hidden;">
+            <tr><td style="padding:10px 14px;color:#71809f;border-bottom:1px solid #eceafe;">Queue</td><td style="padding:10px 14px;font-weight:700;border-bottom:1px solid #eceafe;">{escape(queue_name)} (Prefix #{escape(queue_prefix)})</td></tr>
+            <tr><td style="padding:10px 14px;color:#71809f;border-bottom:1px solid #eceafe;">Department</td><td style="padding:10px 14px;font-weight:600;border-bottom:1px solid #eceafe;">{escape(department_name or 'General')}</td></tr>
+            <tr><td style="padding:10px 14px;color:#71809f;border-bottom:1px solid #eceafe;">Floor</td><td style="padding:10px 14px;font-weight:600;border-bottom:1px solid #eceafe;">{escape(floor_name or 'Unassigned')}</td></tr>
+            <tr><td style="padding:10px 14px;color:#71809f;border-bottom:1px solid #eceafe;">Room No</td><td style="padding:10px 14px;font-weight:700;border-bottom:1px solid #eceafe;">{escape(room_number or '—')}</td></tr>
+            <tr><td style="padding:10px 14px;color:#71809f;">Session OPD Cap</td><td style="padding:10px 14px;font-weight:600;">{escape(cap_label)}</td></tr>
+          </table>
+          <div style="margin-top:22px;display:flex;gap:12px;flex-wrap:wrap;">
+            <a href="{escape(dashboard_url)}" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#513bfa;color:#fff;text-decoration:none;font-size:13px;font-weight:700;">Open Dashboard</a>
+            <a href="{escape(display_url)}" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#f0eeff;color:#513bfa;text-decoration:none;font-size:13px;font-weight:700;">Room TV Display</a>
+          </div>
+        </div>
+        <div style="background:#f8fafc;padding:14px 28px;border-top:1px solid #e2e8f0;font-size:12px;color:#94a3b8;text-align:center;">
+          Sent manually by hospital administration via Q4Queue.
+        </div>
+      </div>
+    </body>
+    </html>
+    """
+    sent = await asyncio.to_thread(_send_email_sync, to_email, subject, html_body)
+    if sent:
+        return True, f"Notification email sent to {to_email}."
+    return False, f"Failed to deliver email to {to_email}. Check server SMTP credentials and logs."

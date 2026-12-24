@@ -34,6 +34,8 @@ class AppointmentCreate(BaseModel):
     appointment_date: date
     start_time: str = Field(..., pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     pax_count: int = Field(default=1, ge=1, le=99)
+    mr_number: Optional[str] = Field(None, max_length=64)
+    external_patient_id: Optional[str] = Field(None, max_length=128)
     custom_data: Optional[Dict[str, Any]] = None
     security_pin: Optional[str] = Field(None, max_length=10)
 
@@ -47,6 +49,8 @@ class StaffAppointmentCreate(BaseModel):
     appointment_date: date
     start_time: str = Field(..., pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     pax_count: int = Field(default=1, ge=1, le=99)
+    mr_number: Optional[str] = Field(None, max_length=64)
+    external_patient_id: Optional[str] = Field(None, max_length=128)
     custom_data: Optional[Dict[str, Any]] = None
     notes: Optional[str] = None
 
@@ -74,6 +78,8 @@ class AppointmentResponse(BaseModel):
     customer_phone: str
     customer_email: Optional[str] = None
     pax_count: int
+    mr_number: Optional[str] = None
+    external_patient_id: Optional[str] = None
     appointment_date: date
     start_time: time
     end_time: time

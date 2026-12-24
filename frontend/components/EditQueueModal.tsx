@@ -7,7 +7,9 @@ import React, { useState, useRef, useEffect } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { QueueResponse, TableConfig } from "@/types/api";
 import { useBranch } from "@/context/BranchContext";
-import { Clock, AlertCircle, Utensils, Trash2, PlusCircle, X, Users, Building2, Check, ChevronDown, ArrowRightLeft } from "lucide-react";
+import { Clock, AlertCircle, Utensils, Trash2, PlusCircle, X, Users, Building2, Check, ChevronDown, ArrowRightLeft, Stethoscope, Mail, Upload } from "lucide-react";
+import { toast } from "sonner";
+import type { DoctorStatus } from "@/types/api";
 
 interface Props {
     isOpen: boolean;
@@ -17,7 +19,7 @@ interface Props {
 }
 
 export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Props) {
-    const { hasAppointmentFeature } = useBranch();
+    const { hasAppointmentFeature, isHospital, departments: hospitalDepartments, floors: hospitalFloors } = useBranch();
     const [name, setName] = useState("");
     const [prefix, setPrefix] = useState("A");
     const [startingSequence, setStartingSequence] = useState<number>(1);
@@ -40,6 +42,19 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
     const [tableCountInput, setTableCountInput] = useState<string>("4");
     const [defaultCapacityInput, setDefaultCapacityInput] = useState<string>("4");
     const [showCustomTableList, setShowCustomTableList] = useState(true);
+
+    // Hospital doctor metadata
+    const [departmentId, setDepartmentId] = useState("");
+    const [floorId, setFloorId] = useState("");
+    const [roomNumber, setRoomNumber] = useState("");
+    const [doctorName, setDoctorName] = useState("");
+    const [doctorEmail, setDoctorEmail] = useState("");
+    const [doctorPhotoUrl, setDoctorPhotoUrl] = useState<string | null>(null);
+    const [sessionTokenCap, setSessionTokenCap] = useState("");
+    const [doctorStatus, setDoctorStatus] = useState<DoctorStatus>("available");
+    const [sendingEmail, setSendingEmail] = useState(false);
+    const [emailNotice, setEmailNotice] = useState<{ sent: boolean; detail: string } | null>(null);
+    const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
     const isDineQueue = Boolean(
         (queue?.table_config && queue.table_config.length > 0) ||
@@ -67,6 +82,17 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
             setOpenTime(queue.open_time || "");
             setCloseTime(queue.close_time || "");
             setAppointmentEnabled(!!queue.appointment_enabled);
+            if (isHospital) {
+                setDepartmentId(queue.department_id || "");
+                setFloorId(queue.floor_id || "");
+                setRoomNumber(queue.room_number || "");
+                setDoctorName(queue.doctor_name || "");
+                setDoctorEmail(queue.doctor_email || "");
+                setDoctorPhotoUrl(queue.doctor_photo_url || null);
+                setSessionTokenCap(queue.session_token_cap ? String(queue.session_token_cap) : "");
+                setDoctorStatus((queue.doctor_status as DoctorStatus) || "available");
+                setEmailNotice(null);
+            }
             if (queue.table_config && queue.table_config.length > 0) {
                 const saved = queue.floor_layout ?? readLegacyFloorLayout(queue.id);
                 const detectedFloors = saved?.floors.map(({ id, name }) => ({ id, name })) ?? [];
@@ -357,6 +383,19 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                     ...(saved?.floors.find(floor => floor.id === id) ?? createEmptyFloor(id, name)), name,
                 }));
                 payload.floor_layout = reconcileTables({ ...saved, floors }, formattedTables);
+            } else if (isHospital) {
+                const capParsed = sessionTokenCap.trim() ? parseInt(sessionTokenCap.trim(), 10) : null;
+                payload.queue_type = "normal";
+                payload.service_lines = 0;
+                payload.max_capacity = 0;
+                payload.department_id = departmentId || null;
+                payload.floor_id = floorId || null;
+                payload.room_number = roomNumber.trim() || null;
+                payload.doctor_name = doctorName.trim() || null;
+                payload.doctor_email = doctorEmail.trim() || null;
+                payload.session_token_cap = capParsed && capParsed > 0 ? capParsed : null;
+                payload.doctor_status = doctorStatus;
+                payload.industry_template = "hospital";
             } else {
                 payload.queue_type = queueType;
                 payload.service_lines = queueType === "service_lines" ? serviceLines : 0;
@@ -932,6 +971,186 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                                                 : `+ Add Table to ${floorsSetup.find(f => f.id === (activeSetupFloorId === "all" ? floorsSetup[0]?.id : activeSetupFloorId))?.name || "Floor"} (${tables.length}/50)`}
                                         </button>
                                     </div>
+                                )}
+                            </div>
+                        </div>
+                    ) : isHospital ? (
+                        <div className="space-y-4 pt-1 border-t border-slate-100 dark:border-white/10">
+                            <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-white pt-2">
+                                <Stethoscope className="w-4 h-4 text-emerald-600" />
+                                Doctor & OPD Details
+                            </div>
+
+                            {/* Photo Upload */}
+                            <div className="flex items-center gap-4 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-white/10">
+                                <div className="w-14 h-14 rounded-full overflow-hidden bg-indigo-100 dark:bg-indigo-900/50 border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0">
+                                    {doctorPhotoUrl ? (
+                                        <img src={doctorPhotoUrl} alt={doctorName || queue.name} className="w-full h-full object-cover" />
+                                    ) : (
+                                        <span className="text-sm font-bold text-indigo-700 dark:text-indigo-300">
+                                            {(doctorName || queue.name).slice(0, 2).toUpperCase()}
+                                        </span>
+                                    )}
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <div className="text-xs font-semibold text-slate-800 dark:text-white">Doctor Photo</div>
+                                    <p className="text-[11px] text-slate-500">Shown on Hospital TV displays & booking portal (JPEG/PNG/WEBP, max 2 MB).</p>
+                                    <label className="mt-1.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer">
+                                        <Upload className="w-3.5 h-3.5" />
+                                        {uploadingPhoto ? "Uploading..." : "Upload Photo"}
+                                        <input
+                                            type="file"
+                                            accept="image/jpeg,image/png,image/webp"
+                                            className="hidden"
+                                            disabled={uploadingPhoto || isLoading}
+                                            onChange={async (e) => {
+                                                const file = e.target.files?.[0];
+                                                if (!file || !queue) return;
+                                                setUploadingPhoto(true);
+                                                try {
+                                                    const res = await api.uploadDoctorPhoto(queue.id, file);
+                                                    setDoctorPhotoUrl(res.doctor_photo_url);
+                                                    toast.success("Doctor photo uploaded");
+                                                    onUpdated();
+                                                } catch (err) {
+                                                    toast.error(err instanceof ApiError ? err.detail : "Photo upload failed");
+                                                } finally {
+                                                    setUploadingPhoto(false);
+                                                    e.target.value = "";
+                                                }
+                                            }}
+                                        />
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Department</label>
+                                    <select
+                                        value={departmentId}
+                                        onChange={(e) => setDepartmentId(e.target.value)}
+                                        className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                                    >
+                                        <option value="">Unassigned</option>
+                                        {hospitalDepartments.map((d) => (
+                                            <option key={d.id} value={d.id}>{d.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Floor</label>
+                                    <select
+                                        value={floorId}
+                                        onChange={(e) => setFloorId(e.target.value)}
+                                        className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                                    >
+                                        <option value="">Unassigned</option>
+                                        {hospitalFloors.map((fl) => (
+                                            <option key={fl.id} value={fl.id}>{fl.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Doctor Name</label>
+                                    <input
+                                        type="text"
+                                        value={doctorName}
+                                        onChange={(e) => setDoctorName(e.target.value)}
+                                        placeholder="Dr. Name"
+                                        className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Room No</label>
+                                    <input
+                                        type="text"
+                                        value={roomNumber}
+                                        onChange={(e) => setRoomNumber(e.target.value)}
+                                        placeholder="e.g. 3103"
+                                        className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Doctor Status</label>
+                                    <select
+                                        value={doctorStatus}
+                                        onChange={(e) => setDoctorStatus(e.target.value as DoctorStatus)}
+                                        className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                                    >
+                                        <option value="available">Available</option>
+                                        <option value="in_consult">In Consultation</option>
+                                        <option value="on_break">On Break</option>
+                                        <option value="on_rounds">On Rounds</option>
+                                        <option value="off_duty">Off Duty</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">OPD Cap / Session</label>
+                                    <input
+                                        type="number"
+                                        min={1}
+                                        max={5000}
+                                        value={sessionTokenCap}
+                                        onChange={(e) => setSessionTokenCap(e.target.value)}
+                                        placeholder="Unlimited"
+                                        className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-white/10 space-y-2.5">
+                                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">Doctor Email & Manual Notification</label>
+                                <div className="flex flex-col sm:flex-row gap-2">
+                                    <input
+                                        type="email"
+                                        value={doctorEmail}
+                                        onChange={(e) => setDoctorEmail(e.target.value)}
+                                        placeholder="doctor@hospital.com"
+                                        className="flex-1 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                                    />
+                                    <button
+                                        type="button"
+                                        disabled={sendingEmail || !doctorEmail.trim()}
+                                        onClick={async () => {
+                                            if (!queue || !doctorEmail.trim()) return;
+                                            setSendingEmail(true);
+                                            setEmailNotice(null);
+                                            try {
+                                                const res = await api.notifyDoctor(queue.id, doctorEmail.trim());
+                                                setEmailNotice({ sent: res.sent, detail: res.detail });
+                                                if (res.sent) toast.success(`Email sent to ${res.email}`);
+                                                else toast.warning(res.detail);
+                                                onUpdated();
+                                            } catch (err) {
+                                                const msg = err instanceof ApiError ? err.detail : "Failed to send notification email.";
+                                                setEmailNotice({ sent: false, detail: msg });
+                                                toast.error(msg);
+                                            } finally {
+                                                setSendingEmail(false);
+                                            }
+                                        }}
+                                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer shrink-0"
+                                    >
+                                        <Mail className="w-3.5 h-3.5" />
+                                        {sendingEmail ? "Sending..." : "Send Notification Email"}
+                                    </button>
+                                </div>
+                                {emailNotice && (
+                                    <p className={`text-[11px] font-medium ${emailNotice.sent ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}`}>
+                                        {emailNotice.detail}
+                                    </p>
+                                )}
+                                {queue.last_notified_at && (
+                                    <p className="text-[11px] text-slate-500">
+                                        Last notified: {new Date(queue.last_notified_at).toLocaleString()}
+                                    </p>
                                 )}
                             </div>
                         </div>

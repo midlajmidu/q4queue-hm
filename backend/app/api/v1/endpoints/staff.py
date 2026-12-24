@@ -73,6 +73,70 @@ async def _get_staff_or_404(
     return user
 
 
+async def _sync_staff_queues(
+    db: AsyncSession,
+    org_id: _uuid.UUID,
+    user_id: _uuid.UUID,
+    queue_ids: list[_uuid.UUID],
+) -> list[_uuid.UUID]:
+    """Replace a staff member's assigned queues after validating same-org ownership."""
+    from app.models.hospital import StaffQueueAssignment
+    from app.models.queue import Queue
+
+    unique_ids = list(dict.fromkeys(queue_ids))
+    if unique_ids:
+        valid_res = await db.execute(
+            select(Queue.id).where(
+                Queue.id.in_(unique_ids),
+                Queue.org_id == org_id,
+                Queue.is_deleted == False,
+            )
+        )
+        valid_ids = set(valid_res.scalars().all())
+        invalid = [str(qid) for qid in unique_ids if qid not in valid_ids]
+        if invalid:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid or unauthorized queue IDs: {', '.join(invalid)}",
+            )
+
+    existing_res = await db.execute(
+        select(StaffQueueAssignment).where(
+            StaffQueueAssignment.org_id == org_id,
+            StaffQueueAssignment.user_id == user_id,
+        )
+    )
+    for row in existing_res.scalars().all():
+        await db.delete(row)
+    await db.flush()
+
+    for qid in unique_ids:
+        db.add(StaffQueueAssignment(org_id=org_id, user_id=user_id, queue_id=qid))
+    await db.flush()
+    return unique_ids
+
+
+async def _load_staff_assignments_map(
+    db: AsyncSession,
+    org_id: _uuid.UUID,
+    user_ids: list[_uuid.UUID],
+) -> dict[_uuid.UUID, list[_uuid.UUID]]:
+    if not user_ids:
+        return {}
+    from app.models.hospital import StaffQueueAssignment
+
+    res = await db.execute(
+        select(StaffQueueAssignment.user_id, StaffQueueAssignment.queue_id).where(
+            StaffQueueAssignment.org_id == org_id,
+            StaffQueueAssignment.user_id.in_(user_ids),
+        )
+    )
+    mapping: dict[_uuid.UUID, list[_uuid.UUID]] = {}
+    for uid, qid in res.all():
+        mapping.setdefault(uid, []).append(qid)
+    return mapping
+
+
 # ── Endpoints ──────────────────────────────────────────────────────────────────
 
 @router.get(
@@ -119,9 +183,17 @@ async def list_staff(
             .offset(offset)
         )
         members = result.scalars().all()
+        assign_map = await _load_staff_assignments_map(
+            db, current_user.org_id, [m.id for m in members]
+        )
+        items = []
+        for m in members:
+            resp = StaffResponse.model_validate(m)
+            resp.assigned_queue_ids = assign_map.get(m.id, [])
+            items.append(resp)
 
         return PaginatedStaffResponse(
-            items=[StaffResponse.model_validate(m) for m in members],
+            items=items,
             total=total,
             limit=limit,
             offset=offset,
@@ -190,6 +262,12 @@ async def create_staff(
         parent_organization_id=current_admin.parent_organization_id,
     )
     db.add(member)
+    await db.flush()
+    assigned_ids: list[_uuid.UUID] = []
+    if body.assigned_queue_ids is not None:
+        assigned_ids = await _sync_staff_queues(
+            db, current_admin.org_id, member.id, body.assigned_queue_ids
+        )
     await db.commit()
     await db.refresh(member)
 
@@ -200,11 +278,13 @@ async def create_staff(
         user_id=current_admin.id,
         resource_type="user",
         resource_id=str(member.id),
-        details={"email": member.email, "role": "staff"}
+        details={"email": member.email, "role": "staff", "assigned_queue_ids": [str(q) for q in assigned_ids]}
     )
 
     logger.info("Admin created staff | admin=%s new_user=%s org=%s", current_admin.id, member.id, current_admin.org_id)
-    return StaffResponse.model_validate(member)
+    resp = StaffResponse.model_validate(member)
+    resp.assigned_queue_ids = assigned_ids
+    return resp
 
 
 @router.patch(
@@ -249,6 +329,14 @@ async def update_staff(
     if body.new_password is not None:
         member.password_hash = hash_password(body.new_password)
 
+    if body.assigned_queue_ids is not None:
+        assigned_ids = await _sync_staff_queues(
+            db, current_admin.org_id, member.id, body.assigned_queue_ids
+        )
+    else:
+        assign_map = await _load_staff_assignments_map(db, current_admin.org_id, [member.id])
+        assigned_ids = assign_map.get(member.id, [])
+
     await db.commit()
     await db.refresh(member)
 
@@ -259,11 +347,13 @@ async def update_staff(
         user_id=current_admin.id,
         resource_type="user",
         resource_id=str(member.id),
-        details={"email": member.email, "is_active": member.is_active}
+        details={"email": member.email, "is_active": member.is_active, "assigned_queue_ids": [str(q) for q in assigned_ids]}
     )
 
     logger.info("Admin updated staff | admin=%s staff=%s org=%s", current_admin.id, member.id, current_admin.org_id)
-    return StaffResponse.model_validate(member)
+    resp = StaffResponse.model_validate(member)
+    resp.assigned_queue_ids = assigned_ids
+    return resp
 
 
 @router.get(

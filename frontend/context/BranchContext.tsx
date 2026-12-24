@@ -3,16 +3,27 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { useParams } from "next/navigation";
 import { api } from "@/lib/api";
-import type { OrganizationSettingsResponse } from "@/types/api";
+import type {
+    BranchType,
+    HospitalDepartment,
+    HospitalFloor,
+    HospitalSettings,
+    OrganizationSettingsResponse,
+} from "@/types/api";
 
 interface BranchContextType {
     settings: OrganizationSettingsResponse | null;
     hasAppointmentFeature: boolean;
     is3DViewEnabled: boolean;
-    branchType: "standard" | "dine";
+    branchType: BranchType;
+    isHospital: boolean;
+    departments: HospitalDepartment[];
+    floors: HospitalFloor[];
+    hospitalSettings: HospitalSettings | null;
     timezone: string;
     loading: boolean;
     refreshSettings: () => Promise<void>;
+    refreshHospitalConfig: () => Promise<void>;
 }
 
 export const BranchContext = createContext<BranchContextType>({
@@ -20,10 +31,20 @@ export const BranchContext = createContext<BranchContextType>({
     hasAppointmentFeature: false,
     is3DViewEnabled: true,
     branchType: "standard",
+    isHospital: false,
+    departments: [],
+    floors: [],
+    hospitalSettings: null,
     timezone: "Asia/Kolkata",
     loading: true,
     refreshSettings: async () => {},
+    refreshHospitalConfig: async () => {},
 });
+
+function parseBranchType(raw?: string | null): BranchType | null {
+    if (raw === "dine" || raw === "standard" || raw === "hospital") return raw;
+    return null;
+}
 
 export function BranchProvider({ children }: { children: React.ReactNode }) {
     const params = useParams();
@@ -45,7 +66,7 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
         return null;
     });
 
-    const [cachedBranchType, setCachedBranchType] = useState<"standard" | "dine" | null>(() => {
+    const [cachedBranchType, setCachedBranchType] = useState<BranchType | null>(() => {
         if (typeof window !== "undefined") {
             try {
                 const targetSlug = orgSlug || (() => {
@@ -54,19 +75,44 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
                 })();
                 if (targetSlug) {
                     const cached = sessionStorage.getItem(`org_branch_type_${targetSlug}`);
-                    if (cached === "dine" || cached === "standard") return cached;
+                    return parseBranchType(cached);
                 }
             } catch {}
         }
         return null;
     });
 
+    const [departments, setDepartments] = useState<HospitalDepartment[]>([]);
+    const [floors, setFloors] = useState<HospitalFloor[]>([]);
+    const [hospitalSettings, setHospitalSettings] = useState<HospitalSettings | null>(
+        settings?.hospital_settings ?? null
+    );
     const [loading, setLoading] = useState(() => !(settings || cachedBranchType));
+
+    const refreshHospitalConfig = useCallback(async () => {
+        try {
+            const [depts, fls, hCfg] = await Promise.all([
+                api.listDepartments().catch(() => [] as HospitalDepartment[]),
+                api.listFloors().catch(() => [] as HospitalFloor[]),
+                api.getHospitalSettings().catch(() => null),
+            ]);
+            setDepartments(depts);
+            setFloors(fls);
+            if (hCfg?.hospital_settings) {
+                setHospitalSettings(hCfg.hospital_settings);
+            }
+        } catch {
+            // Keep existing fallback
+        }
+    }, []);
 
     const refreshSettings = useCallback(async () => {
         try {
             const s = await api.getOrganizationSettings();
             setSettings(s);
+            if (s?.hospital_settings) {
+                setHospitalSettings(s.hospital_settings);
+            }
             if (typeof window !== "undefined" && s) {
                 try {
                     const targetSlug = orgSlug || (() => {
@@ -75,27 +121,36 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
                     })();
                     if (targetSlug) {
                         sessionStorage.setItem(`org_settings_${targetSlug}`, JSON.stringify(s));
-                        if (s.branch_type) {
-                            sessionStorage.setItem(`org_branch_type_${targetSlug}`, s.branch_type);
-                            setCachedBranchType(s.branch_type as "standard" | "dine");
+                        const parsed = parseBranchType(s.branch_type);
+                        if (parsed) {
+                            sessionStorage.setItem(`org_branch_type_${targetSlug}`, parsed);
+                            setCachedBranchType(parsed);
                         }
                     }
                 } catch {}
+            }
+            if (s?.branch_type === "hospital") {
+                await refreshHospitalConfig();
+            } else {
+                setDepartments([]);
+                setFloors([]);
             }
         } catch {
             // Keep existing fallback
         } finally {
             setLoading(false);
         }
-    }, [orgSlug]);
+    }, [orgSlug, refreshHospitalConfig]);
 
     useEffect(() => {
         refreshSettings();
     }, [refreshSettings]);
 
-    const hasAppointmentFeature = Boolean(settings?.appointment_feature_enabled);
-    const is3DViewEnabled = settings?.dine_3d_view_enabled ?? true;
-    const branchType = (settings?.branch_type as "standard" | "dine") || cachedBranchType || "standard";
+    const branchType: BranchType =
+        parseBranchType(settings?.branch_type) || cachedBranchType || "standard";
+    const isHospital = branchType === "hospital";
+    const hasAppointmentFeature = isHospital || Boolean(settings?.appointment_feature_enabled);
+    const is3DViewEnabled = isHospital ? false : (settings?.dine_3d_view_enabled ?? true);
     const timezone = settings?.timezone || "Asia/Kolkata";
 
     return (
@@ -105,9 +160,14 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
                 hasAppointmentFeature,
                 is3DViewEnabled,
                 branchType,
+                isHospital,
+                departments,
+                floors,
+                hospitalSettings,
                 timezone,
                 loading,
                 refreshSettings,
+                refreshHospitalConfig,
             }}
         >
             {children}

@@ -76,6 +76,7 @@ async def get_call_logs_paginated(
     page: int = 1,
     limit: int = 20,
     queue_id: Optional[uuid.UUID] = None,
+    allowed_queue_ids: Optional[set[uuid.UUID]] = None,
     staff_id: Optional[uuid.UUID] = None,
     search: Optional[str] = None,
     start_date: Optional[date] = None,
@@ -91,6 +92,10 @@ async def get_call_logs_paginated(
 
     if queue_id:
         query = query.where(CallLog.queue_id == queue_id)
+    elif allowed_queue_ids is not None:
+        if not allowed_queue_ids:
+            return PaginatedCallLogsResponse(items=[], total=0, page=page, limit=limit, pages=1)
+        query = query.where(CallLog.queue_id.in_(list(allowed_queue_ids)))
 
     if staff_id:
         query = query.where(CallLog.called_by_id == staff_id)
@@ -182,6 +187,7 @@ async def get_call_logs_overview(
     *,
     org_id: uuid.UUID,
     queue_id: Optional[uuid.UUID] = None,
+    allowed_queue_ids: Optional[set[uuid.UUID]] = None,
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
 ) -> CallLogsOverviewResponse:
@@ -190,6 +196,20 @@ async def get_call_logs_overview(
     query = select(CallLog).where(CallLog.organization_id == org_id)
     if queue_id:
         query = query.where(CallLog.queue_id == queue_id)
+    elif allowed_queue_ids is not None:
+        if not allowed_queue_ids:
+            return CallLogsOverviewResponse(
+                total_calls=0,
+                total_duration_seconds=0,
+                total_billable_minutes=0,
+                avg_duration_seconds=0.0,
+                connection_rate=0.0,
+                total_amount=0.0,
+                rate_per_minute=rate_per_minute,
+                currency=currency,
+                staff_stats=[],
+            )
+        query = query.where(CallLog.queue_id.in_(list(allowed_queue_ids)))
     
     # Apply date range filters
     query = _apply_date_filters(query, start_date, end_date)

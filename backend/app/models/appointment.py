@@ -49,6 +49,7 @@ class Appointment(Base):
         Index("ix_appointments_org_date", "org_id", "appointment_date"),
         Index("ix_appointments_phone", "customer_phone"),
         Index("ix_appointments_booking_ref", "booking_reference", unique=True),
+        Index("ix_appointments_org_mr_number", "org_id", "mr_number"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -92,6 +93,8 @@ class Appointment(Base):
     customer_phone: Mapped[str] = mapped_column(String(20), nullable=False)
     customer_email: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     pax_count: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    mr_number: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    external_patient_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
 
     # Schedule
     appointment_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)

@@ -60,6 +60,7 @@ class Token(Base):
             "status",
             "token_number",
         ),
+        Index("ix_tokens_org_mr_number", "org_id", "mr_number"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -130,6 +131,10 @@ class Token(Base):
     whatsapp_window_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     called_via_invite: Mapped[bool] = mapped_column(Boolean, default=False, server_default='false', nullable=False)
     entry_type: Mapped[str] = mapped_column(String(20), default="qr", server_default="qr", nullable=False)
+
+    # ── Hospital Patient Metadata ─────────────────────────────
+    mr_number: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    external_patient_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
 
     # ── Payment Status (Dine-in) ──────────────────────────────
     # "pending" = no bill yet, "unpaid" = check dropped, "paid" = settled

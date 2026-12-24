@@ -266,6 +266,7 @@ async def get_org_stats(
     end_date: Optional[str] = None,
     queue_id: Optional[uuid.UUID] = None,
     session_id: Optional[uuid.UUID] = None,
+    allowed_queue_ids: Optional[set[uuid.UUID]] = None,
 ) -> dict:
     """Per-org WhatsApp analytics with filters."""
     query = select(
@@ -287,6 +288,10 @@ async def get_org_stats(
         query = query.where(func.date(WhatsAppMessage.created_at) <= end_date)
     if queue_id:
         query = query.where(WhatsAppMessage.queue_id == queue_id)
+    elif allowed_queue_ids is not None:
+        if not allowed_queue_ids:
+            return {"total": 0, "delivered": 0, "read": 0, "failed": 0, "success_rate": 0.0}
+        query = query.where(WhatsAppMessage.queue_id.in_(list(allowed_queue_ids)))
     if session_id:
         query = query.where(WhatsAppMessage.session_id == session_id)
 
@@ -316,6 +321,7 @@ async def get_org_messages(
     event_type: Optional[str] = None,
     queue_id: Optional[uuid.UUID] = None,
     session_id: Optional[uuid.UUID] = None,
+    allowed_queue_ids: Optional[set[uuid.UUID]] = None,
 ) -> tuple[list[WhatsAppMessage], int]:
     """Paginated message log for an org with filters."""
     query = select(WhatsAppMessage).where(WhatsAppMessage.organization_id == organization_id)
@@ -334,6 +340,10 @@ async def get_org_messages(
         query = query.where(WhatsAppMessage.event_type == event_type)
     if queue_id:
         query = query.where(WhatsAppMessage.queue_id == queue_id)
+    elif allowed_queue_ids is not None:
+        if not allowed_queue_ids:
+            return [], 0
+        query = query.where(WhatsAppMessage.queue_id.in_(list(allowed_queue_ids)))
     if session_id:
         query = query.where(WhatsAppMessage.session_id == session_id)
 
@@ -425,6 +435,7 @@ async def get_stats_by_event(
     end_date: Optional[str] = None,
     queue_id: Optional[uuid.UUID] = None,
     session_id: Optional[uuid.UUID] = None,
+    allowed_queue_ids: Optional[set[uuid.UUID]] = None,
 ) -> list[dict]:
     """Return counts grouped by event_type for an organization with filters."""
     query = select(
@@ -441,6 +452,10 @@ async def get_stats_by_event(
         query = query.where(func.date(WhatsAppMessage.created_at) <= end_date)
     if queue_id:
         query = query.where(WhatsAppMessage.queue_id == queue_id)
+    elif allowed_queue_ids is not None:
+        if not allowed_queue_ids:
+            return []
+        query = query.where(WhatsAppMessage.queue_id.in_(list(allowed_queue_ids)))
     if session_id:
         query = query.where(WhatsAppMessage.session_id == session_id)
 

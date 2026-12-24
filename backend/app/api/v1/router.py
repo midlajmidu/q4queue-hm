@@ -36,6 +36,7 @@ from app.api.v1.endpoints import (
     subscriptions,
     appointments,
     public_appointments,
+    hospital,
 )
 
 api_router = APIRouter()
@@ -108,3 +109,6 @@ api_router.include_router(plivo.router, prefix="/plivo", tags=["Plivo"])
 # ── Appointments ───────────────────────────────────────────
 api_router.include_router(appointments.router, prefix="/appointments", tags=["Appointments"])
 api_router.include_router(public_appointments.router, prefix="/public", tags=["Public Appointments"])
+
+# ── Hospital Branch ────────────────────────────────────────
+api_router.include_router(hospital.router, prefix="/hospital", tags=["Hospital"])

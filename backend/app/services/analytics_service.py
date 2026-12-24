@@ -38,6 +38,7 @@ async def get_overview_metrics(
     org_id: uuid.UUID,
     session_id: Optional[uuid.UUID] = None,
     queue_id: Optional[uuid.UUID] = None,
+    allowed_queue_ids: Optional[set[uuid.UUID]] = None,
     search: Optional[str] = None,
     status: Optional[str] = None,
     start_date: Optional[str] = None,
@@ -60,6 +61,20 @@ async def get_overview_metrics(
     
     if queue_id:
         conditions.append(Token.queue_id == queue_id)
+    elif allowed_queue_ids is not None:
+        if not allowed_queue_ids:
+            return {
+                "status_counts": {"total": 0, "served": 0, "cancelled": 0, "waiting": 0, "invited": 0},
+                "timings": {"avg_waiting_time": "00:00:00", "max_waiting_time": "00:00:00", "avg_served_time": "00:00:00", "max_served_time": "00:00:00"},
+                "charts": {"hourly": [], "monthly": []},
+                "daily_timings": [],
+                "staff_performance": [],
+                "recent_activity": [],
+                "total_recent_activity": 0,
+                "longest_waiting_queue": None,
+                "longest_waiting_session": None,
+            }
+        conditions.append(Token.queue_id.in_(list(allowed_queue_ids)))
 
     if search:
         join_queue = True
@@ -430,6 +445,7 @@ async def get_history_details(
     org_id: uuid.UUID,
     session_id: Optional[uuid.UUID] = None,
     queue_id: Optional[uuid.UUID] = None,
+    allowed_queue_ids: Optional[set[uuid.UUID]] = None,
     search: Optional[str] = None,
     status: Optional[str] = None,
     start_date: Optional[str] = None,
@@ -449,6 +465,10 @@ async def get_history_details(
     conditions = [Token.org_id == org_id]
     if queue_id:
         conditions.append(Token.queue_id == queue_id)
+    elif allowed_queue_ids is not None:
+        if not allowed_queue_ids:
+            return {"items": [], "total": 0, "limit": limit, "offset": offset}
+        conditions.append(Token.queue_id.in_(list(allowed_queue_ids)))
     if status:
         conditions.append(Token.status == status)
     
@@ -603,6 +623,7 @@ async def get_analytics_csv_data(
     *,
     org_id: uuid.UUID,
     queue_id: Optional[uuid.UUID] = None,
+    allowed_queue_ids: Optional[set[uuid.UUID]] = None,
     session_id: Optional[uuid.UUID] = None,
     search: Optional[str] = None,
     status: Optional[str] = None,
@@ -632,6 +653,10 @@ async def get_analytics_csv_data(
     conditions = [Token.org_id == org_id]
     if queue_id:
         conditions.append(Token.queue_id == queue_id)
+    elif allowed_queue_ids is not None:
+        if not allowed_queue_ids:
+            return "Token Number,Customer Name,Phone,Status,Created At\n"
+        conditions.append(Token.queue_id.in_(list(allowed_queue_ids)))
     if status:
         conditions.append(Token.status == status)
         

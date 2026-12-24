@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, String, func, JSON, ForeignKey, Float
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base_class import Base
@@ -67,6 +67,7 @@ class Organization(Base):
     appointment_feature_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default='false', nullable=False)
     ai_overview_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default='false', nullable=False)
     dine_3d_view_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default='true', nullable=False)
+    hospital_settings: Mapped[dict] = mapped_column(JSONB, default=dict, server_default='{}', nullable=False)
 
     # ── Relationships ──────────────────────────────────────────────
     parent_organization_id: Mapped[uuid.UUID | None] = mapped_column(
