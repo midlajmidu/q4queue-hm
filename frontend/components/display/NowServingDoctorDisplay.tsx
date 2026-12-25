@@ -17,19 +17,19 @@ const DOCTOR_STATUS_META: Record<string, { label: string; dot: string; textLight
     },
     in_consultation: {
         label: "In Consult",
-        dot: "bg-indigo-500",
-        textLight: "text-indigo-700",
-        textDark: "text-indigo-300",
-        bgLight: "bg-indigo-50 border-indigo-200",
-        bgDark: "bg-indigo-500/15 border-indigo-500/30",
+        dot: "bg-blue-500",
+        textLight: "text-blue-700",
+        textDark: "text-blue-300",
+        bgLight: "bg-blue-50 border-blue-200",
+        bgDark: "bg-blue-500/15 border-blue-500/30",
     },
     in_consult: {
         label: "In Consult",
-        dot: "bg-indigo-500",
-        textLight: "text-indigo-700",
-        textDark: "text-indigo-300",
-        bgLight: "bg-indigo-50 border-indigo-200",
-        bgDark: "bg-indigo-500/15 border-indigo-500/30",
+        dot: "bg-blue-500",
+        textLight: "text-blue-700",
+        textDark: "text-blue-300",
+        bgLight: "bg-blue-50 border-blue-200",
+        bgDark: "bg-blue-500/15 border-blue-500/30",
     },
     on_break: {
         label: "On Break",
@@ -148,10 +148,10 @@ export function NowServingDoctorDisplay({
     return (
         <div
             className={`min-h-screen w-full flex flex-col select-none overflow-x-hidden transition-colors duration-300 ${
-                isDark ? "bg-slate-950 text-slate-100" : "bg-[#f9fafb] text-[#111827]"
+                isDark ? "bg-slate-950 text-slate-100" : "bg-[#f5f6f8] text-[#111827]"
             }`}
         >
-            {/* ── Official Q4Queue Indigo Header ─────────────────────────── */}
+            {/* ── Clean Q4Queue Header (Matches Dining & Gaming Arcade) ───── */}
             <header
                 className={`w-full px-6 sm:px-10 py-4 sm:py-5 border-b flex items-center justify-between gap-4 shrink-0 ${
                     isDark
@@ -160,7 +160,7 @@ export function NowServingDoctorDisplay({
                 }`}
             >
                 <div className="flex items-center gap-4 min-w-0">
-                    <div className="w-1.5 h-12 rounded-full bg-indigo-600 shrink-0" />
+                    <div className="w-1.5 h-11 rounded-full bg-blue-400 shrink-0" />
                     <div className="min-w-0">
                         <div className="flex items-center gap-3 flex-wrap">
                             <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight leading-tight truncate">
@@ -169,8 +169,8 @@ export function NowServingDoctorDisplay({
                             <span
                                 className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
                                     isDark
-                                        ? "bg-indigo-500/15 text-indigo-300 border-indigo-500/30"
-                                        : "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                        ? "bg-blue-500/15 text-blue-300 border-blue-500/30"
+                                        : "bg-[#eff6ff] text-[#2563eb] border-[#dbeafe]"
                                 }`}
                             >
                                 <span className={`w-2 h-2 rounded-full ${liveDot}`} />
@@ -203,7 +203,7 @@ export function NowServingDoctorDisplay({
                                     className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
                                         isDark
                                             ? "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
-                                            : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-indigo-50 hover:text-indigo-600"
+                                            : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-[#eff6ff] hover:text-[#2563eb]"
                                     }`}
                                     aria-label={soundEnabled ? "Mute alerts" : "Enable alerts"}
                                 >
@@ -217,7 +217,7 @@ export function NowServingDoctorDisplay({
                                     className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
                                         isDark
                                             ? "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
-                                            : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-indigo-50 hover:text-indigo-600"
+                                            : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-[#eff6ff] hover:text-[#2563eb]"
                                     }`}
                                     aria-label="Toggle theme"
                                 >
@@ -248,16 +248,22 @@ export function NowServingDoctorDisplay({
                         }`}
                     >
                         <div className="flex items-center justify-between gap-4">
-                            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-indigo-600 text-white text-xs sm:text-sm font-extrabold uppercase tracking-widest">
-                                <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
+                            <div
+                                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs sm:text-sm font-extrabold uppercase tracking-widest ${
+                                    isDark
+                                        ? "bg-blue-500/15 border-blue-400/30 text-blue-300"
+                                        : "bg-[#eff6ff] border-[#bfdbfe] text-[#2563eb]"
+                                }`}
+                            >
+                                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                                 Now Serving
                             </div>
                             {roomNumber && (
                                 <span
-                                    className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold border ${
+                                    className={`px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold border ${
                                         isDark
-                                            ? "bg-slate-800 border-slate-700 text-slate-200"
-                                            : "bg-indigo-50 border-indigo-200 text-indigo-700"
+                                            ? "bg-white/[0.06] border-white/10 text-slate-200"
+                                            : "bg-slate-100 border-slate-200 text-slate-600"
                                     }`}
                                 >
                                     Room {roomNumber}
@@ -268,8 +274,8 @@ export function NowServingDoctorDisplay({
                         {servingTokens.length === 0 ? (
                             <div className="flex-1 flex flex-col items-center justify-center text-center py-12">
                                 <div
-                                    className={`w-20 h-20 rounded-2xl flex items-center justify-center mb-5 ${
-                                        isDark ? "bg-indigo-500/15 text-indigo-300" : "bg-indigo-50 text-indigo-600"
+                                    className={`w-20 h-20 rounded-2xl border flex items-center justify-center mb-5 ${
+                                        isDark ? "bg-blue-500/10 border-blue-500/20 text-blue-300" : "bg-[#eff6ff] border-[#dbeafe] text-[#3b82f6]"
                                     }`}
                                 >
                                     <UserRound className="w-10 h-10" />
@@ -277,7 +283,7 @@ export function NowServingDoctorDisplay({
                                 <p className="text-2xl sm:text-4xl font-extrabold tracking-tight">
                                     Ready for Next Patient
                                 </p>
-                                <p className={`text-sm sm:text-lg mt-2 ${isDark ? "text-slate-400" : "text-[#6b7280]"}`}>
+                                <p className={`text-sm sm:text-lg mt-2 ${isDark ? "text-slate-400" : "text-[#64748b]"}`}>
                                     Called patients will appear here automatically.
                                 </p>
                             </div>
@@ -286,7 +292,7 @@ export function NowServingDoctorDisplay({
                                 <div className="min-w-0 flex-1 text-center md:text-left">
                                     <div
                                         className={`text-xs font-bold uppercase tracking-[0.18em] mb-2 ${
-                                            isDark ? "text-indigo-300" : "text-indigo-600"
+                                            isDark ? "text-blue-300" : "text-[#64748b]"
                                         }`}
                                     >
                                         {showPatientName && servingTokens[0].customer_name
@@ -300,9 +306,9 @@ export function NowServingDoctorDisplay({
                                     </div>
                                     {showMrNo && servingTokens[0].mr_number_display && (
                                         <div
-                                            className={`mt-4 inline-flex items-center gap-2 px-4 py-1.5 rounded-xl font-mono text-sm sm:text-lg font-bold border ${
+                                            className={`mt-4 inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-mono text-sm sm:text-lg font-bold border ${
                                                 isDark
-                                                    ? "bg-slate-800 border-slate-700 text-slate-200"
+                                                    ? "bg-white/[0.06] border-white/10 text-slate-200"
                                                     : "bg-slate-50 border-slate-200 text-slate-700"
                                             }`}
                                         >
@@ -314,8 +320,18 @@ export function NowServingDoctorDisplay({
                                     )}
                                 </div>
 
-                                <div className="shrink-0 bg-indigo-600 text-white rounded-3xl px-10 py-8 sm:px-12 sm:py-10 flex flex-col items-center justify-center shadow-lg min-w-[200px] sm:min-w-[260px]">
-                                    <span className="text-xs font-bold uppercase tracking-[0.2em] text-indigo-100 mb-1">
+                                <div
+                                    className={`shrink-0 rounded-3xl px-10 py-8 sm:px-12 sm:py-10 flex flex-col items-center justify-center border-2 min-w-[200px] sm:min-w-[260px] ${
+                                        isDark
+                                            ? "bg-blue-500/15 border-blue-400/30 text-blue-200"
+                                            : "bg-[#eff6ff] border-[#bfdbfe] text-[#2563eb]"
+                                    }`}
+                                >
+                                    <span
+                                        className={`text-xs font-bold uppercase tracking-[0.2em] mb-1.5 ${
+                                            isDark ? "text-blue-300/80" : "text-[#60a5fa]"
+                                        }`}
+                                    >
                                         Token
                                     </span>
                                     <span className="text-6xl sm:text-8xl font-black tabular-nums leading-none tracking-tight">
@@ -331,8 +347,8 @@ export function NowServingDoctorDisplay({
                                         key={`${prefix}-${item.token_number}`}
                                         className={`rounded-2xl border p-5 flex items-center justify-between gap-4 ${
                                             isDark
-                                                ? "bg-slate-800/70 border-slate-700"
-                                                : "bg-indigo-50/50 border-indigo-100"
+                                                ? "bg-white/[0.04] border-white/10"
+                                                : "bg-slate-50/70 border-slate-200"
                                         }`}
                                     >
                                         <div className="min-w-0">
@@ -347,7 +363,13 @@ export function NowServingDoctorDisplay({
                                                 </div>
                                             )}
                                         </div>
-                                        <div className="bg-indigo-600 text-white rounded-2xl px-5 py-3 text-2xl sm:text-3xl font-black tabular-nums shrink-0">
+                                        <div
+                                            className={`rounded-full border px-5 py-2.5 text-2xl sm:text-3xl font-extrabold tabular-nums shrink-0 ${
+                                                isDark
+                                                    ? "bg-blue-500/15 border-blue-400/30 text-blue-200"
+                                                    : "bg-[#eff6ff] border-[#bfdbfe] text-[#2563eb]"
+                                            }`}
+                                        >
                                             {prefix}
                                             {item.token_number}
                                         </div>
@@ -360,11 +382,11 @@ export function NowServingDoctorDisplay({
                             <div
                                 className={`rounded-2xl px-4 py-3 border flex items-center gap-3 text-sm font-semibold ${
                                     isDark
-                                        ? "bg-indigo-500/10 border-indigo-500/25 text-indigo-200"
-                                        : "bg-indigo-50 border-indigo-200 text-indigo-900"
+                                        ? "bg-blue-500/10 border-blue-500/25 text-blue-200"
+                                        : "bg-[#eff6ff] border-[#dbeafe] text-[#1e3a8a]"
                                 }`}
                             >
-                                <span className="px-2 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-extrabold uppercase tracking-wider shrink-0">
+                                <span className="px-2.5 py-0.5 rounded-md bg-blue-500 text-white text-[10px] font-extrabold uppercase tracking-wider shrink-0">
                                     Notice
                                 </span>
                                 <span className="truncate">{announcement}</span>
@@ -384,20 +406,20 @@ export function NowServingDoctorDisplay({
                     >
                         <div className="flex items-center gap-3">
                             <div
-                                className={`w-11 h-11 rounded-2xl flex items-center justify-center ${
-                                    isDark ? "bg-indigo-500/15 text-indigo-300" : "bg-indigo-50 text-indigo-600"
+                                className={`w-11 h-11 rounded-2xl border flex items-center justify-center ${
+                                    isDark ? "bg-blue-500/10 border-blue-500/20 text-blue-300" : "bg-[#eff6ff] border-[#dbeafe] text-[#3b82f6]"
                                 }`}
                             >
                                 <Users className="w-5 h-5" />
                             </div>
                             <div>
-                                <div className={`text-xs font-bold uppercase tracking-wider ${isDark ? "text-slate-400" : "text-[#6b7280]"}`}>
+                                <div className={`text-xs font-bold uppercase tracking-wider ${isDark ? "text-slate-400" : "text-[#64748b]"}`}>
                                     Waiting
                                 </div>
                                 <div className="text-xs text-slate-400">Patients in queue</div>
                             </div>
                         </div>
-                        <div className="text-4xl sm:text-5xl font-black text-indigo-600 dark:text-indigo-400 tabular-nums leading-none">
+                        <div className={`text-4xl sm:text-5xl font-black tabular-nums leading-none ${isDark ? "text-blue-300" : "text-[#2563eb]"}`}>
                             {waitingCount}
                         </div>
                     </div>
@@ -410,11 +432,11 @@ export function NowServingDoctorDisplay({
                         }`}
                     >
                         <div className="flex items-center justify-between mb-3 px-1">
-                            <h2 className={`text-xs font-extrabold uppercase tracking-[0.14em] ${isDark ? "text-slate-400" : "text-[#6b7280]"}`}>
+                            <h2 className={`text-xs font-extrabold uppercase tracking-[0.14em] ${isDark ? "text-slate-400" : "text-[#64748b]"}`}>
                                 Next Waiting
                             </h2>
                             {overflowCount > 0 && (
-                                <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
+                                <span className={`text-[11px] font-bold ${isDark ? "text-blue-300" : "text-[#2563eb]"}`}>
                                     +{overflowCount} more
                                 </span>
                             )}
@@ -432,21 +454,23 @@ export function NowServingDoctorDisplay({
                                         className={`rounded-2xl border px-4 py-3 flex items-center justify-between gap-3 ${
                                             idx === 0
                                                 ? isDark
-                                                    ? "bg-indigo-500/15 border-indigo-500/35"
-                                                    : "bg-indigo-50 border-indigo-200"
+                                                    ? "bg-blue-500/15 border-blue-400/30"
+                                                    : "bg-[#eff6ff] border-[#bfdbfe]"
                                                 : isDark
-                                                ? "bg-slate-800/50 border-slate-800"
+                                                ? "bg-white/[0.04] border-white/10"
                                                 : "bg-slate-50 border-slate-100"
                                         }`}
                                     >
                                         <div className="flex items-center gap-3 min-w-0">
                                             <span
-                                                className={`px-3 py-1 rounded-xl text-base sm:text-lg font-black tabular-nums shrink-0 ${
+                                                className={`px-3 py-1 rounded-full text-base sm:text-lg font-extrabold tabular-nums shrink-0 border ${
                                                     idx === 0
-                                                        ? "bg-indigo-600 text-white"
+                                                        ? isDark
+                                                            ? "bg-blue-500/20 border-blue-400/40 text-blue-200"
+                                                            : "bg-white border-[#93c5fd] text-[#2563eb]"
                                                         : isDark
-                                                        ? "bg-slate-700 text-slate-100"
-                                                        : "bg-white border border-slate-200 text-indigo-700"
+                                                        ? "bg-slate-800 border-slate-700 text-slate-200"
+                                                        : "bg-white border-slate-200 text-slate-700"
                                                 }`}
                                             >
                                                 {prefix}
@@ -463,7 +487,7 @@ export function NowServingDoctorDisplay({
                                             </span>
                                         </div>
                                         {idx === 0 && (
-                                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-600 dark:text-indigo-300 shrink-0">
+                                            <span className={`text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${isDark ? "text-blue-300" : "text-[#2563eb]"}`}>
                                                 Next
                                             </span>
                                         )}

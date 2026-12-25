@@ -79,7 +79,7 @@ export default function LoginPage() {
                 targetPath = "/super-admin";
             } else if (user.role === "organization_admin") {
                 targetPath = "/organization-admin";
-            } else if (user.role === "admin" || user.role === "branch_admin" || user.role === "staff") {
+            } else if (user.role === "admin" || user.role === "branch_admin" || user.role === "head_staff" || user.role === "staff") {
                 targetPath = `/${user.org_slug}/dashboard`;
             }
 
