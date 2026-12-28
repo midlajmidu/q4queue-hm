@@ -262,12 +262,13 @@ async def _report_executive_summary(job: ExportJob, db: AsyncSession, file_path:
     res = await db.execute(stmt)
     branch_metrics = res.fetchall()
     
+    from app.core.constants import BRANCH_MEMBER_ROLES
     # Query 2: Staff counts
     staff_stmt = select(
         User.org_id,
         func.count(User.id).label("total"),
         func.count(User.id).filter(User.is_active.is_(True)).label("active")
-    ).where(User.org_id.in_(org_ids), User.role.in_(["admin", "head_staff", "staff"])).group_by(User.org_id)
+    ).where(User.org_id.in_(org_ids), User.role.in_(BRANCH_MEMBER_ROLES)).group_by(User.org_id)
     staff_res = await db.execute(staff_stmt)
     staff_counts = {row.org_id: {"total": row.total, "active": row.active} for row in staff_res.fetchall()}
     
@@ -419,12 +420,13 @@ async def _report_branch_performance(job: ExportJob, db: AsyncSession, file_path
     s_res = await db.execute(s_stmt)
     s_counts = {row.org_id: row.count for row in s_res.fetchall()}
     
+    from app.core.constants import BRANCH_MEMBER_ROLES
     # Staff
     staff_stmt = select(
         User.org_id,
         func.count(User.id).label("total"),
         func.count(User.id).filter(User.is_active.is_(True)).label("active")
-    ).where(User.org_id.in_(org_ids), User.role.in_(["admin", "head_staff", "staff"])).group_by(User.org_id)
+    ).where(User.org_id.in_(org_ids), User.role.in_(BRANCH_MEMBER_ROLES)).group_by(User.org_id)
     staff_res = await db.execute(staff_stmt)
     staff_counts = {row.org_id: {"total": row.total, "active": row.active} for row in staff_res.fetchall()}
     
@@ -524,7 +526,8 @@ async def _report_staff_performance(job: ExportJob, db: AsyncSession, file_path:
         end_dt = datetime.combine(end_date, datetime.max.time()).replace(tzinfo=tz)
         stmt = stmt.where(or_(Token.created_at <= end_dt, Token.id == None))
 
-    stmt = stmt.where(User.org_id.in_(org_ids), User.role.in_(["admin", "head_staff", "staff"]))
+    from app.core.constants import BRANCH_MEMBER_ROLES
+    stmt = stmt.where(User.org_id.in_(org_ids), User.role.in_(BRANCH_MEMBER_ROLES))
     stmt = stmt.group_by(User.id)
     
     res = await db.execute(stmt)

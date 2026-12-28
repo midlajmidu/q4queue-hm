@@ -8,6 +8,7 @@ import { Logo } from "@/components/ui/Logo";
 import ConfirmModal from "@/components/ConfirmModal";
 import { useNotifications } from "@/context/NotificationContext";
 import { useBranch } from "@/context/BranchContext";
+import { isBranchManager, getRoleBadgeLabel } from "@/lib/roles";
 import { api } from "@/lib/api";
 
 interface SidebarProps {
@@ -33,7 +34,7 @@ function Tip({ label, show, children }: { label: string; show: boolean; children
 
 export default function UserSidebar({ isOpen, onClose, collapsed = false, onToggleCollapse }: SidebarProps) {
     const { user, logout, impersonatorUser, isImpersonating } = useAuth();
-    const { hasAppointmentFeature } = useBranch();
+    const { hasAppointmentFeature, isHospital } = useBranch();
     const displayUser = isImpersonating && impersonatorUser ? impersonatorUser : user;
     const pathname = usePathname();
     const params = useParams();
@@ -50,7 +51,7 @@ export default function UserSidebar({ isOpen, onClose, collapsed = false, onTogg
             dashBase = `/super-admin/${superAdminMatch[1]}/${orgSlug}/dashboard`;
         }
     }
-    const isAdmin = user?.role === "admin" || user?.role === "branch_admin" || user?.role === "head_staff";
+    const isAdmin = isBranchManager(user?.role);
     const isGlobalOrOrgAdmin = user?.role === "super_admin" || user?.role === "organization_admin" || isImpersonating;
     const isOrgAdminUser = user?.role === "organization_admin";
     const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
@@ -153,7 +154,7 @@ export default function UserSidebar({ isOpen, onClose, collapsed = false, onTogg
                 {sectionLabel("Management")}
                 {(isAdmin || isGlobalOrOrgAdmin) && (
                     <>
-                        <NavLink href={`${dashBase}/staff`} label="Staff" icon={
+                        <NavLink href={`${dashBase}/staff`} label={isHospital ? "Staff & Doctors" : "Staff"} icon={
                             <svg className={iconCls} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
                         } />
                         <NavLink href={`${dashBase}/trash`} label="Trash" icon={
@@ -297,7 +298,7 @@ export default function UserSidebar({ isOpen, onClose, collapsed = false, onTogg
                                                 {displayUser?.email || "User Account"}
                                             </span>
                                             <span className={`text-[10px] font-medium truncate mt-[2px] text-gray-500 dark:text-gray-400`}>
-                                                {formatRole(displayUser?.role)}{displayUser?.org_name ? <><span className="mx-1.5 opacity-30">|</span>{displayUser.org_name}</> : ""}
+                                                {getRoleBadgeLabel(displayUser?.role, isHospital)}{displayUser?.org_name ? <><span className="mx-1.5 opacity-30">|</span>{displayUser.org_name}</> : ""}
                                             </span>
                                         </div>
                                     )}

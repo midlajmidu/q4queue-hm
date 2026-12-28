@@ -14,7 +14,7 @@ import { useParams } from "next/navigation";
 import { EntitlementLimitNotice } from "@/components/EntitlementLimitNotice";
 import { ContactSalesModal } from "@/components/ContactSalesModal";
 import { DepartmentDoctorSelect } from "@/components/hospital/DepartmentDoctorSelect";
-import { canManageHeadStaff, isBranchManager, getRoleBadgeLabel } from "@/lib/roles";
+import { canManageHeadStaff, isBranchManager, isHeadStaff, isRestrictedStaff, getRoleBadgeLabel } from "@/lib/roles";
 
 const PAGE_SIZE = 20;
 const DEBOUNCE_MS = 350;
@@ -119,9 +119,9 @@ function StatusBadge({ active }: { active: boolean; presence?: PresenceState }) 
   );
 }
 
-function RoleBadge({ role }: { role: string }) {
+function RoleBadge({ role, isHospital = false }: { role: string; isHospital?: boolean }) {
   const isAdmin = role === "admin" || role === "branch_admin";
-  const isHead = role === "head_staff";
+  const isHead = isHeadStaff(role);
   return (
     <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
       isAdmin
@@ -130,7 +130,7 @@ function RoleBadge({ role }: { role: string }) {
         ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900/40"
         : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700"
     }`}>
-      {getRoleBadgeLabel(role)}
+      {getRoleBadgeLabel(role, isHospital)}
     </span>
   );
 }
@@ -182,11 +182,13 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
 }) {
   const isEdit = mode === "edit";
   const allowHeadStaffChoice = canManageHeadStaff(callerRole);
+  const tier2Role: "hospital_staff" | "head_staff" = isHospital ? "hospital_staff" : "head_staff";
+  const tier3Role: "doctor" | "staff" = isHospital ? "doctor" : "staff";
   const [firstName, setFirstName] = useState(member?.first_name ?? "");
   const [lastName, setLastName] = useState(member?.last_name ?? "");
   const [email, setEmail] = useState(member?.email ?? "");
-  const [selectedRole, setSelectedRole] = useState<"staff" | "head_staff">(
-    member?.role === "head_staff" ? "head_staff" : "staff"
+  const [selectedRole, setSelectedRole] = useState<"staff" | "head_staff" | "doctor" | "hospital_staff">(
+    member ? (isHeadStaff(member.role) ? tier2Role : tier3Role) : tier3Role
   );
   const [isActive, setIsActive] = useState(member?.is_active ?? true);
   const [assignedQueueIds, setAssignedQueueIds] = useState<string[]>(member?.assigned_queue_ids ?? []);
@@ -233,17 +235,17 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
         if (email !== member.email) update.email = email;
         if (isActive !== member.is_active) update.is_active = isActive;
         if (newPassword) update.new_password = newPassword;
-        if (isHospital && selectedRole === "staff") update.assigned_queue_ids = assignedQueueIds;
+        if (isHospital && isRestrictedStaff(selectedRole)) update.assigned_queue_ids = assignedQueueIds;
         result = await api.updateStaff(member.id, update);
       } else {
-        const effectiveRole: "staff" | "head_staff" = allowHeadStaffChoice ? selectedRole : "staff";
+        const effectiveRole: "staff" | "head_staff" | "doctor" | "hospital_staff" = allowHeadStaffChoice ? selectedRole : tier3Role;
         result = await api.createStaff({
           email,
           first_name: firstName,
           last_name: lastName,
           password,
           role: effectiveRole,
-          ...(isHospital && effectiveRole === "staff" ? { assigned_queue_ids: assignedQueueIds } : {}),
+          ...(isHospital && isRestrictedStaff(effectiveRole) ? { assigned_queue_ids: assignedQueueIds } : {}),
         });
       }
       onSaved(result);
@@ -264,8 +266,20 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-5 border-b border-slate-100 dark:border-white/10 bg-slate-50/50 dark:bg-slate-900/50">
           <div>
-            <h2 className="text-[16px] font-bold text-slate-900 dark:text-white tracking-tight">{isEdit ? "Edit staff member" : "Add staff member"}</h2>
-            <p className="text-[13px] text-slate-400 dark:text-slate-400 mt-0.5">{isEdit ? `Editing ${member?.email}` : "Create a new team account"}</p>
+            <h2 className="text-[16px] font-bold text-slate-900 dark:text-white tracking-tight">
+              {isEdit
+                ? isHospital
+                  ? `Edit ${isHeadStaff(member?.role) ? "staff" : "doctor"}`
+                  : "Edit staff member"
+                : isHospital
+                ? allowHeadStaffChoice
+                  ? "Add team member"
+                  : "Add doctor"
+                : "Add staff member"}
+            </h2>
+            <p className="text-[13px] text-slate-400 dark:text-slate-400 mt-0.5">
+              {isEdit ? `Editing ${member?.email}` : isHospital ? "Create a new Staff or Doctor account" : "Create a new team account"}
+            </p>
           </div>
           <button onClick={onClose} className="w-8 h-8 rounded-lg border border-slate-200 dark:border-white/10 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
             <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
@@ -366,7 +380,7 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
             </div>
           )}
 
-          {/* Role Selection (create: visible only to admin/org_admin/super_admin, hidden for head_staff) */}
+          {/* Role Selection (create: visible only to admin/org_admin/super_admin, hidden for tier-2 managers) */}
           {!isEdit && allowHeadStaffChoice && (
             <div>
               <label className={labelCls}>Role <span className="text-rose-500">*</span></label>
@@ -374,18 +388,20 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
                 value={selectedRole}
                 disabled={isSaving}
                 onChange={(e) => {
-                  const next = e.target.value as "staff" | "head_staff";
+                  const next = e.target.value as "staff" | "head_staff" | "doctor" | "hospital_staff";
                   setSelectedRole(next);
-                  if (next === "head_staff") setAssignedQueueIds([]);
+                  if (isHeadStaff(next)) setAssignedQueueIds([]);
                 }}
                 className={inputCls}
               >
-                <option value="staff">Staff</option>
-                <option value="head_staff">Head Staff</option>
+                <option value={tier3Role}>{isHospital ? "Doctor" : "Staff"}</option>
+                <option value={tier2Role}>{isHospital ? "Staff" : "Head Staff"}</option>
               </select>
-              {selectedRole === "head_staff" && (
+              {isHeadStaff(selectedRole) && (
                 <p className="text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/50 rounded-lg px-3 py-2 mt-2">
-                  Head Staff has full branch access across all queues, displays, and settings, except creating or managing other Head Staff accounts.
+                  {isHospital
+                    ? "Staff has full branch access across all queues, displays, and settings, except creating or managing other Staff accounts."
+                    : "Head Staff has full branch access across all queues, displays, and settings, except creating or managing other Head Staff accounts."}
                 </p>
               )}
             </div>
@@ -395,17 +411,17 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
           {isEdit && (
             <div className="flex items-center justify-between bg-slate-50/70 dark:bg-slate-800/50 border border-slate-100 dark:border-white/10 rounded-xl px-3.5 py-2.5">
               <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">Role</span>
-              <RoleBadge role={selectedRole} />
+              <RoleBadge role={selectedRole} isHospital={isHospital} />
             </div>
           )}
 
-          {/* Hospital Assigned Queue(s) — Cascading Department -> Doctor (only for normal staff) */}
-          {isHospital && selectedRole === "staff" && (
+          {/* Hospital Assigned Queue(s) — Cascading Department -> Doctor (only for doctor accounts) */}
+          {isHospital && isRestrictedStaff(selectedRole) && (
             <div className="pt-1">
-              <label className={labelCls}>Assigned Doctor (Department → Doctor)</label>
+              <label className={labelCls}>Doctor Queue (Department → Doctor)</label>
               {hospitalQueues.length === 0 ? (
                 <p className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-white/10 rounded-xl px-3 py-2.5">
-                  No queues created yet. Create doctor queues first, then assign staff here.
+                  No queues created yet. Create doctor queues first, then assign doctors here.
                 </p>
               ) : (
                 <div className="p-3.5 rounded-xl bg-slate-50/60 dark:bg-slate-800/40 border border-slate-200 dark:border-white/10">
@@ -430,7 +446,7 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
                 </div>
               )}
               <p className="text-[11px] text-slate-500 mt-1.5">
-                Hospital staff can only manage and view analytics/displays for their assigned doctor queue(s).
+                Doctor accounts can only manage and view analytics/displays for their assigned doctor queue(s).
               </p>
             </div>
           )}
@@ -439,7 +455,15 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
           <div className="flex gap-2.5 pt-2">
             <button type="button" onClick={onClose} disabled={isSaving} className="flex-1 h-10 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 text-[13.5px] font-semibold transition-colors">Cancel</button>
             <button type="submit" disabled={isSaving} className="flex-[1.5] h-10 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[13.5px] font-semibold transition-colors shadow-sm disabled:opacity-50">
-              {isSaving ? "Saving…" : isEdit ? "Save changes" : "Create staff"}
+              {isSaving
+                ? "Saving…"
+                : isEdit
+                ? "Save changes"
+                : isHospital
+                ? isHeadStaff(allowHeadStaffChoice ? selectedRole : tier3Role)
+                  ? "Create staff"
+                  : "Create doctor"
+                : "Create staff"}
             </button>
           </div>
         </form>
@@ -752,10 +776,10 @@ export default function StaffPage() {
         <StandardPageHeader
           breadcrumbs={[
             { label: "Organization", href: dashBase },
-            { label: "Staff" }
+            { label: isHospital ? "Staff & Doctors" : "Staff" }
           ]}
-          title="Staff Management"
-          subtitle="Add and manage team members who can access the dashboard."
+          title={isHospital ? "Staff & Doctors" : "Staff Management"}
+          subtitle={isHospital ? "Add and manage Staff and Doctor accounts for your hospital branch." : "Add and manage team members who can access the dashboard."}
           action={
             canEdit ? (
               <button
@@ -784,7 +808,7 @@ export default function StaffPage() {
 
         {/* ── Stat Cards ── */}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 20 }}>
-          <StatCard label="Total staff" value={total} />
+          <StatCard label={isHospital ? "Total members" : "Total staff"} value={total} />
           <StatCard label="Active" value={activeCount} color="#059669" />
           <StatCard label="Inactive" value={inactiveCount} color="#94a3b8" />
         </div>
@@ -846,7 +870,7 @@ export default function StaffPage() {
                 <tr>
                   <th style={thStyle}>Member</th>
                   <th style={thStyle}>Role</th>
-                  {isHospital && <th style={thStyle}>Assigned Queue(s)</th>}
+                  {isHospital && <th style={thStyle}>Assigned Doctor Queue(s)</th>}
                   <th style={thStyle}>Status</th>
                   <th style={thStyle}>Joined</th>
                   {canEdit && <th style={{ ...thStyle, textAlign: "right" }}>Actions</th>}
@@ -904,11 +928,11 @@ export default function StaffPage() {
                         </td>
 
                         {/* Role */}
-                        <td style={tdStyle}><RoleBadge role={m.role} /></td>
+                        <td style={tdStyle}><RoleBadge role={m.role} isHospital={isHospital} /></td>
 
                         {isHospital && (
                           <td style={tdStyle}>
-                            {m.role === "admin" || m.role === "head_staff" ? (
+                            {isBranchManager(m.role) ? (
                               <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">All Queues</span>
                             ) : (m.assigned_queue_ids && m.assigned_queue_ids.length > 0) ? (
                               <div className="flex flex-wrap gap-1 max-w-[260px]">
@@ -943,7 +967,7 @@ export default function StaffPage() {
                         {/* Actions */}
                         {canEdit && (
                           <td style={{ ...tdStyle, textAlign: "right" }}>
-                            {m.role === "head_staff" && !canManageHeadStaff(user?.role) ? (
+                            {isHeadStaff(m.role) && !canManageHeadStaff(user?.role) ? (
                               <span className="text-[11px] font-medium text-slate-400 pr-2">Admin only</span>
                             ) : (
                             <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 6 }}>

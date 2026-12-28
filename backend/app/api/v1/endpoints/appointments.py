@@ -659,11 +659,16 @@ async def delete_appointment(
     current_user: User = Depends(require_branch_admin()),
     db: AsyncSession = Depends(get_db),
 ):
-    """Permanently delete an appointment record (admin and head_staff only; normal staff blocked)."""
-    if current_user.role == "staff":
+    """Permanently delete an appointment record (branch managers only; restricted staff/doctors blocked)."""
+    if current_user.role in ("staff", "doctor"):
+        detail = (
+            "Doctors cannot delete appointments."
+            if current_user.role == "doctor"
+            else "Staff members cannot delete appointments."
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Staff members cannot delete appointments.",
+            detail=detail,
         )
     res = await db.execute(
         select(Appointment).where(

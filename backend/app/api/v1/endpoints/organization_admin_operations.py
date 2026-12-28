@@ -118,6 +118,7 @@ async def global_search(
         .where((User.first_name.ilike(search_term)) | (User.last_name.ilike(search_term)) | (User.email.ilike(search_term)))
         .limit(20)
     )
+    from app.core.constants import BRANCH_MEMBER_ROLES
     for u in users_res.scalars().all():
         b_name, b_slug = org_map.get(u.org_id, ("Unknown", ""))
         role_display = u.role.replace("_", " ").title()
@@ -127,7 +128,7 @@ async def global_search(
             title=f"{u.first_name} {u.last_name}",
             subtitle=f"{role_display} | {u.email}",
             branch_name=b_name,
-            url=f"/organization-admin/monitoring/staff" if u.role in ["staff", "admin", "branch_admin"] else "#"
+            url=f"/organization-admin/monitoring/staff" if u.role in BRANCH_MEMBER_ROLES else "#"
         ))
         
     return results[:50]
@@ -360,8 +361,9 @@ async def get_branch_summary(
     from app.core.tz_helpers import get_org_timezone
     tz_name = await get_org_timezone(db, branch_id)
     
-    # Staff counts
-    staff_res = await db.execute(select(func.count(User.id)).where(User.org_id == branch_id, User.role == "staff"))
+    # Staff counts (all non-admin branch staff/doctors/managers)
+    from app.core.constants import BRANCH_STAFF_ROLES
+    staff_res = await db.execute(select(func.count(User.id)).where(User.org_id == branch_id, User.role.in_(BRANCH_STAFF_ROLES)))
     total_staff = staff_res.scalar() or 0
     online_staff = total_staff if total_staff > 0 else 0
     
@@ -616,7 +618,9 @@ async def get_branch_staff(
     from datetime import datetime, timezone
     today = datetime.now(timezone.utc).date()
     
-    staff_res = await db.execute(select(User).where(User.org_id == branch_id, User.role == "staff").order_by(User.first_name))
+    from app.core.constants import BRANCH_STAFF_ROLES, format_role_label
+    branch_type = await db.scalar(select(Organization.branch_type).where(Organization.id == branch_id))
+    staff_res = await db.execute(select(User).where(User.org_id == branch_id, User.role.in_(BRANCH_STAFF_ROLES)).order_by(User.first_name))
     staff = staff_res.scalars().all()
     
     results = []
@@ -627,7 +631,7 @@ async def get_branch_staff(
         results.append(StaffOverviewItem(
             user_id=u.id,
             name=f"{u.first_name or ''} {u.last_name or ''}".strip() or u.email,
-            role="Staff",
+            role=format_role_label(u.role, is_hospital=(branch_type == "hospital")),
             status="Online",
             last_login=u.created_at.isoformat(), # Ideally we'd have a last_login field
             sessions_managed=1,
@@ -644,11 +648,12 @@ async def get_branch_admins(
 ):
     await _verify_branch_access(branch_id, db, current_user)
     
+    from app.core.constants import BRANCH_MEMBER_ROLES
     admins_res = await db.execute(
         select(User)
         .where(
             User.org_id == branch_id,
-            User.role.in_(["admin", "branch_admin", "staff"])
+            User.role.in_(BRANCH_MEMBER_ROLES)
         )
         .order_by(User.role, User.first_name)
     )
@@ -840,7 +845,8 @@ async def get_branch_alerts(
     tot_wait_res = await db.execute(select(func.count(Token.id)).where(Token.org_id == branch_id, Token.status == TokenStatus.waiting, tz_date_clause(Token.created_at, tz_name) == today))
     tot_waiting = tot_wait_res.scalar() or 0
     if tot_waiting > 0:
-        staff_res = await db.execute(select(func.count(User.id)).where(User.org_id == branch_id, User.role == "staff", User.is_active == True))
+        from app.core.constants import BRANCH_STAFF_ROLES
+        staff_res = await db.execute(select(func.count(User.id)).where(User.org_id == branch_id, User.role.in_(BRANCH_STAFF_ROLES), User.is_active == True))
         active_staff = staff_res.scalar() or 0
         if active_staff == 0:
             alerts.append(BranchAlert(id=uuid.uuid4(), issue=f"Staff Shortage: {tot_waiting} customers waiting with 0 active staff online", severity="High", timestamp=datetime.now(timezone.utc).isoformat()))

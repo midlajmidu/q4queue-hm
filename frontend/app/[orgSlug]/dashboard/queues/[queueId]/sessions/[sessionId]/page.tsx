@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { useQueueSocket } from "@/hooks/useQueueSocket";
 import { getToken, getCurrentUser } from "@/lib/auth";
 import { useAuth } from "@/hooks/useAuth";
+import { isRestrictedStaff } from "@/lib/roles";
 import { useDashBase } from "@/hooks/useDashBase";
 import { useToast } from "@/components/Toast";
 import ConnectionBadge from "@/components/ConnectionBadge";
@@ -433,7 +434,7 @@ export default function QueueDetailPage({ params }: PageProps) {
     const user = getCurrentUser();
     const { isReadOnly } = useAuth();
     const dashBase = useDashBase();
-    const isStaff = user?.role === "staff";
+    const isStaff = isRestrictedStaff(user?.role);
     const isGlobalOrOrgAdmin = user?.role === "super_admin" || user?.role === "organization_admin";
     const canManageQueue = !isGlobalOrOrgAdmin && !isReadOnly;
     const canConfigureQueue = canManageQueue && !isStaff;

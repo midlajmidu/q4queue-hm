@@ -126,12 +126,13 @@ async def get_dashboard_metrics(
 
     total_branches = len(global_branches)
     active_branches = sum(1 for b in global_branches if b.is_active)
+    from app.core.constants import BRANCH_ADMIN_ROLES, BRANCH_STAFF_ROLES
     global_kpis = GlobalKPIs(
         total_branches=total_branches,
         active_branches=active_branches,
         inactive_branches=total_branches - active_branches,
-        total_staff=sum(1 for s in global_staff if s.role in ("staff", "head_staff")),
-        total_branch_admins=sum(1 for s in global_staff if s.role == "admin" or s.role == "branch_admin"),
+        total_staff=sum(1 for s in global_staff if s.role in BRANCH_STAFF_ROLES),
+        total_branch_admins=sum(1 for s in global_staff if s.role in BRANCH_ADMIN_ROLES),
         total_customers_waiting=waiting_today,
         total_customers_served_today=served_today,
         org_health_score=100 if active_branches > 0 else 0, # Simplified health
@@ -255,7 +256,7 @@ async def get_dashboard_metrics(
         
         # Count total active staff members assigned to this branch to act as our capacity denominator (counters)
         b_staff = await db.execute(
-            select(func.count(User.id)).where(User.org_id == org_id, User.role.in_(["staff", "head_staff"]), User.is_active == True)
+            select(func.count(User.id)).where(User.org_id == org_id, User.role.in_(BRANCH_STAFF_ROLES), User.is_active == True)
         )
         staff_count = b_staff.scalar() or 0
         if staff_count == 0:
@@ -832,7 +833,7 @@ async def monitor_staff(
     for u, org in res.all():
         is_online = u.last_active_at and u.last_active_at >= datetime.now(timezone.utc) - timedelta(minutes=2)
         items.append(StaffMonitorItem(
-            id=u.id, branch=org.name, branch_slug=org.slug,
+            id=u.id, branch=org.name, branch_slug=org.slug, branch_type=org.branch_type,
             name=f"{u.first_name or ''} {u.last_name or ''}".strip() or "Staff",
             email=u.email,
             role=u.role, status="Online" if is_online else "Offline", 

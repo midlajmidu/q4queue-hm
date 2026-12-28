@@ -5,6 +5,7 @@ import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
 import type { QueueResponse, SessionResponse } from "@/types/api";
 import { useAuth } from "@/hooks/useAuth";
+import { isRestrictedStaff } from "@/lib/roles";
 import { useDashBase } from "@/hooks/useDashBase";
 import QueueCard from "@/components/QueueCard";
 import { Calendar, Plus, ChevronLeft, ChevronRight, ChevronDown, Check, Clock, CalendarDays, CalendarOff, CheckCircle2, AlertCircle, Utensils, Coffee, Users, Trash2, PlusCircle, X, Building2, Layers, ArrowRightLeft, Search, UserCheck, Tv, QrCode, Tablet, Stethoscope, Mail } from "lucide-react";
@@ -91,7 +92,7 @@ export default function QueuesPage({ params }: PageProps) {
     const router = useRouter();
     const searchParams = useSearchParams();
     const dashBase = useDashBase();
-    const isStaff = user?.role === "staff";
+    const isStaff = isRestrictedStaff(user?.role);
     const isGlobalOrOrgAdmin = user?.role === "super_admin" || user?.role === "organization_admin";
     const tz = useBranchTimezone();
 

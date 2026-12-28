@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
+import { isBranchMember } from "@/lib/roles";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowRight, Eye, EyeOff, Mail, Lock, KeyRound, ArrowLeft } from "lucide-react";
@@ -79,7 +80,7 @@ export default function LoginPage() {
                 targetPath = "/super-admin";
             } else if (user.role === "organization_admin") {
                 targetPath = "/organization-admin";
-            } else if (user.role === "admin" || user.role === "branch_admin" || user.role === "head_staff" || user.role === "staff") {
+            } else if (isBranchMember(user.role)) {
                 targetPath = `/${user.org_slug}/dashboard`;
             }
 

@@ -6,6 +6,7 @@ import { UserCog, ExternalLink, Users, ShieldAlert, ShieldCheck, ChevronLeft, Ch
 import LoadingSpinner from "@/components/ui/LoadingSpinner";
 import { useBranchFilter } from "@/context/BranchFilterContext";
 import BranchSelector from "@/components/organization-admin/BranchSelector";
+import { getRoleBadgeLabel, isHeadStaff } from "@/lib/roles";
 
 const avatarColors = ["bg-indigo-500","bg-emerald-500","bg-amber-500","bg-rose-500","bg-sky-500","bg-violet-500","bg-pink-500","bg-teal-500"];
 
@@ -165,9 +166,11 @@ export default function StaffMonitoringPage() {
                                                 <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold mt-0.5 ${
                                                     s.role === 'admin' || s.role === 'branch_admin'
                                                         ? 'bg-indigo-50 text-indigo-700 border border-indigo-100'
+                                                        : isHeadStaff(s.role)
+                                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
                                                         : 'bg-slate-100 text-slate-600 border border-slate-200'
                                                 }`}>
-                                                    {s.role}
+                                                    {getRoleBadgeLabel(s.role, s.branch_type === 'hospital')}
                                                 </span>
                                             </div>
                                         </div>
@@ -258,9 +261,11 @@ export default function StaffMonitoringPage() {
                                                 <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${
                                                     s.role === 'admin' || s.role === 'branch_admin'
                                                         ? 'bg-indigo-50 text-indigo-700 border border-indigo-100'
+                                                        : isHeadStaff(s.role)
+                                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
                                                         : 'bg-slate-100 text-slate-600 border border-slate-200'
                                                 }`}>
-                                                    {s.role}
+                                                    {getRoleBadgeLabel(s.role, s.branch_type === 'hospital')}
                                                 </span>
                                             </td>
                                             <td className="px-6 py-3.5 text-sm text-slate-500">

@@ -5,6 +5,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { api } from "@/lib/api";
 import type { QueueResponse, StaffMember } from "@/types/api";
 import { useBranchTimezone } from "@/context/BranchTimezoneContext";
+import { useBranch } from "@/context/BranchContext";
+import { getRoleBadgeLabel, isBranchManager, isHeadStaff } from "@/lib/roles";
 import { fmtDate, fmtTime } from "@/lib/tzformat";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
@@ -62,9 +64,10 @@ function StaffAvatar({ email, firstName, lastName }: { email: string; firstName?
 
 export default function TrashPage() {
     const tz = useBranchTimezone();
+    const { isHospital } = useBranch();
     const { user, isReadOnly: authReadOnly, isImpersonating } = useAuth();
     const isReadOnly = !!authReadOnly || user?.role === "super_admin" || user?.role === "organization_admin";
-    const canRestore = !isReadOnly && (user?.role === "admin" || user?.role === "branch_admin" || user?.role === "head_staff" || user?.role === "super_admin" || user?.role === "organization_admin" || isImpersonating);
+    const canRestore = !isReadOnly && (isBranchManager(user?.role) || user?.role === "super_admin" || user?.role === "organization_admin" || isImpersonating);
 
     // Tab state: "queues" | "staff"
     const [activeTab, setActiveTab] = useState<"queues" | "staff">("queues");
@@ -141,7 +144,11 @@ export default function TrashPage() {
         const displayName = member.first_name && member.last_name ? `${member.first_name} ${member.last_name}` : member.email;
 
         const result = await Swal.fire({
-            title: "Restore Staff Member?",
+            title: isHospital
+                ? isHeadStaff(member.role)
+                    ? "Restore Staff Member?"
+                    : "Restore Doctor?"
+                : "Restore Staff Member?",
             text: `Are you sure you want to restore ${displayName}? They will regain access to the branch dashboard.`,
             icon: "question",
             showCancelButton: true,
@@ -317,7 +324,7 @@ export default function TrashPage() {
                     <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
                     </svg>
-                    <span>Staff Members</span>
+                    <span>{isHospital ? "Staff & Doctors" : "Staff Members"}</span>
                     <span
                         className={`px-2 py-0.5 rounded-full text-[11px] font-bold transition-colors ${
                             activeTab === "staff"
@@ -660,11 +667,11 @@ export default function TrashPage() {
                                                     <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider border ${
                                                         member.role === "admin" || member.role === "branch_admin"
                                                             ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-900/40"
-                                                            : member.role === "head_staff"
+                                                            : isHeadStaff(member.role)
                                                             ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900/40"
                                                             : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700"
                                                     }`}>
-                                                        {member.role === "admin" || member.role === "branch_admin" ? "Admin" : member.role === "head_staff" ? "Head Staff" : "Staff"}
+                                                        {getRoleBadgeLabel(member.role, isHospital)}
                                                     </span>
                                                 </td>
 

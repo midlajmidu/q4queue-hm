@@ -234,7 +234,7 @@ export default function OrgDetailPage() {
             )}
 
             {/* Branch Users Management */}
-            {orgId && <BranchUsers orgId={orgId} />}
+            {orgId && <BranchUsers orgId={orgId} branchType={org?.branch_type} />}
 
             {/* Reset Password Modal */}
             {showResetModal && (

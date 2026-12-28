@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, memo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
+import { isRestrictedStaff } from "@/lib/roles";
 import { api, ApiError } from "@/lib/api";
 import { useDashBase } from "@/hooks/useDashBase";
 import type { QueueResponse } from "@/types/api";
@@ -39,7 +40,7 @@ const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBr
     const dashBase = useDashBase();
     const tz = useBranchTimezone();
     const { branchType: ctxBranchType, settings, isHospital: ctxIsHospital, departments, floors } = useBranch();
-    const isStaff = user?.role === "staff";
+    const isStaff = isRestrictedStaff(user?.role);
     const isGlobalOrOrgAdmin = user?.role === "super_admin" || user?.role === "organization_admin";
 
     const handleCardClick = () => {

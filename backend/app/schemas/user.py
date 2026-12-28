@@ -65,12 +65,12 @@ class OrganizationResponse(BaseModel):
 # ── Staff Management Schemas ───────────────────────────────────────────────────
 
 class StaffCreate(BaseModel):
-    """Payload for creating a new staff or head_staff member."""
+    """Payload for creating a new branch team member (doctor/hospital_staff on hospital; staff/head_staff otherwise)."""
     email: EmailStr
     first_name: str
     last_name: str
     password: str = Field(..., min_length=8, description="Minimum 8 characters")
-    role: Literal["staff", "head_staff"] = "staff"
+    role: Literal["staff", "head_staff", "doctor", "hospital_staff"] = "staff"
     assigned_queue_ids: Optional[list[uuid.UUID]] = None
 
 

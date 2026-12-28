@@ -1001,7 +1001,7 @@ export interface StaffMember {
     first_name?: string;
     last_name?: string;
     org_id: string;
-    role: "admin" | "branch_admin" | "head_staff" | "staff";
+    role: "admin" | "branch_admin" | "head_staff" | "hospital_staff" | "staff" | "doctor";
     is_active: boolean;
     is_deleted?: boolean;
     deleted_at?: string | null;
@@ -1015,7 +1015,7 @@ export interface StaffCreate {
     first_name: string;
     last_name: string;
     password: string;
-    role?: "staff" | "head_staff";
+    role?: "staff" | "head_staff" | "doctor" | "hospital_staff";
     assigned_queue_ids?: string[];
 }
 
@@ -1660,7 +1660,7 @@ export interface OrgUserCreate {
     email: string;
     first_name: string;
     last_name: string;
-    role: "admin" | "staff";
+    role: "admin" | "staff" | "head_staff" | "doctor" | "hospital_staff";
     password: string;
 }
 
@@ -1668,7 +1668,7 @@ export interface OrgUserUpdate {
     email?: string;
     first_name?: string;
     last_name?: string;
-    role?: "admin" | "staff";
+    role?: "admin" | "staff" | "head_staff" | "doctor" | "hospital_staff";
     is_active?: boolean;
     new_password?: string;
 }

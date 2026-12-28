@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Image from "next/image";
 import { api } from "@/lib/api";
 import { queueBusinessDate } from "@/lib/tzformat";
+import { isBranchManager } from "@/lib/roles";
 import {
     Calendar,
     Clock,
@@ -492,7 +493,7 @@ function BranchBookingContent({ orgSlug }: { orgSlug: string }) {
             : (branch?.branch_name || branch?.org_name || displayName);
         const hasPhone = Boolean(branch?.phone_number);
         const hasAddress = Boolean(branch?.address);
-        const isStaff = Boolean(user && (user.org_slug === orgSlug || user.role === "organization_admin" || user.role === "org_admin" || user.role === "admin" || user.role === "head_staff" || user.role === "super_admin"));
+        const isStaff = Boolean(user && (user.org_slug === orgSlug || user.role === "organization_admin" || user.role === "org_admin" || isBranchManager(user.role) || user.role === "super_admin"));
 
         return (
             <div className="min-h-screen bg-slate-50/70 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-between relative overflow-hidden">

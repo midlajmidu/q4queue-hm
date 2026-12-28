@@ -144,7 +144,8 @@ async def get_current_user(
         raise _INACTIVE_USER_EXCEPTION
         
     # ── Branch Deactivation Check ──────────────────────────────────
-    if user.org_id and user.role in ("admin", "staff", "branch_admin", "head_staff"):
+    from app.core.constants import BRANCH_MEMBER_ROLES
+    if user.org_id and user.role in BRANCH_MEMBER_ROLES:
         from app.models.organization import Organization
         org_res = await db.execute(select(Organization.is_active).where(Organization.id == user.org_id))
         org_is_active = org_res.scalar_one_or_none()
@@ -237,11 +238,12 @@ async def get_current_active_user(
 async def get_current_admin_or_staff(
     current_user: User = Depends(get_current_active_user),
 ) -> User:
-    """Allows access only to admins, head_staff, staff, super_admins, or organization_admins impersonating a branch."""
-    if current_user.role not in ["admin", "branch_admin", "head_staff", "staff", "super_admin", "organization_admin"]:
+    """Allows access to branch admins, tier-2 managers, staff/doctors, super_admins, or impersonating org_admins."""
+    from app.core.constants import BRANCH_MEMBER_ROLES
+    if current_user.role not in (*BRANCH_MEMBER_ROLES, "super_admin", "organization_admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Staff or Admin access required",
+            detail="Authorized branch access required",
         )
     # If it's an org admin, they MUST have successfully injected an org_id via x-org-slug
     if current_user.role == "organization_admin" and not current_user.org_id:
@@ -255,8 +257,9 @@ async def get_current_admin_or_staff(
 async def get_current_admin(
     current_user: User = Depends(get_current_active_user),
 ) -> User:
-    """Allows access only to admins, head_staff, super_admins, or organization_admins impersonating a branch."""
-    if current_user.role not in ["admin", "branch_admin", "head_staff", "super_admin", "organization_admin"]:
+    """Allows access to branch admins, head_staff/hospital_staff, super_admins, or impersonating org_admins."""
+    from app.core.constants import BRANCH_MANAGER_ROLES
+    if current_user.role not in (*BRANCH_MANAGER_ROLES, "super_admin", "organization_admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin access required",
@@ -423,7 +426,7 @@ async def get_allowed_queue_ids(
     - staff in non-hospital branches (standard / dine): None (existing behavior unchanged).
     - staff in hospital branches: exact set of assigned queue UUIDs (empty set = no access).
     """
-    if user.role != "staff" or not user.org_id:
+    if user.role not in ("doctor", "staff") or not user.org_id:
         return None
     from app.models.organization import Organization
     from app.models.hospital import StaffQueueAssignment

@@ -220,6 +220,7 @@ class StaffMonitorItem(BaseModel):
     id: uuid.UUID
     branch: str
     branch_slug: str
+    branch_type: Optional[str] = None
     name: str
     email: str
     role: str

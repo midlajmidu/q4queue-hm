@@ -91,9 +91,10 @@ async def _can_operate_queue(payload: dict, queue: Queue, db) -> bool:
             select(Organization.parent_organization_id).where(Organization.id == queue.org_id)
         )
         return bool(queue_parent_id and queue_parent_id == user.parent_organization_id)
-    if user.role in {"admin", "branch_admin", "head_staff"} and user.org_id == queue.org_id:
+    from app.core.constants import BRANCH_MANAGER_ROLES, RESTRICTED_BRANCH_ROLES
+    if user.role in BRANCH_MANAGER_ROLES and user.org_id == queue.org_id:
         return True
-    if user.role == "staff" and user.org_id == queue.org_id:
+    if user.role in RESTRICTED_BRANCH_ROLES and user.org_id == queue.org_id:
         from app.core.deps import get_allowed_queue_ids
         allowed = await get_allowed_queue_ids(db, user)
         return allowed is None or queue.id in allowed
@@ -304,7 +305,8 @@ async def websocket_notifications(
             payload = decode_access_token(token)
             async with AsyncSessionLocal() as db:
                 user = await _get_live_websocket_user(payload, db)
-            if user is None or user.role not in {"admin", "branch_admin", "staff", "organization_admin", "super_admin"}:
+            from app.core.constants import BRANCH_MEMBER_ROLES
+            if user is None or user.role not in (*BRANCH_MEMBER_ROLES, "organization_admin", "super_admin"):
                 await websocket.close(code=4403, reason="Notification access denied")
                 return
 

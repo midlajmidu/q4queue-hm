@@ -474,7 +474,7 @@ export default function SettingsPage() {
             <div className="ov">
                 <PageWrapper
                     title="Settings"
-                    subtitle="Update your organization's core details and manage admin credentials."
+                    subtitle="Update your organization's core details and manage your account credentials."
                     breadcrumbs={[
                         { label: "Configuration", href: dashBase },
                         { label: "Settings" }
@@ -504,7 +504,7 @@ export default function SettingsPage() {
                                     <CalendarDays size={18} /> Appointments
                                 </button>
                             )}
-                            {settings?.branch_type === "hospital" && (
+                            {settings?.branch_type === "hospital" && (isAdmin || isGlobalOrOrgAdmin) && (
                                 <button
                                     onClick={() => handleTabChange('hospital')}
                                     className={`tab-btn ${activeTab === 'hospital' ? 'active' : ''}`}
@@ -524,7 +524,11 @@ export default function SettingsPage() {
                                                 {isAdmin ? "Organization Management" : "Personal Profile Info"}
                                             </h2>
                                             <p style={{ fontSize: '13px', color: C.textSub, marginTop: 4 }}>
-                                                {isAdmin ? "Manage organization details that are publicly visible to your customers across all queues." : "Update your personal staff credentials. These details are private and not visible to the public."}
+                                                {isAdmin
+                                                    ? "Manage organization details that are publicly visible to your customers across all queues."
+                                                    : settings?.branch_type === "hospital"
+                                                    ? "Update your personal doctor credentials. These details are private and not visible to the public."
+                                                    : "Update your personal staff credentials. These details are private and not visible to the public."}
                                             </p>
                                         </div>
                                     </div>
@@ -936,7 +940,7 @@ export default function SettingsPage() {
                                 <AppointmentsSettingsTab orgSlug={orgSlug} canEdit={isAdmin && !isReadOnly} />
                             )}
 
-                            {activeTab === 'hospital' && settings?.branch_type === "hospital" && (
+                            {activeTab === 'hospital' && settings?.branch_type === "hospital" && (isAdmin || isGlobalOrOrgAdmin) && (
                                 <HospitalSetupTab orgSlug={orgSlug} canEdit={isAdmin && !isReadOnly} />
                             )}
 

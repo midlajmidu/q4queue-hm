@@ -172,14 +172,14 @@ class OrgUserCreate(BaseModel):
     email: EmailStr
     first_name: str
     last_name: str
-    role: Literal["admin", "staff"]
+    role: Literal["admin", "staff", "head_staff", "doctor", "hospital_staff"]
     password: str = Field(..., min_length=8)
 
 class OrgUserUpdate(BaseModel):
     email: Optional[EmailStr] = None
     first_name: Optional[str] = None
     last_name: Optional[str] = None
-    role: Optional[Literal["admin", "staff"]] = None
+    role: Optional[Literal["admin", "staff", "head_staff", "doctor", "hospital_staff"]] = None
     is_active: Optional[bool] = None
     new_password: Optional[str] = Field(default=None, min_length=8)
 
@@ -1288,8 +1288,9 @@ async def get_organization_usage(
         select(func.count(Queue.id)).where(and_(Queue.org_id == org_uuid, Queue.is_active == True))  # noqa: E712
     ) or 0
 
+    from app.core.constants import BRANCH_STAFF_ROLES
     active_staff = await db.scalar(
-        select(func.count(User.id)).where(and_(User.org_id == org_uuid, User.role == "staff"))
+        select(func.count(User.id)).where(and_(User.org_id == org_uuid, User.role.in_(BRANCH_STAFF_ROLES)))
     ) or 0
 
     return OrgUsageResponse(
@@ -1589,9 +1590,10 @@ async def create_org_user(
     if email_clash:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered.")
 
-    if body.role in ("staff", "head_staff"):
+    from app.core.constants import BRANCH_STAFF_ROLES
+    if body.role in BRANCH_STAFF_ROLES:
         current_staff_count = await db.scalar(
-            select(func.count(User.id)).where(and_(User.org_id == org_uuid, User.role.in_(["staff", "head_staff"])))
+            select(func.count(User.id)).where(and_(User.org_id == org_uuid, User.role.in_(BRANCH_STAFF_ROLES)))
         ) or 0
         if current_staff_count >= org.max_staff:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Maximum staff limit ({org.max_staff}) reached for this organization.")

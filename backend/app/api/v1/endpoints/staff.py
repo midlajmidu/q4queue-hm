@@ -22,6 +22,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status, Background
 from sqlalchemy import func, select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants import (
+    BRANCH_MANAGER_ROLES,
+    BRANCH_STAFF_ROLES,
+    RESTRICTED_BRANCH_ROLES,
+    TIER2_MANAGER_ROLES,
+)
 from app.core.deps import get_current_active_user
 from app.db.deps import get_db
 from app.models.user import User
@@ -38,11 +44,11 @@ router = APIRouter()
 async def require_staff_manager(
     current_user: User = Depends(get_current_active_user),
 ) -> User:
-    """Allows branch admins, head staff, organization admins, and super admins to manage staff."""
-    if current_user.role not in {"admin", "branch_admin", "head_staff", "organization_admin", "super_admin"}:
+    """Allows branch admins, head_staff/hospital_staff, organization admins, and super admins to manage team members."""
+    if current_user.role not in (*BRANCH_MANAGER_ROLES, "organization_admin", "super_admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin or Head Staff access required.",
+            detail="Admin or Staff access required.",
         )
     if current_user.role == "organization_admin" and not current_user.org_id:
         raise HTTPException(
@@ -53,13 +59,18 @@ async def require_staff_manager(
 
 
 def _assert_can_manage_target(actor: User, target: User) -> None:
-    """Enforce admin -> head_staff -> staff hierarchy on mutations."""
-    if actor.role == "head_staff" and target.role != "staff":
+    """Enforce admin -> (hospital_staff|head_staff) -> (doctor|staff) hierarchy on mutations."""
+    if actor.role in TIER2_MANAGER_ROLES and target.role not in RESTRICTED_BRANCH_ROLES:
+        detail = (
+            "Staff can only manage Doctor accounts."
+            if actor.role == "hospital_staff"
+            else "Head Staff can only manage regular Staff accounts."
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Head Staff can only manage regular Staff accounts.",
+            detail=detail,
         )
-    if target.role not in {"staff", "head_staff"} and actor.role not in {"super_admin", "organization_admin"}:
+    if target.role not in BRANCH_STAFF_ROLES and actor.role not in {"super_admin", "organization_admin"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You cannot modify this account role from Staff Management.",
@@ -181,7 +192,7 @@ async def list_staff(
 
         filters = [
             User.org_id == current_user.org_id,
-            User.role.in_(["staff", "head_staff"]),  # show staff & head_staff — admins excluded from this view
+            User.role.in_(BRANCH_STAFF_ROLES),  # show staff/doctors/managers — admins excluded from this view
             User.is_deleted == False,
         ]
         if search.strip():
@@ -235,12 +246,26 @@ async def create_staff(
     current_admin: User = Depends(require_staff_manager),
     db: AsyncSession = Depends(get_db),
 ) -> StaffResponse:
-    """Admin or Head Staff: create a team member scoped to the current branch."""
-    requested_role = body.role if body.role in ("staff", "head_staff") else "staff"
-    if requested_role == "head_staff" and current_admin.role == "head_staff":
+    """Admin or Tier-2 Manager: create a team member scoped to the current branch."""
+    from app.models.organization import Organization
+    org = await db.scalar(select(Organization).where(Organization.id == current_admin.org_id))
+    is_hospital = bool(org and org.branch_type == "hospital")
+
+    if is_hospital:
+        if body.role in ("hospital_staff", "head_staff"):
+            requested_role = "hospital_staff"
+        else:
+            requested_role = "doctor"
+    else:
+        if body.role in ("head_staff", "hospital_staff"):
+            requested_role = "head_staff"
+        else:
+            requested_role = "staff"
+
+    if requested_role in TIER2_MANAGER_ROLES and current_admin.role in TIER2_MANAGER_ROLES:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only branch admins can create Head Staff accounts.",
+            detail="Only branch admins can create Staff accounts." if is_hospital else "Only branch admins can create Head Staff accounts.",
         )
 
     # Enforce globally unique email
@@ -252,13 +277,10 @@ async def create_staff(
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with this email address already exists.",
         )
-        
-    from app.models.organization import Organization
-    org = await db.scalar(select(Organization).where(Organization.id == current_admin.org_id))
-    
+
     current_staff_count = await db.scalar(
         select(func.count(User.id)).where(
-            and_(User.org_id == current_admin.org_id, User.role.in_(["staff", "head_staff"]), User.is_active == True)
+            and_(User.org_id == current_admin.org_id, User.role.in_(BRANCH_STAFF_ROLES), User.is_active == True)
         )
     ) or 0
 
@@ -283,14 +305,14 @@ async def create_staff(
         first_name=body.first_name,
         last_name=body.last_name,
         password_hash=hash_password(body.password),
-        role=requested_role,  # strictly validated against ('staff', 'head_staff')
+        role=requested_role,  # strictly validated per branch_type
         is_active=True,
         parent_organization_id=current_admin.parent_organization_id,
     )
     db.add(member)
     await db.flush()
     assigned_ids: list[_uuid.UUID] = []
-    if requested_role == "staff" and body.assigned_queue_ids is not None:
+    if requested_role in RESTRICTED_BRANCH_ROLES and body.assigned_queue_ids is not None:
         assigned_ids = await _sync_staff_queues(
             db, current_admin.org_id, member.id, body.assigned_queue_ids
         )
@@ -356,11 +378,11 @@ async def update_staff(
     if body.new_password is not None:
         member.password_hash = hash_password(body.new_password)
 
-    if member.role == "staff" and body.assigned_queue_ids is not None:
+    if member.role in RESTRICTED_BRANCH_ROLES and body.assigned_queue_ids is not None:
         assigned_ids = await _sync_staff_queues(
             db, current_admin.org_id, member.id, body.assigned_queue_ids
         )
-    elif member.role == "head_staff":
+    elif member.role in TIER2_MANAGER_ROLES:
         assigned_ids = await _sync_staff_queues(db, current_admin.org_id, member.id, [])
     else:
         assign_map = await _load_staff_assignments_map(db, current_admin.org_id, [member.id])
@@ -395,8 +417,13 @@ async def list_trash_staff(
     current_admin: User = Depends(require_staff_manager),
     db: AsyncSession = Depends(get_db),
 ) -> list[StaffResponse]:
-    """List soft-deleted staff members in Trash (head_staff sees regular staff only)."""
-    allowed_roles = ["staff"] if current_admin.role == "head_staff" else ["staff", "head_staff"]
+    """List soft-deleted team members in Trash (tier-2 managers see restricted staff/doctors only)."""
+    if current_admin.role == "hospital_staff":
+        allowed_roles = ["doctor", "staff"]
+    elif current_admin.role == "head_staff":
+        allowed_roles = ["staff"]
+    else:
+        allowed_roles = list(BRANCH_STAFF_ROLES)
     result = await db.execute(
         select(User).where(
             and_(
@@ -476,7 +503,7 @@ async def restore_staff(
         select(func.count(User.id)).where(
             and_(
                 User.org_id == current_admin.org_id,
-                User.role.in_(["staff", "head_staff"]),
+                User.role.in_(BRANCH_STAFF_ROLES),
                 User.is_deleted == False,
                 User.is_active == True,
             )

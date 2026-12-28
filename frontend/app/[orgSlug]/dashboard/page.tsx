@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useAuth } from "@/hooks/useAuth";
 import { useBranch } from "@/context/BranchContext";
 import { useBranchTimezone } from "@/context/BranchTimezoneContext";
+import { isRestrictedStaff } from "@/lib/roles";
 import { fmtTime } from "@/lib/tzformat";
 
 import { formatDuration } from "./utils/formatters";
@@ -505,8 +506,8 @@ export default function OverviewPage() {
     : null;
   const [logoLoadFailed, setLogoLoadFailed] = useState(false);
   const dashBase = user?.org_slug ? `/${user.org_slug}/dashboard` : "/dashboard";
-  const isStaff = user?.role === "staff";
-  const canViewStaffPresence = Boolean(user && user.role !== "staff");
+  const isStaff = isRestrictedStaff(user?.role);
+  const canViewStaffPresence = Boolean(user && !isRestrictedStaff(user?.role));
 
 
   const [queues, setQueues] = useState<QueueResponse[]>([]);
@@ -649,7 +650,7 @@ export default function OverviewPage() {
   const [staff, setStaff] = useState<import("@/types/api").StaffMember[]>([]);
 
   useEffect(() => {
-    if (!user || user.role === "staff") return;
+    if (!user || isRestrictedStaff(user.role)) return;
     api.listStaff({ limit: 100, offset: 0 }).then(res => setStaff(res.items)).catch(() => setStaff([]));
   }, [user]);
 

@@ -14,6 +14,7 @@ import {
     getToken,
 } from "@/lib/auth";
 import type { JwtPayload, LoginRequest } from "@/types/api";
+import { isBranchMember } from "@/lib/roles";
 
 interface AuthContextType {
     isAuthenticated: boolean;
@@ -221,7 +222,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 if (response.force_password_change) {
                     if (currentUser && currentUser.role === "organization_admin") {
                         targetPath = "/organization-admin/change-password";
-                    } else if (currentUser && (currentUser.role === "admin" || currentUser.role === "branch_admin" || currentUser.role === "head_staff" || currentUser.role === "staff")) {
+                    } else if (currentUser && isBranchMember(currentUser.role)) {
                         targetPath = `/${currentUser.org_slug}/change-password`;
                     } else if (currentUser && currentUser.role === "super_admin") {
                         targetPath = "/super-admin/change-password";
@@ -230,7 +231,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                     }
                 } else if (currentUser && currentUser.role === "organization_admin") {
                     targetPath = "/organization-admin";
-                } else if (currentUser && (currentUser.role === "admin" || currentUser.role === "branch_admin" || currentUser.role === "head_staff" || currentUser.role === "staff")) {
+                } else if (currentUser && isBranchMember(currentUser.role)) {
                     targetPath = `/${currentUser.org_slug}/dashboard`;
                 } else if (currentUser && currentUser.role === "super_admin") {
                     targetPath = "/super-admin";
