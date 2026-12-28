@@ -8,6 +8,7 @@ class GlobalKPIs(BaseModel):
     active_branches: int
     inactive_branches: int
     total_staff: int
+    active_staff: int = 0
     total_branch_admins: int
     total_customers_waiting: int
     total_customers_served_today: int
@@ -61,6 +62,7 @@ class BranchPerformanceRow(BaseModel):
     id: uuid.UUID
     name: str
     slug: str
+    branch_type: Optional[str] = "standard"
     waiting_customers: int
     serving_customers: int
     customers_served_today: int
@@ -84,6 +86,7 @@ class BranchOverviewItem(BaseModel):
     id: uuid.UUID
     name: str
     slug: str
+    branch_type: Optional[str] = "standard"
     status: str
     queues: int
     sessions: int

@@ -203,12 +203,10 @@ export default function StaffMonitoringPage() {
                                         </div>
                                     </div>
                                     <a
-                                        href={`/${s.branch_slug}/dashboard`}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
+                                        href={`/organization-admin/branches`}
                                         className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-indigo-600 bg-indigo-50 border border-indigo-100 rounded-xl hover:bg-indigo-100 transition-colors"
                                     >
-                                        Open Branch View
+                                        View Branches
                                         <ExternalLink size={13} />
                                     </a>
                                 </div>
@@ -286,13 +284,11 @@ export default function StaffMonitoringPage() {
                                             </td>
                                             <td className="px-6 py-3.5 text-right">
                                                 <a
-                                                    href={`/${s.branch_slug}/dashboard`}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
+                                                    href={`/organization-admin/branches`}
                                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-600 bg-indigo-50 border border-indigo-100 rounded-xl hover:bg-indigo-100 transition-colors"
                                                 >
                                                     <ExternalLink size={13} />
-                                                    Branch
+                                                    Branches
                                                 </a>
                                             </td>
                                         </tr>

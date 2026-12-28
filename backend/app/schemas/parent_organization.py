@@ -40,6 +40,17 @@ class ParentOrganizationUpdate(BaseModel):
     enable_shared_tokens: bool | None = None
     appointment_feature_enabled: bool | None = None
 
+class ParentOrganizationSelfUpdate(BaseModel):
+    """Restricted fields editable by an organization_admin (never quotas, slug, or entitlement flags)."""
+    name: str | None = Field(None, min_length=1, max_length=255)
+    contact_email: EmailStr | None = None
+    contact_phone: str | None = Field(None, max_length=30)
+    address: Optional[str] = Field(None, max_length=1000)
+    logo_url: Optional[str] = Field(None, max_length=500)
+    timezone: str | None = Field(None, max_length=64)
+    backup_time: str | None = Field(None, max_length=5)
+
+
 class ParentOrganizationResponse(ParentOrganizationBase):
     id: uuid.UUID
     created_at: datetime

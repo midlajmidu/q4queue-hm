@@ -494,16 +494,6 @@ export function HospitalSetupTab({ orgSlug, canEdit }: HospitalSetupTabProps) {
                                                 </span>
                                             </div>
                                             <div className="flex items-center gap-1 shrink-0">
-                                                <a
-                                                    href={`/display/hospital/${orgSlug}?floor=${encodeURIComponent(fl.id)}`}
-                                                    target="_blank"
-                                                    rel="noreferrer"
-                                                    className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-md text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10"
-                                                    title="Open Floor Display"
-                                                >
-                                                    <Tv size={13} />
-                                                    Display
-                                                </a>
                                                 {canEdit && (
                                                     <>
                                                         <button
@@ -740,16 +730,6 @@ export function HospitalSetupTab({ orgSlug, canEdit }: HospitalSetupTabProps) {
                             >
                                 <Tablet size={14} />
                                 Launch Kiosk Mode
-                                <ExternalLink size={12} />
-                            </a>
-                            <a
-                                href={`/display/hospital/${orgSlug}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700"
-                            >
-                                <Tv size={14} />
-                                Overall TV Display
                                 <ExternalLink size={12} />
                             </a>
                         </div>

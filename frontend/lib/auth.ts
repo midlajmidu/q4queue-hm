@@ -108,8 +108,8 @@ export function getTokenTypeFromPath(): TokenType {
     if (typeof window === "undefined") return "staff";
     const path = window.location.pathname;
     
-    // Super Admin impersonating a branch acts as a staff session
-    if (path.startsWith("/super-admin") && path.includes("/dashboard")) return "staff";
+    // Super Admin or Org Admin impersonating a branch acts as a staff session
+    if ((path.startsWith("/super-admin") || path.startsWith("/org-admin")) && path.includes("/dashboard")) return "staff";
     
     if (path.startsWith("/super-admin")) return "super_admin";
     if (path.startsWith("/organization-admin") || path.startsWith("/org-admin") || path === "/organization-login") return "org_admin";

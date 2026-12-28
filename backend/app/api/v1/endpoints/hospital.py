@@ -761,6 +761,11 @@ async def update_doctor_status(
         raise HTTPException(status_code=404, detail="Queue not found.")
     queue.doctor_status = body.doctor_status
     await db.commit()
+    try:
+        from app.services.token_service import notify_queue_update
+        await notify_queue_update(queue.id, queue.org_id)
+    except Exception:
+        pass
     return {"queue_id": str(queue.id), "doctor_status": queue.doctor_status}
 
 
@@ -1159,4 +1164,38 @@ async def check_queue_display_access(
     allowed = await get_allowed_queue_ids(db, current_user)
     if allowed is not None and queue_id not in allowed:
         raise HTTPException(status_code=403, detail="You are not assigned to this doctor's display screen.")
+    return {"allowed": True}
+
+
+@router.get("/display/{branch_slug}/access")
+async def check_hospital_display_access(
+    branch_slug: str,
+    department_id: Optional[uuid.UUID] = Query(None),
+    floor_id: Optional[uuid.UUID] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Used by authenticated /display/hospital/[branchSlug] pages to block Doctors from unassigned dept/floor views."""
+    org = await db.scalar(select(Organization).where(Organization.slug == branch_slug))
+    if not org or org.branch_type != "hospital":
+        raise HTTPException(status_code=404, detail="Hospital branch not found.")
+    if current_user.role in ("super_admin", "organization_admin"):
+        return {"allowed": True}
+    if current_user.org_id != org.id:
+        raise HTTPException(status_code=403, detail="Access denied.")
+    if not department_id and not floor_id:
+        return {"allowed": True}
+    allowed = await get_allowed_queue_ids(db, current_user)
+    if allowed is None:
+        return {"allowed": True}
+    if not allowed:
+        raise HTTPException(status_code=403, detail="You are not assigned to this display screen.")
+    conds = [Queue.org_id == org.id, Queue.id.in_(list(allowed)), Queue.is_deleted == False]
+    if department_id:
+        conds.append(Queue.department_id == department_id)
+    if floor_id:
+        conds.append(Queue.floor_id == floor_id)
+    matched = await db.scalar(select(Queue.id).where(*conds).limit(1))
+    if not matched:
+        raise HTTPException(status_code=403, detail="You are not assigned to this department or floor display screen.")
     return {"allowed": True}

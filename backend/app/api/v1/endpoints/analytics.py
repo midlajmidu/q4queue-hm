@@ -8,6 +8,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status as http_status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants import BRANCH_MEMBER_ROLES
 from app.core.deps import get_allowed_queue_ids, get_current_active_user
 from app.db.deps import get_db
 from app.models.user import User
@@ -17,11 +18,19 @@ from app.services.analytics_service import get_overview_metrics
 router = APIRouter()
 
 
-def _require_customer_data_access(user: User) -> None:
-    if user.role not in {"admin", "branch_admin", "organization_admin", "super_admin"}:
+def _require_customer_history_view(user: User) -> None:
+    if user.role not in (*BRANCH_MEMBER_ROLES, "organization_admin", "super_admin"):
         raise HTTPException(
             status_code=http_status.HTTP_403_FORBIDDEN,
-            detail="Administrator access is required for customer history and exports.",
+            detail="Authorized branch access is required for customer history.",
+        )
+
+
+def _require_customer_export_access(user: User) -> None:
+    if user.role not in ("admin", "branch_admin", "organization_admin", "super_admin"):
+        raise HTTPException(
+            status_code=http_status.HTTP_403_FORBIDDEN,
+            detail="Administrator access is required for customer exports.",
         )
 
 @router.get("/overview", summary="Get Overview Metrics")
@@ -97,7 +106,7 @@ async def get_history(
     """Fetch detailed token history with pagination and filters."""
     import logging
     logger = logging.getLogger(__name__)
-    _require_customer_data_access(current_user)
+    _require_customer_history_view(current_user)
     if not current_user.org_id:
         return {"items": [], "total": 0, "limit": limit, "offset": offset}
     allowed = await get_allowed_queue_ids(db, current_user)
@@ -145,7 +154,7 @@ async def export_analytics_csv(
     from fastapi.responses import Response
     from app.services.analytics_service import get_analytics_csv_data
     
-    _require_customer_data_access(current_user)
+    _require_customer_export_access(current_user)
     if not current_user.org_id:
         raise HTTPException(status_code=http_status.HTTP_403_FORBIDDEN, detail="Branch context is required.")
     allowed = await get_allowed_queue_ids(db, current_user)

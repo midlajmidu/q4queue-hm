@@ -262,13 +262,13 @@ async def _report_executive_summary(job: ExportJob, db: AsyncSession, file_path:
     res = await db.execute(stmt)
     branch_metrics = res.fetchall()
     
-    from app.core.constants import BRANCH_MEMBER_ROLES
-    # Query 2: Staff counts
+    from app.core.constants import BRANCH_STAFF_ROLES
+    # Query 2: Staff counts (active/total non-deleted non-admin staff/doctors/managers)
     staff_stmt = select(
         User.org_id,
         func.count(User.id).label("total"),
         func.count(User.id).filter(User.is_active.is_(True)).label("active")
-    ).where(User.org_id.in_(org_ids), User.role.in_(BRANCH_MEMBER_ROLES)).group_by(User.org_id)
+    ).where(User.org_id.in_(org_ids), User.role.in_(BRANCH_STAFF_ROLES), User.is_deleted == False).group_by(User.org_id)
     staff_res = await db.execute(staff_stmt)
     staff_counts = {row.org_id: {"total": row.total, "active": row.active} for row in staff_res.fetchall()}
     
@@ -312,14 +312,17 @@ async def _report_executive_summary(job: ExportJob, db: AsyncSession, file_path:
     for r in branch_metrics:
         b_name = org_name_map.get(r.org_id, "Unknown")
         rate = round((r.served / r.total) * 100, 1) if r.total else 0
+        avg_w_f = float(r.avg_wait or 0)
+        avg_s_f = float(r.avg_serve or 0)
         branch_detail.append({
             "Branch": b_name,
             "Total Customers": r.total,
             "Customers Served": r.served,
             "Service Completion %": f"{rate}%",
-            "Avg Waiting Time": _format_time(r.avg_wait or 0),
-            "Avg Service Time": _format_time(r.avg_serve or 0),
-            "score": (rate * 0.5) + ((100 - min((r.avg_wait or 0)/60, 100)) * 0.3) + (min(r.total/100, 1) * 20)
+            "Avg Waiting Time": _format_time(avg_w_f),
+            "Avg Service Time": _format_time(avg_s_f),
+            "_raw_wait": avg_w_f,
+            "score": (rate * 0.5) + ((100 - min(avg_w_f / 60.0, 100)) * 0.3) + (min(r.total / 100.0, 1) * 20)
         })
     
     branch_detail.sort(key=lambda x: x["Total Customers"], reverse=True)
@@ -345,10 +348,15 @@ async def _report_executive_summary(job: ExportJob, db: AsyncSession, file_path:
             "Avg Service Time": _format_time(row.avg_serve or 0)
         })
         
-    # Key Insights
+    # Key Insights (compare numeric wait seconds; exclude 0-served branches)
     best_branch = max(branch_detail, key=lambda x: x["score"]) if branch_detail else None
     highest_vol = branch_detail[0] if branch_detail else None
-    lowest_wait = min((b for b in branch_detail if b["Total Customers"] > 0), key=lambda x: x.get("_raw_wait", float(x["Avg Waiting Time"].split('m')[0].replace('h ', ''))), default=None) if branch_detail else None
+    served_branches = [b for b in branch_detail if b["Total Customers"] > 0 and b.get("Avg Waiting Time") not in (None, "0m")]
+    lowest_wait = min(
+        served_branches,
+        key=lambda x: x.get("_raw_wait", float("inf")),
+        default=None,
+    ) if served_branches else None
     needs_attn = min(branch_detail, key=lambda x: x["score"]) if branch_detail else None
     
     insights = []
@@ -360,9 +368,10 @@ async def _report_executive_summary(job: ExportJob, db: AsyncSession, file_path:
     insights.append({"Insight": "Service Completion Rate", "Value": f"{serve_rate}%"})
     if needs_attn: insights.append({"Insight": "Branch Requiring Attention", "Value": needs_attn["Branch"]})
     
-    # Remove score from branch detail for output
+    # Remove internal keys from branch detail for output
     for b in branch_detail:
         b.pop("score", None)
+        b.pop("_raw_wait", None)
         
     sections = [
         {"title": "Overview KPIs", "data": overview_data},
@@ -420,13 +429,13 @@ async def _report_branch_performance(job: ExportJob, db: AsyncSession, file_path
     s_res = await db.execute(s_stmt)
     s_counts = {row.org_id: row.count for row in s_res.fetchall()}
     
-    from app.core.constants import BRANCH_MEMBER_ROLES
-    # Staff
+    from app.core.constants import BRANCH_STAFF_ROLES
+    # Staff (non-deleted, non-admin staff/doctors/managers)
     staff_stmt = select(
         User.org_id,
         func.count(User.id).label("total"),
         func.count(User.id).filter(User.is_active.is_(True)).label("active")
-    ).where(User.org_id.in_(org_ids), User.role.in_(BRANCH_MEMBER_ROLES)).group_by(User.org_id)
+    ).where(User.org_id.in_(org_ids), User.role.in_(BRANCH_STAFF_ROLES), User.is_deleted == False).group_by(User.org_id)
     staff_res = await db.execute(staff_stmt)
     staff_counts = {row.org_id: {"total": row.total, "active": row.active} for row in staff_res.fetchall()}
     
@@ -437,11 +446,11 @@ async def _report_branch_performance(job: ExportJob, db: AsyncSession, file_path
         total = m.total if m else 0
         served = m.served if m else 0
         rate = round((served / total) * 100, 1) if total else 0
-        avg_w = m.avg_wait if m else 0
+        avg_w = float(m.avg_wait) if (m and m.avg_wait is not None) else 0.0
         active_q = q_counts.get(org.id, 0)
-        act_staff = sc["active"] or 1
+        act_staff = sc["active"] or 0
         
-        score = (rate * 0.5) + ((100 - min(avg_w/60, 100)) * 0.3) + (min(total/100, 1) * 20)
+        score = (rate * 0.5) + ((100 - min(avg_w / 60.0, 100)) * 0.3) + (min(total / 100.0, 1) * 20)
         
         data.append({
             "Branch Name": org.name,
@@ -450,16 +459,16 @@ async def _report_branch_performance(job: ExportJob, db: AsyncSession, file_path
             "Waiting": m.waiting if m else 0,
             "Cancelled": m.cancelled if m else 0,
             "Average Waiting Time": _format_time(avg_w),
-            "Maximum Waiting Time": _format_time(m.max_wait if m else 0),
-            "Average Service Time": _format_time(m.avg_serve if m else 0),
-            "Maximum Service Time": _format_time(m.max_serve if m else 0),
+            "Maximum Waiting Time": _format_time((m.max_wait if m and m.max_wait is not None else 0)),
+            "Average Service Time": _format_time((m.avg_serve if m and m.avg_serve is not None else 0)),
+            "Maximum Service Time": _format_time((m.max_serve if m and m.max_serve is not None else 0)),
             "Service Completion %": f"{rate}%",
             "Total Staff": sc["total"] or 0,
             "Active Staff": sc["active"] or 0,
             "Active Queues": active_q,
             "Active Sessions": s_counts.get(org.id, 0),
-            "Customers per Staff": round(total / act_staff, 1),
-            "Customers per Active Queue": round(total / active_q, 1) if active_q else total,
+            "Customers per Staff": round(total / act_staff, 1) if act_staff > 0 else 0,
+            "Customers per Active Queue": round(total / active_q, 1) if active_q > 0 else 0,
             "_score": score,
             "_raw_wait": avg_w,
             "_raw_rate": rate
@@ -507,6 +516,14 @@ async def _report_staff_performance(job: ExportJob, db: AsyncSession, file_path:
         
     from app.models.token import TokenStatus
     
+    join_conds = [Token.served_by_id == User.id, Token.org_id == User.org_id]
+    if start_date:
+        start_dt = datetime.combine(start_date, datetime.min.time()).replace(tzinfo=tz)
+        join_conds.append(Token.created_at >= start_dt)
+    if end_date:
+        end_dt = datetime.combine(end_date, datetime.max.time()).replace(tzinfo=tz)
+        join_conds.append(Token.created_at <= end_dt)
+
     stmt = select(
         User.id,
         User.first_name, User.last_name, User.email, User.role, User.last_active_at, User.org_id,
@@ -516,18 +533,12 @@ async def _report_staff_performance(job: ExportJob, db: AsyncSession, file_path:
         func.max(func.extract('epoch', Token.completed_at - Token.served_at)).filter(Token.status == TokenStatus.done).label("max_serve"),
         func.avg(func.extract('epoch', Token.served_at - Token.created_at)).filter(Token.status == TokenStatus.done).label("avg_wait")
     ).outerjoin(
-        Token, and_(Token.served_by_id == User.id, Token.org_id == User.org_id)
+        Token, and_(*join_conds)
     )
-    
-    if start_date:
-        start_dt = datetime.combine(start_date, datetime.min.time()).replace(tzinfo=tz)
-        stmt = stmt.where(or_(Token.created_at >= start_dt, Token.id == None))
-    if end_date:
-        end_dt = datetime.combine(end_date, datetime.max.time()).replace(tzinfo=tz)
-        stmt = stmt.where(or_(Token.created_at <= end_dt, Token.id == None))
 
-    from app.core.constants import BRANCH_MEMBER_ROLES
-    stmt = stmt.where(User.org_id.in_(org_ids), User.role.in_(BRANCH_MEMBER_ROLES))
+    from app.core.constants import BRANCH_MEMBER_ROLES, format_role_label
+    org_type_map = {o.id: o.branch_type for o in orgs}
+    stmt = stmt.where(User.org_id.in_(org_ids), User.role.in_(BRANCH_MEMBER_ROLES), User.is_deleted == False)
     stmt = stmt.group_by(User.id)
     
     res = await db.execute(stmt)
@@ -535,27 +546,31 @@ async def _report_staff_performance(job: ExportJob, db: AsyncSession, file_path:
     
     days = 1
     if start_date and end_date:
-        days = (end_date - start_date).days + 1
+        days = max(1, (end_date - start_date).days + 1)
         
     two_mins_ago = datetime.now(timezone.utc) - timedelta(minutes=2)
     
     data = []
     for r in staff_data:
         name = f"{r.first_name or ''} {r.last_name or ''}".strip() or "—"
-        online = "Online" if r.last_active_at and r.last_active_at.replace(tzinfo=timezone.utc) >= two_mins_ago else "Offline"
+        last_act = r.last_active_at
+        if last_act and last_act.tzinfo is None:
+            last_act = last_act.replace(tzinfo=timezone.utc)
+        elif last_act:
+            last_act = last_act.astimezone(timezone.utc)
+        online = "Online" if last_act and last_act >= two_mins_ago else "Offline"
         
         serve_rate = round((r.completed / r.served) * 100, 1) if r.served else 0
         daily_avg = round(r.served / days, 1) if days > 0 else r.served
         
-        # Avoid division by zero
-        safe_served = max(r.served, 1)
-        score = (r.served * 2) + (serve_rate * 0.5) + (max(600 - (r.avg_serve or 600), 0) / 60)
+        avg_serve_f = float(r.avg_serve) if r.avg_serve is not None else 600.0
+        score = (r.served * 2) + (serve_rate * 0.5) + (max(600.0 - avg_serve_f, 0.0) / 60.0)
         
         data.append({
             "Name": name,
             "Email": r.email,
             "Branch": org_name_map.get(r.org_id, "Unknown"),
-            "Role": r.role.capitalize(),
+            "Role": format_role_label(r.role, is_hospital=(org_type_map.get(r.org_id) == "hospital")),
             "Status": online,
             "Last Active": to_org_local(r.last_active_at, org_tz_map.get(r.org_id, "Asia/Kolkata")) if r.last_active_at else "Never",
             "Customers Served": r.served,
@@ -760,6 +775,19 @@ async def generate_export(job_id: uuid.UUID):
                 else:
                     raise ValueError(f"Unknown report type: {job.report_type}")
 
+                if not os.path.exists(file_path):
+                    # Write a valid empty-state file if the report returned early with no branches
+                    if fmt == "CSV":
+                        with open(file_path, "w", newline="", encoding="utf-8") as ef:
+                            csv.writer(ef).writerow(["Message"])
+                            csv.writer(ef).writerow(["No matching records found."])
+                    else:
+                        wb = openpyxl.Workbook()
+                        ws = wb.active
+                        ws.append(["Message"])
+                        ws.append(["No matching records found."])
+                        wb.save(file_path)
+
             job.file_path = file_path
             job.status = "completed"
             job.completed_at = datetime.now(timezone.utc)
@@ -819,13 +847,29 @@ def _generate_pdf(df, file_path, title):
 
 # ── Customer Detailed Report Logic ──
 
+def _csv_safe(val: object) -> object:
+    """Prevent CSV/Excel formula injection while leaving legitimate +phone numbers untouched."""
+    if not isinstance(val, str) or not val:
+        return val
+    if val[0] in ("=", "@", "\t", "\r"):
+        return f"'{val}"
+    if val[0] in ("+", "-") and not (val[0] == "+" and len(val) > 1 and val[1:].replace(" ", "").replace("-", "").isdigit()):
+        return f"'{val}"
+    return val
+
+
 _CUSTOMER_REPORT_HEADERS = [
+    "Branch",
     "Date",
     "Token Number",
     "Queue",
+    "Department",
+    "Floor",
+    "Room No",
     "Service Line",
     "Customer Name",
     "Customer Phone",
+    "MR No",
     "Pax",
     "Status",
     "Created At",
@@ -838,9 +882,11 @@ _CUSTOMER_REPORT_HEADERS = [
     "Serve Time (mins)",
     "Served By",
     "Completed By",
+    "Operated By",
     "Removed By",
     "Call Method",
     "Entry Type",
+    "Feedback Rating",
     "Timezone",
 ]
 
@@ -933,31 +979,23 @@ def _write_customer_csv_sync(
     summary_rows: list[tuple[str, object]],
     grouped_rows: dict[str, dict[str, dict[str, list[tuple]]]],
 ) -> None:
+    """Clean flat tabular CSV with no markdown markers so Excel/Sheets/pandas parse directly."""
     with open(file_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         if not grouped_rows:
             writer.writerow(["Metric", "Value"])
             for metric, val in summary_rows:
-                writer.writerow([metric, val])
+                writer.writerow([_csv_safe(metric), _csv_safe(val)])
             return
 
-        f.write(f"# {report_title}\n\n")
-        f.write("--- REPORT SUMMARY ---\n")
-        writer.writerow(["Metric", "Value"])
-        for metric, val in summary_rows:
-            writer.writerow([metric, val])
-        f.write("\n\n--- DETAILED RECORDS ---\n")
-
+        writer.writerow(_CUSTOMER_REPORT_HEADERS)
         for branch in sorted(grouped_rows.keys()):
             dates_map = grouped_rows[branch]
-            for date_str in sorted(dates_map.keys()):
+            for date_str in sorted(dates_map.keys(), reverse=True):
                 queues_map = dates_map[date_str]
                 for queue_name in sorted(queues_map.keys()):
-                    f.write(f"\n## Branch: {branch}\n")
-                    f.write(f"### Date: {date_str}\n")
-                    f.write(f"#### Queue: {queue_name}\n")
-                    writer.writerow(_CUSTOMER_REPORT_HEADERS)
-                    writer.writerows(queues_map[queue_name])
+                    for row in queues_map[queue_name]:
+                        writer.writerow([_csv_safe(v) for v in row])
 
 
 def _write_customer_pdf_sync(
@@ -1003,24 +1041,26 @@ def _write_customer_pdf_sync(
         elements.append(Paragraph("Note: PDF output is limited to 1000 rows. Please export to Excel/CSV for the full dataset.", styles["Normal"]))
         elements.append(Spacer(1, 10))
 
-    pdf_headers = _CUSTOMER_REPORT_HEADERS[1:]  # Drop 'Date' column inside per-date PDF table
-    # Fit all 21 columns cleanly on A3 landscape (usable width ~1130 pt) with wrapped Paragraph cells
+    # Fit all columns cleanly on A3 landscape (usable width ~1130 pt) with wrapped Paragraph cells
     from xml.sax.saxutils import escape as xml_escape
     from reportlab.lib.styles import ParagraphStyle
 
-    hdr_style = ParagraphStyle("PdfHdr", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=7, leading=8.5, textColor=colors.whitesmoke)
-    cell_style = ParagraphStyle("PdfCell", parent=styles["Normal"], fontName="Helvetica", fontSize=6.5, leading=8, textColor=colors.HexColor("#111827"))
-    # Proportional column widths summing to 1130 pt across the 21 columns
-    col_widths = [38, 72, 34, 72, 66, 26, 44, 46, 46, 46, 46, 46, 46, 42, 42, 68, 68, 60, 44, 44, 62]
-    # Scale to exact 1130 pt
-    scale = 1130.0 / sum(col_widths)
-    col_widths = [w * scale for w in col_widths]
+    hdr_style = ParagraphStyle("PdfHdr", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=6, leading=7.5, textColor=colors.whitesmoke)
+    cell_style = ParagraphStyle("PdfCell", parent=styles["Normal"], fontName="Helvetica", fontSize=5.5, leading=7, textColor=colors.HexColor("#111827"))
+    pdf_headers = _CUSTOMER_REPORT_HEADERS[2:]
+    col_widths = [1130.0 / len(pdf_headers)] * len(pdf_headers)
 
     emitted = 0
+    cap_reached = False
     for branch in sorted(grouped_rows.keys()):
+        if cap_reached:
+            break
         for date_str in sorted(grouped_rows[branch].keys(), reverse=True):
+            if cap_reached:
+                break
             for queue_name in sorted(grouped_rows[branch][date_str].keys()):
                 if emitted >= 1000:
+                    cap_reached = True
                     break
                 rows = grouped_rows[branch][date_str][queue_name]
                 slice_rows = rows[: max(0, 1000 - emitted)]
@@ -1032,7 +1072,7 @@ def _write_customer_pdf_sync(
                 elements.append(Spacer(1, 8))
 
                 table_data = [[Paragraph(xml_escape(h), hdr_style) for h in pdf_headers]] + [
-                    [Paragraph(xml_escape("" if v is None else str(v)), cell_style) for v in row[1:]]
+                    [Paragraph(xml_escape("" if v is None else str(v)), cell_style) for v in row[2:]]
                     for row in slice_rows
                 ]
                 t = Table(table_data, colWidths=col_widths, repeatRows=1)
@@ -1057,18 +1097,28 @@ async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, f
     date_col = func.coalesce(Session.session_date, local_date_expr)
 
     from sqlalchemy.orm import aliased
+    from app.models.hospital import HospitalDepartment, HospitalFloor, TokenFeedback
+    from app.core.constants import format_role_label
     CompletedByUser = aliased(User)
 
     stmt = (
         select(
             Organization.name.label("branch_name"),
+            Organization.branch_type.label("branch_type"),
             Organization.timezone.label("branch_timezone"),
             date_col.label("date"),
             Queue.name.label("queue_name"),
+            Queue.prefix.label("queue_prefix"),
+            Queue.doctor_name.label("doctor_name"),
+            Queue.room_number.label("room_number"),
+            HospitalDepartment.name.label("department_name"),
+            HospitalFloor.name.label("floor_name"),
+            TokenFeedback.rating.label("feedback_rating"),
             Token.token_number,
             Token.assigned_line,
             Token.customer_name,
             Token.customer_phone,
+            Token.mr_number,
             Token.pax_count,
             Token.status,
             Token.created_at,
@@ -1082,9 +1132,11 @@ async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, f
             User.first_name.label("staff_first"),
             User.last_name.label("staff_last"),
             User.email.label("staff_email"),
+            User.role.label("staff_role"),
             CompletedByUser.first_name.label("completed_first"),
             CompletedByUser.last_name.label("completed_last"),
             CompletedByUser.email.label("completed_email"),
+            CompletedByUser.role.label("completed_role"),
             Token.removed_by,
             Token.skipped_at,
             Token.recalled_at,
@@ -1092,8 +1144,11 @@ async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, f
         )
         .select_from(Token)
         .join(Organization, Token.org_id == Organization.id)
-        .outerjoin(Session, and_(Token.queue_id == Session.queue_id, func.date(func.timezone(func.coalesce(Organization.timezone, 'UTC'), Token.created_at)) == Session.session_date))
+        .outerjoin(Session, Token.session_id == Session.id)
         .join(Queue, Token.queue_id == Queue.id)
+        .outerjoin(HospitalDepartment, Queue.department_id == HospitalDepartment.id)
+        .outerjoin(HospitalFloor, Queue.floor_id == HospitalFloor.id)
+        .outerjoin(TokenFeedback, TokenFeedback.token_id == Token.id)
         .outerjoin(User, Token.served_by_id == User.id)
         .outerjoin(CompletedByUser, Token.completed_by_id == CompletedByUser.id)
         .where(Organization.parent_organization_id == job.parent_org_id)
@@ -1160,7 +1215,9 @@ async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, f
 
     total_customers = 0
     total_wait_secs = 0.0
+    wait_denom = 0
     total_serve_secs = 0.0
+    serve_denom = 0
     served_count = 0
     cancelled_count = 0
     unique_branches: set[str] = set()
@@ -1173,6 +1230,7 @@ async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, f
             total_customers += 1
             row_counter += 1
             branch = r.branch_name or "Unknown"
+            is_hospital_row = (getattr(r, "branch_type", None) == "hospital")
             branch_tz = r.branch_timezone or "Asia/Kolkata"
             zinfo = tz_cache.get(branch_tz)
             if zinfo is None:
@@ -1188,43 +1246,53 @@ async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, f
             wait_mins = None
             if r.served_at and r.created_at:
                 w_secs = (r.served_at - r.created_at).total_seconds()
-                wait_mins = round(w_secs / 60, 2)
-                if status_str == "done":
-                    total_wait_secs += w_secs
+                if w_secs >= 0:
+                    wait_mins = round(w_secs / 60, 2)
+                    if status_str == "done":
+                        total_wait_secs += w_secs
+                        wait_denom += 1
 
             serve_mins = None
             if status_str == "done" and r.completed_at and r.served_at:
                 s_secs = (r.completed_at - r.served_at).total_seconds()
-                serve_mins = round(s_secs / 60, 2)
-                total_serve_secs += s_secs
+                if s_secs >= 0:
+                    serve_mins = round(s_secs / 60, 2)
+                    total_serve_secs += s_secs
+                    serve_denom += 1
 
             if status_str == "done":
                 served_count += 1
             elif status_str in ("skipped", "deleted"):
                 cancelled_count += 1
 
-            if r.staff_first or r.staff_last:
-                staff_name = f"{r.staff_first or ''} {r.staff_last or ''}".strip()
-            elif r.staff_email:
-                staff_name = r.staff_email.split("@")[0]
-            else:
-                staff_name = ""
+            def _fmt_actor(first, last, role_val, email_val) -> str:
+                full = f"{first or ''} {last or ''}".strip()
+                if full:
+                    return full
+                if role_val:
+                    return format_role_label(role_val, is_hospital=is_hospital_row)
+                return email_val.split("@")[0] if email_val else ""
 
-            if r.completed_first or r.completed_last:
-                completed_by_name = f"{r.completed_first or ''} {r.completed_last or ''}".strip()
-            elif r.completed_email:
-                completed_by_name = r.completed_email.split("@")[0]
-            else:
-                completed_by_name = ""
+            acting_served = _fmt_actor(r.staff_first, r.staff_last, getattr(r, "staff_role", None), r.staff_email)
+            acting_completed = _fmt_actor(r.completed_first, r.completed_last, getattr(r, "completed_role", None), r.completed_email)
+            doc_label = (getattr(r, "doctor_name", None) or "").strip() if is_hospital_row else ""
+
+            # Option A2: On Hospital branches, Served By / Completed By show the Doctor's name
+            # while Operated By preserves the actual console user who clicked Call / Complete.
+            served_by_display = (doc_label or acting_served) if (r.served_by_id or status_str in ("serving", "done")) else ""
+            completed_by_display = (doc_label or acting_completed) if status_str == "done" else ""
+            operated_by_display = acting_completed if (status_str == "done" and acting_completed) else acting_served
 
             pax_count_str = str(getattr(r, "pax_count", 1))
 
             if r.entry_type == "manual":
-                entry_type_label = "Manual"
+                entry_type_label = "Manual Entry"
             elif r.entry_type == "qr":
                 entry_type_label = "QR Code"
             elif r.entry_type == "auto":
-                entry_type_label = "Auto"
+                entry_type_label = "Auto Assigned"
+            elif r.entry_type == "appointment":
+                entry_type_label = "Appointment"
             else:
                 entry_type_label = r.entry_type or ""
 
@@ -1232,20 +1300,35 @@ async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, f
                 removed_by_label = "Customer"
             elif r.removed_by == "session_end":
                 removed_by_label = "System (Session End)"
+            elif r.removed_by == "appointment_cancelled":
+                removed_by_label = "Appointment Cancelled"
             elif r.removed_by:
-                removed_by_label = "Staff"
+                removed_by_label = format_role_label(r.removed_by, is_hospital=is_hospital_row)
             else:
                 removed_by_label = ""
 
+            if status_str == "waiting" and not r.served_at:
+                call_method_label = ""
+            elif r.called_via_invite:
+                call_method_label = "Invite by Number"
+            else:
+                call_method_label = "Call Next"
+
+            token_display = f"{getattr(r, 'queue_prefix', '') or ''}{r.token_number}"
             local_date = str(r.date) if r.date else fmt_local_date(r.created_at, zinfo)
 
             row_tuple = (
+                branch,
                 local_date,
-                r.token_number,
+                token_display,
                 q_name,
+                getattr(r, "department_name", None) or "",
+                getattr(r, "floor_name", None) or "",
+                getattr(r, "room_number", None) or "",
                 r.assigned_line if r.assigned_line is not None else "",
                 r.customer_name or "",
                 r.customer_phone or "",
+                getattr(r, "mr_number", None) or "",
                 pax_count_str,
                 status_str.title(),
                 fmt_local_time(r.created_at, zinfo),
@@ -1256,11 +1339,13 @@ async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, f
                 fmt_local_time(r.deleted_at, zinfo),
                 wait_mins if wait_mins is not None else "",
                 serve_mins if status_str == "done" and serve_mins is not None else "",
-                staff_name if status_str == "done" else "",
-                completed_by_name if status_str == "done" else "",
+                served_by_display,
+                completed_by_display,
+                operated_by_display,
                 removed_by_label,
-                "Skipped" if status_str == "skipped" else "Normal",
+                call_method_label,
                 entry_type_label,
+                getattr(r, "feedback_rating", None) or "",
                 branch_tz,
             )
 
@@ -1276,11 +1361,10 @@ async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, f
             d_map = b_map.setdefault(local_date, {})
             d_map.setdefault(q_name, []).append(row_tuple)
 
-        # Yield back to event loop between 2,000-row chunks so live HTTP/WS traffic stays responsive
         await asyncio.sleep(0)
 
-    avg_wait = round(total_wait_secs / served_count / 60, 2) if served_count > 0 else 0
-    avg_serve = round(total_serve_secs / served_count / 60, 2) if served_count > 0 else 0
+    avg_wait = round(total_wait_secs / wait_denom / 60, 2) if wait_denom > 0 else 0
+    avg_serve = round(total_serve_secs / serve_denom / 60, 2) if serve_denom > 0 else 0
 
     summary_rows: list[tuple[str, object]] = [
         ("Total Branches", len(unique_branches)),

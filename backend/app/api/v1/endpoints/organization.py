@@ -188,9 +188,10 @@ async def update_organization_settings(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Update the clinic settings. Accessible by admin."""
-    if current_user.role not in {"admin", "organization_admin", "super_admin"}:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only organization admins can update settings")
+    """Update the clinic settings. Accessible by branch admins and tier-2 managers."""
+    from app.core.constants import BRANCH_MANAGER_ROLES
+    if current_user.role not in (*BRANCH_MANAGER_ROLES, "organization_admin", "super_admin"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only branch admins or staff managers can update settings")
         
     target_org_id = current_user.org_id
     if current_user.role == "organization_admin":
@@ -367,9 +368,11 @@ async def request_password_change_otp(
     # Send email asynchronously
     success = await send_otp_email(current_user.email, otp)
     if not success:
-        # We don't fail the request completely to allow testing if SMTP isn't configured,
-        # since it logs the OTP. In strict prod, we might return 500.
-        pass
+        await redis.delete(otp_key)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email delivery is not configured or failed on the server. Please configure SMTP settings or contact your administrator.",
+        )
 
     return SuccessResponse(message="OTP sent to your email address")
 

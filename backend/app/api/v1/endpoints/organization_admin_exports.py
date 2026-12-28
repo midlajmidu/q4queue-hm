@@ -22,6 +22,16 @@ _MIME_BY_EXT = {
     ".pdf": "application/pdf",
 }
 
+_ALLOWED_REPORT_TYPES = {
+    "Customer Detailed Report",
+    "Executive Summary",
+    "Branch Performance Report",
+    "Staff Performance Report",
+    "Waiting Time Analysis",
+}
+_ALLOWED_FORMATS = {"EXCEL", "CSV", "PDF"}
+
+
 @router.post("/exports", response_model=ExportResponse, dependencies=[Depends(api_rate_limit)])
 async def request_export(
     request: ExportRequest,
@@ -30,20 +40,41 @@ async def request_export(
 ):
     if not current_user.parent_organization_id:
         raise HTTPException(status_code=400, detail="User not part of a parent organization")
+    if request.report_type not in _ALLOWED_REPORT_TYPES:
+        raise HTTPException(status_code=400, detail="Unsupported report type")
+    if request.format.upper() not in _ALLOWED_FORMATS:
+        raise HTTPException(status_code=400, detail="Unsupported export format")
+    if request.date_range == "Custom Date Range" and request.custom_start_date and request.custom_end_date:
+        if request.custom_start_date > request.custom_end_date:
+            raise HTTPException(status_code=400, detail="Start date cannot be after end date")
 
-    # Auto-recover any orphaned pending/processing jobs left behind by timeouts or restarts
+    # Verify requested branch_ids belong to this parent organization (prevents cross-tenant leak)
+    validated_branch_ids = None
+    if request.branch_ids:
+        from app.models.organization import Organization
+        res_orgs = await db.execute(
+            select(Organization.id).where(
+                Organization.parent_organization_id == current_user.parent_organization_id,
+                Organization.id.in_(request.branch_ids),
+            )
+        )
+        found = {row[0] for row in res_orgs.all()}
+        if len(found) != len(set(request.branch_ids)):
+            raise HTTPException(status_code=403, detail="One or more branches do not belong to your organization")
+        validated_branch_ids = [str(b) for b in found]
+
     await reap_stale_export_jobs(db, parent_org_id=current_user.parent_organization_id)
         
     job = ExportJob(
         parent_org_id=current_user.parent_organization_id,
         requested_by=current_user.id,
         report_type=request.report_type,
-        format=request.format,
+        format=request.format.upper(),
         filters={
             "date_range": request.date_range,
             "custom_start_date": request.custom_start_date,
             "custom_end_date": request.custom_end_date,
-            "branch_ids": [str(b) for b in request.branch_ids] if request.branch_ids else None,
+            "branch_ids": validated_branch_ids,
             "queue_names": request.queue_names
         }
     )
@@ -94,10 +125,14 @@ async def download_export(
     if job.status != "completed" or not job.file_path:
         raise HTTPException(status_code=400, detail="File is not ready for download")
         
-    if not os.path.exists(job.file_path):
+    real_path = os.path.realpath(job.file_path)
+    from app.services.export_generator import EXPORTS_DIR
+    if not real_path.startswith(os.path.realpath(EXPORTS_DIR) + os.sep):
+        raise HTTPException(status_code=403, detail="Invalid export file path")
+    if not os.path.exists(real_path):
         raise HTTPException(status_code=404, detail="File missing on server")
         
-    filename = os.path.basename(job.file_path)
+    filename = os.path.basename(real_path)
     ext = os.path.splitext(filename)[1].lower()
     return FileResponse(
         path=job.file_path,

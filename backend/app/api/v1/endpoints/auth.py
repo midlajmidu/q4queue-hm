@@ -324,9 +324,22 @@ async def request_forgot_password_otp(
 
     otp = "".join(str(secrets.randbelow(10)) for _ in range(6))
     redis = get_redis()
+    cooldown_key = f"otp:forgot_pwd:cooldown:{clean_email}"
+    if await redis.get(cooldown_key):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Please wait 60 seconds before requesting another OTP.",
+        )
     otp_key = f"otp:forgot_pwd:{clean_email}"
     await redis.setex(otp_key, 300, otp)
-    await send_otp_email(user.email, otp)
+    sent = await send_otp_email(user.email, otp)
+    if not sent:
+        await redis.delete(otp_key)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email delivery is not configured or failed on the server. Please configure SMTP settings or contact your administrator.",
+        )
+    await redis.setex(cooldown_key, 60, "1")
         
     return {"message": "A verification OTP has been sent to your email address."}
 

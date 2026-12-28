@@ -806,11 +806,9 @@ export default function OverviewPage() {
 
                 {/* Action Buttons — pushed right */}
                 <div className="flex flex-wrap flex-col md:flex-row gap-2.5 w-full md:w-auto md:ml-auto">
-                  {isHospital && orgSlug && (
-                    <a
-                      href={`/display/hospital/${orgSlug}`}
-                      target="_blank"
-                      rel="noreferrer"
+                  {isHospital && isStaff && queues.length > 0 && (
+                    <Link
+                      href={`${dashBase}/queues/${queues[0].id}`}
                       className="saas-btn w-full md:w-auto justify-center"
                       style={{
                         display: "inline-flex",
@@ -820,59 +818,14 @@ export default function OverviewPage() {
                         fontSize: 12.5,
                         fontWeight: 600,
                         borderRadius: 8,
-                        background: "#eff6ff",
-                        color: "#1d4ed8",
-                        border: "1px solid #bfdbfe",
+                        background: "#4f46e5",
+                        color: "#ffffff",
+                        border: "1px solid #4338ca",
                         textDecoration: "none",
                       }}
                     >
-                      <Tv size={13.5} color="#1d4ed8" strokeWidth={2} />
-                      Overall Display
-                    </a>
-                  )}
-                  {isHospital && isStaff && queues.length > 0 && (
-                    <>
-                      <Link
-                        href={`${dashBase}/queues/${queues[0].id}`}
-                        className="saas-btn w-full md:w-auto justify-center"
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 7,
-                          padding: "7.5px 14px",
-                          fontSize: 12.5,
-                          fontWeight: 600,
-                          borderRadius: 8,
-                          background: "#4f46e5",
-                          color: "#ffffff",
-                          border: "1px solid #4338ca",
-                          textDecoration: "none",
-                        }}
-                      >
-                        Open {queues[0].doctor_name || queues[0].name}
-                      </Link>
-                      <a
-                        href={`/display/${queues[0].id}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="saas-btn w-full md:w-auto justify-center"
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 7,
-                          padding: "7.5px 14px",
-                          fontSize: 12.5,
-                          fontWeight: 600,
-                          borderRadius: 8,
-                          background: "#f5f3ff",
-                          color: "#5b21b6",
-                          border: "1px solid #ddd6fe",
-                          textDecoration: "none",
-                        }}
-                      >
-                        Queue Display
-                      </a>
-                    </>
+                      Open {queues[0].doctor_name || queues[0].name}
+                    </Link>
                   )}
                   {isHospital && !isStaff && orgSlug && (
                     <a

@@ -73,8 +73,8 @@ export default function BranchAdminsOverview({ branchId, data, onUpdate }: { bra
                                         <span className="text-xs font-medium text-slate-600">{admin.status}</span>
                                     </div>
                                 </td>
-                                <td className="px-5 py-3 text-center text-sm text-slate-600 capitalize">
-                                    {admin.role.replace('_', ' ')}
+                                <td className="px-5 py-3 text-center text-sm text-slate-600">
+                                    {admin.role === "branch_admin" || admin.role === "admin" ? "Admin" : admin.role.replace(/_/g, " ")}
                                 </td>
                                 <td className="px-5 py-3 text-slate-500 text-xs">
                                     {admin.last_login && admin.last_login !== 'Never' 

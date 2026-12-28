@@ -244,8 +244,14 @@ export default function OrgAdminDashboard() {
 
                             {/* Avg Wait Time */}
                             {(() => {
+                                const parseMins = (s: string) => {
+                                    const h = s.match(/(\d+)\s*h/i);
+                                    const m = s.match(/(\d+)\s*m/i);
+                                    if (h || m) return (h ? parseInt(h[1], 10) * 60 : 0) + (m ? parseInt(m[1], 10) : 0);
+                                    return parseFloat(s) || 0;
+                                };
                                 const waitStr = String(data.dynamic_insights.average_wait_time || "0");
-                                const waitNum = parseInt(waitStr.replace(/[^0-9]/g, '')) || 0;
+                                const waitNum = parseMins(waitStr);
                                 const bgClass = waitNum >= 15 ? "bg-rose-50/50 border-rose-100" : waitNum >= 12 ? "bg-amber-50/50 border-amber-100" : "bg-slate-50/50 border-slate-200";
                                 const textClass = waitNum >= 15 ? "text-rose-600" : waitNum >= 12 ? "text-amber-600" : "text-slate-900";
                                 
@@ -271,8 +277,14 @@ export default function OrgAdminDashboard() {
 
                             {/* Avg Service Time */}
                             {(() => {
+                                const parseMins = (s: string) => {
+                                    const h = s.match(/(\d+)\s*h/i);
+                                    const m = s.match(/(\d+)\s*m/i);
+                                    if (h || m) return (h ? parseInt(h[1], 10) * 60 : 0) + (m ? parseInt(m[1], 10) : 0);
+                                    return parseFloat(s) || 0;
+                                };
                                 const servStr = String(data.dynamic_insights.average_service_time || "0");
-                                const servNum = parseInt(servStr.replace(/[^0-9]/g, '')) || 0;
+                                const servNum = parseMins(servStr);
                                 const bgClass = servNum >= 10 ? "bg-rose-50/50 border-rose-100" : servNum >= 8 ? "bg-amber-50/50 border-amber-100" : "bg-slate-50/50 border-slate-200";
                                 const textClass = servNum >= 10 ? "text-rose-600" : servNum >= 8 ? "text-amber-600" : "text-slate-900";
                                 

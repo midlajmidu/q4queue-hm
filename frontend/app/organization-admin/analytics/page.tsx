@@ -191,7 +191,7 @@ export default function AnalyticsPage() {
             const url = window.URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
-            link.setAttribute('download', `q4queue_analytics_${new Date().toISOString().split('T')[0]}.xlsx`);
+            link.setAttribute('download', `q4queue_analytics_${new Date().toISOString().split('T')[0]}.csv`);
             document.body.appendChild(link);
             link.click();
             link.parentNode?.removeChild(link);

@@ -265,21 +265,15 @@ export default function EditBranchModal({ isOpen, onClose, onUpdated, branch }: 
                                         <div>
                                             <h4 className="text-sm font-bold text-slate-900">Delete Branch</h4>
                                             <p className="text-sm text-slate-500 mt-0.5">
-                                                Permanently remove this branch and all its data. This action cannot be undone.
+                                                Permanent branch deletion is restricted to Super Admin to protect historical data. Use the Active/Inactive toggle on the branch page to disable this branch.
                                             </p>
                                         </div>
-                                        {!showDeleteConfirm && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setShowDeleteConfirm(true)}
-                                                className="px-4 py-2 text-sm font-bold rounded-lg transition-all flex items-center justify-center gap-2 whitespace-nowrap bg-red-50 text-red-700 hover:bg-red-100 border border-transparent"
-                                            >
-                                                Delete Branch
-                                            </button>
-                                        )}
+                                        <span className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap">
+                                            Super Admin Only
+                                        </span>
                                     </div>
 
-                                    {showDeleteConfirm && (
+                                    {false && showDeleteConfirm && (
                                         <div className="p-4 bg-red-50/80 border-t border-red-100">
                                             <div className="flex items-start gap-3 mb-4">
                                                 <div className="p-2 bg-red-100 text-red-600 rounded-lg shrink-0">

@@ -170,6 +170,13 @@ async def get_current_user(
             logger.warning("Token issued before last password change | user_id=%s", user_id)
             raise _CREDENTIALS_EXCEPTION
 
+    # ── Read-Only Impersonation Enforcement ───────────────────────
+    is_read_only = bool(payload.get("is_read_only", False))
+    try:
+        # Attached later on request.state inside get_current_active_user via flag on instance
+        setattr(user, "_jwt_is_read_only", is_read_only)
+    except Exception:
+        pass
     return user
 
 
@@ -185,6 +192,12 @@ async def get_current_active_user(
     active-user dependency without the inline is_active check.
     Also blocks access if the user has not completed first-time password change.
     """
+    if getattr(current_user, "_jwt_is_read_only", False) and request.method not in ("GET", "HEAD", "OPTIONS"):
+        if not request.url.path.endswith("/users/me/heartbeat"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Read-only administrative view: modifications are disabled.",
+            )
     if current_user.is_first_login and not getattr(request.state, "is_impersonating", False):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

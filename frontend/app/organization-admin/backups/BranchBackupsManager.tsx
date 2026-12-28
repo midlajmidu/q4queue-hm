@@ -249,14 +249,35 @@ export default function BranchBackupsManager() {
                                             </td>
                                             <td className="p-4 text-right whitespace-nowrap">
                                                 {b.status === 'success' && (
-                                                    <a
-                                                        href={`/api/v1/organization-admin/branches/${selectedBranchId}/backups/${b.id}/download`}
-                                                        download={b.filename}
-                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 text-slate-700 hover:text-indigo-600 text-xs font-medium rounded-lg transition-colors shadow-sm"
+                                                    <button
+                                                        type="button"
+                                                        onClick={async () => {
+                                                            try {
+                                                                const { getToken } = await import("@/lib/auth");
+                                                                const token = getToken("org_admin");
+                                                                const res = await fetch(
+                                                                    `/api/v1/organization-admin/branches/${selectedBranchId}/backups/${b.id}/download`,
+                                                                    { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+                                                                );
+                                                                if (!res.ok) throw new Error(`Download failed (${res.status})`);
+                                                                const blob = await res.blob();
+                                                                const url = window.URL.createObjectURL(blob);
+                                                                const a = document.createElement("a");
+                                                                a.href = url;
+                                                                a.download = b.filename || "branch-backup.q4branchbackup";
+                                                                document.body.appendChild(a);
+                                                                a.click();
+                                                                a.remove();
+                                                                window.URL.revokeObjectURL(url);
+                                                            } catch (err: any) {
+                                                                toast.error(err?.message || "Failed to download backup");
+                                                            }
+                                                        }}
+                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 text-slate-700 hover:text-indigo-600 text-xs font-medium rounded-lg transition-colors shadow-sm cursor-pointer"
                                                         title="Download Snapshot"
                                                     >
                                                         <Download size={14} /> Download
-                                                    </a>
+                                                    </button>
                                                 )}
                                             </td>
                                         </tr>

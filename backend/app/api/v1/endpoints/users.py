@@ -52,7 +52,14 @@ async def update_me(
 ) -> UserResponse:
     """
     Protected endpoint — updates caller's own profile.
+    Hospital doctors have read-only profile access.
     """
+    if current_user.role == "doctor":
+        from fastapi import HTTPException, status
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Doctor profile details are read-only. Contact a hospital admin to update them.",
+        )
     logger.debug("PATCH /me | user_id=%s org_id=%s", current_user.id, current_user.org_id)
     
     if body.first_name is not None:

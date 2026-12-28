@@ -4,6 +4,7 @@ import React, { Suspense, use, useCallback, useEffect, useRef, useState } from "
 import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { config } from "@/lib/config";
+import { getToken } from "@/lib/auth";
 import type { HospitalDisplayResponse } from "@/types/api";
 import { NowServingHospitalBoard } from "@/components/display/NowServingHospitalBoard";
 
@@ -18,6 +19,7 @@ function HospitalDisplayContent({ branchSlug }: { branchSlug: string }) {
 
     const [snapshot, setSnapshot] = useState<HospitalDisplayResponse | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [accessDenied, setAccessDenied] = useState<string | null>(null);
     const [connected, setConnected] = useState(false);
     const wsRef = useRef<WebSocket | null>(null);
     const reconnectRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -42,12 +44,38 @@ function HospitalDisplayContent({ branchSlug }: { branchSlug: string }) {
 
     useEffect(() => {
         unmountedRef.current = false;
-        fetchSnapshot();
+        setAccessDenied(null);
+
+        const init = async () => {
+            // If a logged-in browser (e.g., Doctor) opens a dept/floor display, enforce assignment guard.
+            // Unauthenticated Smart TVs have no token and remain public.
+            const hasSessionToken = typeof window !== "undefined" && Boolean(getToken());
+            if (hasSessionToken && (deptId || floorId)) {
+                try {
+                    await api.checkHospitalDisplayAccess(branchSlug, {
+                        department_id: deptId,
+                        floor_id: floorId,
+                    });
+                } catch (err: any) {
+                    if (err?.status === 403 && !unmountedRef.current) {
+                        setAccessDenied(err?.detail || "You are not assigned to this display screen.");
+                        return;
+                    }
+                }
+            }
+            fetchSnapshot();
+        };
+
+        init();
 
         const connectWs = () => {
             if (unmountedRef.current) return;
             try {
-                const wsUrl = `${config.wsBaseUrl}/hospital/${encodeURIComponent(branchSlug)}`;
+                const qs = new URLSearchParams();
+                if (floorId) qs.set("floor_id", floorId);
+                if (deptId) qs.set("department_id", deptId);
+                const query = qs.toString();
+                const wsUrl = `${config.wsBaseUrl}/hospital/${encodeURIComponent(branchSlug)}${query ? `?${query}` : ""}`;
                 const ws = new WebSocket(wsUrl);
                 wsRef.current = ws;
 
@@ -55,8 +83,18 @@ function HospitalDisplayContent({ branchSlug }: { branchSlug: string }) {
                     if (!unmountedRef.current) setConnected(true);
                 };
 
-                ws.onmessage = () => {
-                    // Refresh authoritative display snapshot whenever any branch queue updates
+                ws.onmessage = (event) => {
+                    try {
+                        const msg = JSON.parse(event.data);
+                        const payload = msg?.type === "hospital_display_snapshot" ? msg.data : msg;
+                        if (payload && Array.isArray(payload.rows) && !unmountedRef.current) {
+                            setSnapshot(payload as HospitalDisplayResponse);
+                            setError(null);
+                            return;
+                        }
+                    } catch {
+                        // Fall through to authoritative HTTP refresh
+                    }
                     fetchSnapshot();
                 };
 
@@ -86,10 +124,22 @@ function HospitalDisplayContent({ branchSlug }: { branchSlug: string }) {
             if (reconnectRef.current) clearTimeout(reconnectRef.current);
             if (wsRef.current) wsRef.current.close();
         };
-    }, [branchSlug, fetchSnapshot]);
+    }, [branchSlug, floorId, deptId, fetchSnapshot]);
 
     const origin = typeof window !== "undefined" ? window.location.origin : "";
     const qrUrl = `${origin}/join/hospital/${branchSlug}`;
+
+    if (accessDenied) {
+        return (
+            <div className="min-h-screen bg-[#f5f6f8] flex items-center justify-center p-8 text-center">
+                <div className="bg-white border border-slate-200 rounded-2xl p-8 max-w-md shadow-sm">
+                    <div className="text-xs font-bold uppercase tracking-widest text-rose-600 mb-2">403 · Access Restricted</div>
+                    <h1 className="text-xl font-bold text-[#111827]">Display Screen Locked</h1>
+                    <p className="text-sm text-[#6b7280] mt-2">{accessDenied}</p>
+                </div>
+            </div>
+        );
+    }
 
     if (error && !snapshot) {
         return (

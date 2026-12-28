@@ -290,7 +290,7 @@ async def get_overview_metrics(
         staff_performance_data = [
             {
                 "staff_id": str(row.id),
-                "name": f"{row.first_name} {row.last_name}".strip() if row.first_name else row.email.split('@')[0],
+                "name": f"{row.first_name or ''} {row.last_name or ''}".strip() or row.email.split('@')[0],
                 "total_served": row.total_served,
                 "avg_serve": float(row.avg_serve) if row.avg_serve else 0,
             }
@@ -795,13 +795,20 @@ async def get_analytics_csv_data(
             service_line = ""
 
         entry_type = getattr(token, "entry_type", "qr")
-        entry_method = "Manual Entry" if entry_type == "manual" else ("Auto Assigned" if entry_type == "auto" else "QR Code")
+        entry_method = (
+            "Manual Entry" if entry_type == "manual"
+            else "Auto Assigned" if entry_type == "auto"
+            else "Appointment" if entry_type == "appointment"
+            else "QR Code"
+        )
 
         removed_by_label = ""
         if token.removed_by == "customer":
             removed_by_label = "Customer"
         elif token.removed_by == "session_end":
             removed_by_label = "System (Session End)"
+        elif token.removed_by == "appointment_cancelled":
+            removed_by_label = "Appointment Cancelled"
         elif token.removed_by:
             removed_by_label = "Staff"
 

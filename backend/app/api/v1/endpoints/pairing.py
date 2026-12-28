@@ -5,7 +5,7 @@ import string
 import uuid
 from typing import Dict, Any
 
-from fastapi import APIRouter, HTTPException, status, Depends
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -20,11 +20,13 @@ from app.middleware.rate_limiter import api_rate_limit, join_rate_limit
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
+
 class ConnectPairingRequest(BaseModel):
     pair_code: str
     queue_id: uuid.UUID | None = None
-    display_type: str = "queue"  # "queue" | "hospital_overall" | "hospital_floor"
+    display_type: str = "queue"  # "queue" | "hospital_overall" | "hospital_department" | "hospital_floor"
     branch_slug: str | None = None
+    department_id: uuid.UUID | None = None
     floor_id: uuid.UUID | None = None
 
 
@@ -39,16 +41,15 @@ async def generate_pairing_code() -> Dict[str, Any]:
     Stored in Redis with a 300 second (5 min) TTL.
     """
     redis = get_redis()
-    
-    # Generate a unique 6-character uppercase alphanumeric code
-    for _ in range(10): # try up to 10 times to avoid collisions
+
+    for _ in range(10):
         code = "".join(secrets.choice(string.ascii_uppercase) for _ in range(6))
         redis_key = f"pairing:{code}"
         payload = json.dumps({"status": "waiting"})
         if await redis.set(redis_key, payload, ex=300, nx=True):
             logger.info("Generated one-time display pairing code")
             return {"code": code}
-            
+
     raise HTTPException(status_code=500, detail="Could not generate unique pairing code")
 
 
@@ -60,33 +61,103 @@ async def generate_pairing_code() -> Dict[str, Any]:
 async def connect_pairing_code(
     req: ConnectPairingRequest,
     current_user: User = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ) -> Dict[str, Any]:
     """
-    Called by the Staff Dashboard to connect a pairing code to a queue or hospital display board.
+    Called by the Dashboard to connect a pairing code to a queue, overall, department, or floor display board.
     """
-    from app.core.deps import ensure_staff_can_access_queue
+    from app.core.deps import ensure_staff_can_access_queue, get_allowed_queue_ids
     from app.models.organization import Organization
+    from app.models.hospital import HospitalDepartment, HospitalFloor
+
+    if not current_user.org_id:
+        raise HTTPException(status_code=400, detail="Branch context is required to pair a display.")
 
     display_type = (req.display_type or "queue").strip().lower()
-    if display_type not in ("queue", "hospital_overall", "hospital_floor"):
+    if display_type not in ("queue", "hospital_overall", "hospital_department", "hospital_floor"):
         raise HTTPException(status_code=400, detail="Invalid display_type.")
 
     redirect_payload: Dict[str, Any]
-    if display_type in ("hospital_overall", "hospital_floor"):
-        org = await db.get(Organization, current_user.org_id) if current_user.org_id else None
+    if display_type in ("hospital_overall", "hospital_department", "hospital_floor"):
+        org = await db.get(Organization, current_user.org_id)
         if not org or org.branch_type != "hospital":
             raise HTTPException(status_code=400, detail="Hospital display pairing requires a Hospital branch.")
-        redirect_payload = {
-            "action": "redirect",
-            "display_type": display_type,
-            "branch_slug": req.branch_slug or org.slug,
-            "floor_id": str(req.floor_id) if (display_type == "hospital_floor" and req.floor_id) else None,
-        }
+
+        # Always derive branch_slug from the authenticated user's branch (never trust client input).
+        server_slug = org.slug
+        allowed = await get_allowed_queue_ids(db, current_user)
+
+        if display_type == "hospital_department":
+            if not req.department_id:
+                raise HTTPException(status_code=400, detail="department_id is required for department display pairing.")
+            dept = await db.scalar(
+                select(HospitalDepartment).where(
+                    HospitalDepartment.id == req.department_id,
+                    HospitalDepartment.org_id == org.id,
+                    HospitalDepartment.is_active == True,
+                )
+            )
+            if not dept:
+                raise HTTPException(status_code=404, detail="Department not found.")
+            if allowed is not None:
+                if not allowed:
+                    raise HTTPException(status_code=403, detail="You are not assigned to this department's display.")
+                has_access = await db.scalar(
+                    select(Queue.id).where(
+                        Queue.org_id == org.id,
+                        Queue.id.in_(list(allowed)),
+                        Queue.department_id == dept.id,
+                        Queue.is_deleted == False,
+                    ).limit(1)
+                )
+                if not has_access:
+                    raise HTTPException(status_code=403, detail="You are not assigned to this department's display.")
+            redirect_payload = {
+                "action": "redirect",
+                "display_type": "hospital_department",
+                "branch_slug": server_slug,
+                "department_id": str(dept.id),
+            }
+        elif display_type == "hospital_floor":
+            if not req.floor_id:
+                raise HTTPException(status_code=400, detail="floor_id is required for floor display pairing.")
+            fl = await db.scalar(
+                select(HospitalFloor).where(
+                    HospitalFloor.id == req.floor_id,
+                    HospitalFloor.org_id == org.id,
+                    HospitalFloor.is_active == True,
+                )
+            )
+            if not fl:
+                raise HTTPException(status_code=404, detail="Floor not found.")
+            if allowed is not None:
+                if not allowed:
+                    raise HTTPException(status_code=403, detail="You are not assigned to this floor's display.")
+                has_access = await db.scalar(
+                    select(Queue.id).where(
+                        Queue.org_id == org.id,
+                        Queue.id.in_(list(allowed)),
+                        Queue.floor_id == fl.id,
+                        Queue.is_deleted == False,
+                    ).limit(1)
+                )
+                if not has_access:
+                    raise HTTPException(status_code=403, detail="You are not assigned to this floor's display.")
+            redirect_payload = {
+                "action": "redirect",
+                "display_type": "hospital_floor",
+                "branch_slug": server_slug,
+                "floor_id": str(fl.id),
+            }
+        else:
+            redirect_payload = {
+                "action": "redirect",
+                "display_type": "hospital_overall",
+                "branch_slug": server_slug,
+            }
     else:
         if not req.queue_id:
             raise HTTPException(status_code=400, detail="queue_id is required for queue display pairing.")
-        # 1. Validate the queue ownership & hospital staff assignment
         queue = await db.scalar(
             select(Queue).where(
                 Queue.id == req.queue_id,
@@ -108,16 +179,13 @@ async def connect_pairing_code(
     if len(code) != 6 or any(ch not in string.ascii_uppercase for ch in code):
         raise HTTPException(status_code=400, detail="Invalid pairing code")
     redis_key = f"pairing:{code}"
-    
-    # 2. Try to atomically delete the key. If it returns 0, it means it was invalid, expired, or claimed by someone else.
+
     claimed = await redis.getdel(redis_key)
     if not claimed:
         raise HTTPException(status_code=400, detail="Invalid, expired, or already used pairing code")
-        
-    # 3. Publish the redirect action to the TV's waiting channel
+
     pubsub_channel = f"pairing_channel:{code}"
-    
     await redis.publish(pubsub_channel, json.dumps(redirect_payload))
     logger.info("Pairing code connected successfully | type=%s user_id=%s", display_type, current_user.id)
-    
+
     return {"status": "success", "message": "Display connected successfully"}

@@ -42,8 +42,9 @@ export default function BranchActivityTimeline({ data, traffic: rawTraffic }: { 
                 const ampm = i < 12 ? "AM" : "PM";
                 const disp = i <= 12 ? (i === 0 ? 12 : i) : i - 12;
                 const hourStr = `${disp} ${ampm}`;
+                const hourColonStr = `${disp}:00 ${ampm}`;
                 
-                const existing = rawTraffic.peak_traffic.find((pt: any) => pt.hour === hourStr);
+                const existing = rawTraffic.peak_traffic.find((pt: any) => pt.hour === hourStr || pt.hour === hourColonStr);
                 fullDayData.push({
                     time: hourStr,
                     customers: existing ? existing.customers_arrived : 0

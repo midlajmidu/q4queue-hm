@@ -732,15 +732,6 @@ export default function QueuesPage({ params }: PageProps) {
                     <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                         {isHospital && (
                             <>
-                                <a
-                                    href={`/display/hospital/${orgSlug}`}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="h-9 px-3 rounded-lg border border-blue-200 dark:border-blue-800/50 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
-                                >
-                                    <Tv className="w-3.5 h-3.5" />
-                                    <span>Overall Display</span>
-                                </a>
                                 {!isStaff && (
                                     <>
                                         <a
@@ -848,7 +839,9 @@ export default function QueuesPage({ params }: PageProps) {
                     >
                         All Floors
                     </button>
-                    {hospitalFloors.map((fl) => (
+                    {hospitalFloors
+                        .filter((fl) => !isStaff || queues.some((q) => q.floor_id === fl.id))
+                        .map((fl) => (
                         <button
                             key={fl.id}
                             type="button"
@@ -862,17 +855,6 @@ export default function QueuesPage({ params }: PageProps) {
                             {fl.name}
                         </button>
                     ))}
-                    {selectedHospitalFloorId !== "all" && (
-                        <a
-                            href={`/display/hospital/${orgSlug}?floor=${encodeURIComponent(selectedHospitalFloorId)}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100"
-                        >
-                            <Tv className="w-3.5 h-3.5" />
-                            Open Floor Display
-                        </a>
-                    )}
                 </div>
             )}
 
@@ -935,17 +917,6 @@ export default function QueuesPage({ params }: PageProps) {
                                                     {group.items.length}
                                                 </span>
                                             </div>
-                                            {key !== "__unassigned__" && (
-                                                <a
-                                                    href={`/display/hospital/${orgSlug}?dept=${encodeURIComponent(key)}`}
-                                                    target="_blank"
-                                                    rel="noreferrer"
-                                                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
-                                                >
-                                                    <Tv className="w-3.5 h-3.5" />
-                                                    Dept Display
-                                                </a>
-                                            )}
                                         </div>
                                         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17.5rem),1fr))] gap-4">
                                             {group.items.map((q) => (

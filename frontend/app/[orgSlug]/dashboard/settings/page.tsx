@@ -3,10 +3,11 @@
 import React, { useState, useEffect } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { OrganizationSettingsResponse, User } from "@/types/api";
-import { Lock, CheckCircle, AlertCircle, Eye, EyeOff, Building2, Shield, Zap, Globe, Stethoscope, CalendarDays } from "lucide-react";
+import { Lock, CheckCircle, AlertCircle, Eye, EyeOff, Building2, Shield, Zap, Globe, Stethoscope, CalendarDays, Tv } from "lucide-react";
 import { HospitalSetupTab } from "@/components/hospital/HospitalSetupTab";
+import { DisplaySettingsTab } from "@/components/hospital/DisplaySettingsTab";
 import { AppointmentsSettingsTab } from "@/components/settings/AppointmentsSettingsTab";
-import { isBranchManager } from "@/lib/roles";
+import { isBranchManager, isRestrictedStaff } from "@/lib/roles";
 import { PageWrapper } from "@/components/PageWrapper";
 import { useParams } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
@@ -170,9 +171,9 @@ const STYLES = `
 
 export default function SettingsPage() {
     // Layout State
-    const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'appointments' | 'hospital'>('profile');
+    const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'display' | 'appointments' | 'hospital'>('profile');
     const [showUnsavedModal, setShowUnsavedModal] = useState(false);
-    const [pendingTab, setPendingTab] = useState<'profile' | 'security' | 'appointments' | 'hospital' | null>(null);
+    const [pendingTab, setPendingTab] = useState<'profile' | 'security' | 'display' | 'appointments' | 'hospital' | null>(null);
     const params = useParams();
     const orgSlug = params?.orgSlug as string;
     const { user, isReadOnly: authReadOnly } = useAuth();
@@ -180,6 +181,7 @@ export default function SettingsPage() {
     const isGlobalOrOrgAdmin = user?.role === "super_admin" || user?.role === "organization_admin";
     const isReadOnly = !!authReadOnly || isGlobalOrOrgAdmin;
     const isAdmin = isBranchManager(user?.role);
+    const isDoctor = isRestrictedStaff(user?.role);
 
     // Clinic Info State
     const [settings, setSettings] = useState<OrganizationSettingsResponse | null>(null);
@@ -268,7 +270,7 @@ export default function SettingsPage() {
                     api.getMyProfile()
                 ]);
                 setSettings(data);
-                setSettings(data);
+                setMyProfile(profile);
                 setName(data.name);
                 setAddress(data.address || "");
                 setPhone(data.phone_number || "");
@@ -324,7 +326,7 @@ export default function SettingsPage() {
         }
     };
 
-    const handleTabChange = (tab: 'profile' | 'security' | 'appointments' | 'hospital') => {
+    const handleTabChange = (tab: 'profile' | 'security' | 'display' | 'appointments' | 'hospital') => {
         if (hasUnsavedChanges) {
             setPendingTab(tab);
             setShowUnsavedModal(true);
@@ -350,9 +352,13 @@ export default function SettingsPage() {
         setPendingTab(null);
     };
 
+    const isHospitalBranch = settings?.branch_type === "hospital";
+    const isHospitalDoctor = isHospitalBranch && isDoctor;
+    const isProfileReadOnly = isReadOnly || isHospitalDoctor;
+
     const handleSaveInfo = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (isReadOnly) return;
+        if (isProfileReadOnly) return;
         setInfoError(null);
         setInfoSuccess(null);
         setIsSavingInfo(true);
@@ -496,6 +502,14 @@ export default function SettingsPage() {
                             >
                                 <Shield size={18} /> Security
                             </button>
+                            {settings?.branch_type === "hospital" && (
+                                <button
+                                    onClick={() => handleTabChange('display')}
+                                    className={`tab-btn ${activeTab === 'display' ? 'active' : ''}`}
+                                >
+                                    <Tv size={18} /> Display
+                                </button>
+                            )}
                             {settings?.appointment_feature_enabled && (isAdmin || isGlobalOrOrgAdmin) && (
                                 <button
                                     onClick={() => handleTabChange('appointments')}
@@ -576,11 +590,11 @@ export default function SettingsPage() {
                                                     </div>
                                                     <div>
                                                         <label className="lbl">First Name</label>
-                                                        <input type="text" disabled={isReadOnly} required value={firstName} onChange={(e) => setFirstName(e.target.value)} className="premium-input capitalize disabled:opacity-60 disabled:cursor-not-allowed" placeholder="e.g. John" />
+                                                        <input type="text" disabled={isProfileReadOnly} required value={firstName} onChange={(e) => setFirstName(e.target.value)} className="premium-input capitalize disabled:opacity-60 disabled:cursor-not-allowed" placeholder="e.g. John" />
                                                     </div>
                                                     <div>
                                                         <label className="lbl">Last Name</label>
-                                                        <input type="text" disabled={isReadOnly} required value={lastName} onChange={(e) => setLastName(e.target.value)} className="premium-input capitalize disabled:opacity-60 disabled:cursor-not-allowed" placeholder="e.g. Doe" />
+                                                        <input type="text" disabled={isProfileReadOnly} required value={lastName} onChange={(e) => setLastName(e.target.value)} className="premium-input capitalize disabled:opacity-60 disabled:cursor-not-allowed" placeholder="e.g. Doe" />
                                                     </div>
                                                     <div style={{ gridColumn: '1 / -1' }}>
                                                         <label className="lbl" style={{ display: "flex", alignItems: "center", gap: 6 }} title="Your email address used for login.">
@@ -646,10 +660,12 @@ export default function SettingsPage() {
                                         </div>
 
                                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: 32, paddingTop: 24, borderTop: `1px solid ${C.borderLight}` }}>
-                                            {isReadOnly ? (
-                                                <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 text-xs font-semibold border border-violet-200 dark:border-violet-800/40">
-                                                    <Eye size={14} className="text-violet-600 dark:text-violet-400" />
-                                                    Read-Only View: Branch settings can only be edited by the branch admin
+                                            {isProfileReadOnly ? (
+                                                <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-semibold border border-blue-200 dark:border-blue-800/40">
+                                                    <Eye size={14} className="text-blue-600 dark:text-blue-400" />
+                                                    {isHospitalDoctor
+                                                        ? "Read-Only Profile: Contact a hospital admin to update your details"
+                                                        : "Read-Only View: Branch settings can only be edited by the branch admin"}
                                                 </span>
                                             ) : (
                                                 <>
@@ -934,6 +950,10 @@ export default function SettingsPage() {
                                     </form>
                                     )}
                                 </div>
+                            )}
+
+                            {activeTab === 'display' && settings?.branch_type === "hospital" && (
+                                <DisplaySettingsTab orgSlug={orgSlug} isDoctor={isHospitalDoctor} />
                             )}
 
                             {activeTab === 'appointments' && settings?.appointment_feature_enabled && (isAdmin || isGlobalOrOrgAdmin) && (

@@ -102,7 +102,7 @@ async def restore_backup(
     if not current_user.parent_organization_id:
         raise HTTPException(status_code=400, detail="User is not associated with a parent organization")
         
-    safe_filename = os.path.basename(file.filename)
+    safe_filename = os.path.basename(file.filename or "")
     if not safe_filename.endswith(".q4backup"):
         raise HTTPException(status_code=400, detail="Invalid backup file format")
         

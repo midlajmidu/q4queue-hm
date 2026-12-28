@@ -15,8 +15,10 @@ settings = get_settings()
 def _send_email_sync(to_email: str, subject: str, html_body: str) -> bool:
     if not settings.SMTP_HOST or not settings.SMTP_USER or not settings.SMTP_PASSWORD:
         logger.warning(
-            f"SMTP not configured! Would have sent email to {to_email} with subject: {subject}. "
-            f"HTML Body: {html_body}"
+            "SMTP not configured (set SMTP_HOST, SMTP_USER, SMTP_PASSWORD in backend/.env). "
+            "Email NOT sent to %s | subject=%s",
+            to_email,
+            subject,
         )
         return False
 
@@ -24,19 +26,29 @@ def _send_email_sync(to_email: str, subject: str, html_body: str) -> bool:
     msg['Subject'] = subject
     msg['From'] = f"{settings.SMTP_FROM_NAME} <{settings.SMTP_FROM_EMAIL or settings.SMTP_USER}>"
     msg['To'] = to_email
-    
+
     msg.set_content("Please enable HTML to view this email.")
     msg.add_alternative(html_body, subtype='html')
 
     try:
-        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
-            server.starttls()
-            server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
-            server.send_message(msg)
-        logger.info(f"Email sent successfully to {to_email}")
+        use_ssl = bool(getattr(settings, "SMTP_SSL", False)) or settings.SMTP_PORT == 465
+        use_tls = bool(getattr(settings, "SMTP_TLS", True)) and not use_ssl
+        if use_ssl:
+            with smtplib.SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
+                server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
+                server.ehlo()
+                if use_tls:
+                    server.starttls()
+                    server.ehlo()
+                server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                server.send_message(msg)
+        logger.info("Email sent successfully to %s", to_email)
         return True
     except Exception as e:
-        logger.error(f"Failed to send email to {to_email}: {str(e)}")
+        logger.error("Failed to send email to %s via %s:%s: %s", to_email, settings.SMTP_HOST, settings.SMTP_PORT, str(e))
         return False
 
 async def send_otp_email(to_email: str, otp: str) -> bool:
@@ -57,7 +69,7 @@ async def send_otp_email(to_email: str, otp: str) -> bool:
             <div style="padding: 32px 24px;">
                 <h2 style="margin: 0 0 16px; font-size: 20px; font-weight: 600; color: #1f2937;">Password Change Request</h2>
                 <p style="margin: 0 0 24px; font-size: 15px; line-height: 1.6; color: #4b5563;">
-                    We received a request to change the password for your Q4Queue administrative account. Please use the following One-Time Password (OTP) to securely complete this process.
+                    We received a request to change the password for your Q4Queue account. Please use the following One-Time Password (OTP) to securely complete this process.
                 </p>
                 <div style="background-color: #f3f4f6; border-radius: 8px; padding: 24px; text-align: center; margin-bottom: 24px;">
                     <span style="display: block; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #6b7280; margin-bottom: 8px; font-weight: 600;">Your Security Code</span>

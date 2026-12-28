@@ -18,22 +18,22 @@ const REPORT_TYPES = [
     {
         value: "Executive Summary",
         description: "High-level KPIs across all branches: total branches, total customers, waiting times, and service completion rates.",
-        disabled: true
+        disabled: false
     },
     {
         value: "Branch Performance Report",
         description: "Per-branch metrics: branch name, active queues, staff counts, served customers, and performance scores.",
-        disabled: true
+        disabled: false
     },
     {
         value: "Staff Performance Report",
         description: "All staff details: full name, role, branch, online status, tokens served, service times, and completion rates.",
-        disabled: true
+        disabled: false
     },
     {
         value: "Waiting Time Analysis",
         description: "Detailed waiting time metrics: average/max/min wait times, waiting time distribution, and peak hour analysis.",
-        disabled: true
+        disabled: false
     }
 ];
 
@@ -83,13 +83,15 @@ export default function RequestExportModal({ isOpen, onClose, onExportRequested 
         }
     }, [reportType, branches.length]);
 
-    // Fetch queues when specific branch is selected
+    // Fetch queues when specific branch is selected (reset stale queue selection on branch change)
     useEffect(() => {
         if (reportType === "Customer Detailed Report" && branchSelection === "SPECIFIC" && selectedBranchId && token) {
+            setSelectedQueueName('');
+            setQueues([]);
             getDistinctQueues(selectedBranchId, token)
                 .then(data => {
                     setQueues(data);
-                    if (data.length > 0) setSelectedQueueName(data[0]);
+                    setSelectedQueueName(data.length > 0 ? data[0] : '');
                 })
                 .catch(err => console.error("Failed to load queues", err));
         }

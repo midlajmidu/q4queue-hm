@@ -99,8 +99,23 @@ async def get_dashboard_metrics(
     global_branches_res = await db.execute(select(Organization).where(Organization.id.in_(global_org_ids)))
     global_branches = global_branches_res.scalars().all()
     
-    global_staff_res = await db.execute(select(User).where(User.org_id.in_(global_org_ids)))
+    global_staff_res = await db.execute(
+        select(User).where(
+            User.org_id.in_(global_org_ids),
+            User.is_deleted == False,
+            User.is_active == True,
+        )
+    )
     global_staff = global_staff_res.scalars().all()
+    two_mins_ago = datetime.now(timezone.utc) - timedelta(minutes=2)
+
+    def _is_online(u: User) -> bool:
+        dt = u.last_active_at
+        if not dt:
+            return False
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt >= two_mins_ago
     
     global_tokens_res = await db.execute(
         select(Token.status, func.count(Token.id))
@@ -109,6 +124,14 @@ async def get_dashboard_metrics(
     )
     global_tokens = dict(global_tokens_res.all())
 
+    # Live currently waiting across all branches (includes overnight / carried-over waiting tokens)
+    live_waiting_total = await db.scalar(
+        select(func.count(Token.id)).where(
+            Token.org_id.in_(global_org_ids),
+            Token.status == TokenStatus.waiting,
+        )
+    ) or 0
+
     global_tokens_yesterday_res = await db.execute(
         select(Token.status, func.count(Token.id))
         .where(Token.org_id.in_(global_org_ids), func.date(func.timezone(tz_string, Token.created_at)) == today - timedelta(days=1))
@@ -116,9 +139,8 @@ async def get_dashboard_metrics(
     )
     global_tokens_yesterday = dict(global_tokens_yesterday_res.all())
 
-    waiting_today = global_tokens.get(TokenStatus.waiting, 0)
     waiting_yesterday = global_tokens_yesterday.get(TokenStatus.waiting, 0)
-    waiting_trend_val, waiting_trend_dir = _calc_trend(waiting_today, waiting_yesterday)
+    waiting_trend_val, waiting_trend_dir = _calc_trend(live_waiting_total, waiting_yesterday)
 
     served_today = global_tokens.get(TokenStatus.done, 0)
     served_yesterday = global_tokens_yesterday.get(TokenStatus.done, 0)
@@ -132,10 +154,11 @@ async def get_dashboard_metrics(
         active_branches=active_branches,
         inactive_branches=total_branches - active_branches,
         total_staff=sum(1 for s in global_staff if s.role in BRANCH_STAFF_ROLES),
+        active_staff=sum(1 for s in global_staff if s.role in BRANCH_STAFF_ROLES and _is_online(s)),
         total_branch_admins=sum(1 for s in global_staff if s.role in BRANCH_ADMIN_ROLES),
-        total_customers_waiting=waiting_today,
+        total_customers_waiting=live_waiting_total,
         total_customers_served_today=served_today,
-        org_health_score=100 if active_branches > 0 else 0, # Simplified health
+        org_health_score=100 if active_branches > 0 else 0,
         waiting_trend_value=waiting_trend_val,
         waiting_trend_direction=waiting_trend_dir,
         served_trend_value=served_trend_val,
@@ -254,15 +277,18 @@ async def get_dashboard_metrics(
         )
         b_t = dict(b_tokens_res.all())
         
-        # Count total active staff members assigned to this branch to act as our capacity denominator (counters)
-        b_staff = await db.execute(
-            select(func.count(User.id)).where(User.org_id == org_id, User.role.in_(BRANCH_STAFF_ROLES), User.is_active == True)
-        )
-        staff_count = b_staff.scalar() or 0
-        if staff_count == 0:
-            staff_count = branch_obj.max_staff
-            
-        b_queues = await db.execute(select(func.count(Queue.id)).where(Queue.org_id == org_id, Queue.is_active == True))
+        # Real active sessions today for this branch
+        from app.core.tz_helpers import get_org_timezone as _get_b_tz, local_today as _b_today
+        b_tz_str = await _get_b_tz(db, org_id)
+        b_today = _b_today(b_tz_str)
+        b_sessions = await db.scalar(
+            select(func.count(Session.id)).where(
+                Session.org_id == org_id,
+                Session.session_date == b_today,
+                Session.is_active == True,
+            )
+        ) or 0
+        b_queues = await db.execute(select(func.count(Queue.id)).where(Queue.org_id == org_id, Queue.is_active == True, Queue.is_deleted == False))
 
         # Real avg wait time for this branch today
         b_wait_res = await db.execute(
@@ -270,7 +296,7 @@ async def get_dashboard_metrics(
                 func.avg(func.extract('epoch', Token.served_at - Token.created_at)).label('avg_wait_sec'),
             ).where(
                 Token.org_id == org_id,
-                func.date(func.timezone(tz_string, Token.created_at)) == today,
+                func.date(func.timezone(b_tz_str, Token.created_at)) == b_today,
                 Token.status == TokenStatus.done,
                 Token.served_at.isnot(None),
             )
@@ -281,11 +307,12 @@ async def get_dashboard_metrics(
             id=branch_obj.id,
             name=branch_obj.name,
             slug=branch_obj.slug,
+            branch_type=getattr(branch_obj, "branch_type", "standard") or "standard",
             waiting_customers=b_t.get(TokenStatus.waiting, 0),
             serving_customers=b_t.get(TokenStatus.serving, 0),
             customers_served_today=b_t.get(TokenStatus.done, 0),
             avg_wait_time=_fmt_minutes(b_wait),
-            active_sessions=staff_count,
+            active_sessions=b_sessions,
             active_queues=b_queues.scalar() or 0,
             status="Active" if branch_obj.is_active else "Inactive"
         ))
@@ -339,7 +366,7 @@ async def list_branches_overview(
         today = local_today(b_tz)
         s_res = await db.execute(select(func.count(Session.id)).where(Session.org_id == b.id, Session.session_date == today))
         active_s = s_res.scalar() or 0
-        q_res = await db.execute(select(func.count(Queue.id)).where(Queue.org_id == b.id, Queue.is_active == True))
+        q_res = await db.execute(select(func.count(Queue.id)).where(Queue.org_id == b.id, Queue.is_active == True, Queue.is_deleted == False))
         active_q = q_res.scalar() or 0
 
         b_tokens_res = await db.execute(
@@ -370,6 +397,7 @@ async def list_branches_overview(
             id=b.id,
             name=b.name,
             slug=b.slug,
+            branch_type=getattr(b, "branch_type", "standard") or "standard",
             status="Active" if b.is_active else "Inactive",
             queues=active_q,
             sessions=active_s,
@@ -701,7 +729,7 @@ async def monitor_queues(
         
     query = select(Queue, Organization).join(
         Organization, Queue.org_id == Organization.id
-    ).where(Queue.org_id.in_(org_ids), Queue.is_active == True)
+    ).where(Queue.org_id.in_(org_ids), Queue.is_active == True, Queue.is_deleted == False)
     res = await db.execute(query)
     queues_data = res.all()
     
@@ -709,67 +737,72 @@ async def monitor_queues(
         return []
         
     from app.core.tz_helpers import get_org_timezone, local_today, tz_date_clause
-    # Look up org timezone for the first queue's branch or fallback
-    first_q, first_org = queues_data[0]
-    b_tz = await get_org_timezone(db, first_org.id)
-    today = local_today(b_tz)
-    queue_ids = [q.id for q, _ in queues_data]
-    
-    tokens_res = await db.execute(
-        select(Token.queue_id, Token.status, func.count(Token.id))
-        .where(Token.queue_id.in_(queue_ids), tz_date_clause(Token.created_at, b_tz) == today)
-        .group_by(Token.queue_id, Token.status)
-    )
-    
-    token_counts = {}
-    for q_id, status, count in tokens_res.all():
-        if q_id not in token_counts:
-            token_counts[q_id] = {"waiting": 0, "serving": 0, "done": 0}
-        if status == TokenStatus.waiting:
-            token_counts[q_id]["waiting"] = count
-        elif status == TokenStatus.serving:
-            token_counts[q_id]["serving"] = count
-        elif status == TokenStatus.done:
-            token_counts[q_id]["done"] = count
-            
-    wait_res = await db.execute(
-        select(
-            Token.queue_id,
-            func.avg(func.extract('epoch', Token.served_at - Token.created_at)).label('avg_wait_sec')
-        ).where(
-            Token.queue_id.in_(queue_ids),
-            tz_date_clause(Token.created_at, b_tz) == today,
-            Token.status == TokenStatus.done,
-            Token.served_at.isnot(None),
-        ).group_by(Token.queue_id)
-    )
-    wait_times = {row.queue_id: row.avg_wait_sec for row in wait_res.all()}
+    # Group queues by branch so each branch uses its own timezone (fixes multi-branch tz bug).
+    branch_tz_map: dict[uuid.UUID, tuple[str, Any]] = {}
+    for _, org_obj in queues_data:
+        if org_obj.id not in branch_tz_map:
+            btz = await get_org_timezone(db, org_obj.id)
+            branch_tz_map[org_obj.id] = (btz, local_today(btz))
 
-    # Look up currently serving tokens for each queue
-    serving_res = await db.execute(
-        select(Token.queue_id, Token.token_number)
-        .where(
-            Token.queue_id.in_(queue_ids),
-            tz_date_clause(Token.created_at, b_tz) == today,
-            Token.status == TokenStatus.serving
+    token_counts: dict[uuid.UUID, dict[str, int]] = {}
+    wait_map: dict[uuid.UUID, float | None] = {}
+    for branch_uuid, (btz, b_today) in branch_tz_map.items():
+        b_q_ids = [q.id for q, o in queues_data if o.id == branch_uuid]
+        tokens_res = await db.execute(
+            select(Token.queue_id, Token.status, func.count(Token.id))
+            .where(Token.queue_id.in_(b_q_ids), tz_date_clause(Token.created_at, btz) == b_today)
+            .group_by(Token.queue_id, Token.status)
         )
-        .order_by(Token.served_at.desc().nullslast(), Token.created_at.desc())
-    )
+        for q_id, st, count in tokens_res.all():
+            entry = token_counts.setdefault(q_id, {"waiting": 0, "serving": 0, "done": 0})
+            if st == TokenStatus.waiting:
+                entry["waiting"] = count
+            elif st == TokenStatus.serving:
+                entry["serving"] = count
+            elif st == TokenStatus.done:
+                entry["done"] = count
+        wait_res = await db.execute(
+            select(
+                Token.queue_id,
+                func.avg(func.extract('epoch', Token.served_at - Token.created_at)).label('avg_wait_sec')
+            ).where(
+                Token.queue_id.in_(b_q_ids),
+                tz_date_clause(Token.created_at, btz) == b_today,
+                Token.status == TokenStatus.done,
+                Token.served_at.isnot(None),
+            ).group_by(Token.queue_id)
+        )
+        for q_id, avg_w in wait_res.all():
+            wait_map[q_id] = avg_w
+    wait_times = wait_map
+
+    # Look up currently serving tokens and today's active sessions per branch timezone
     serving_map = {}
-    for q_id, t_num in serving_res.all():
-        if q_id not in serving_map:
-            serving_map[q_id] = t_num
-
-    # Look up today's active session for each queue
-    sess_res = await db.execute(
-        select(Session.id, Session.queue_id, Session.title)
-        .where(
-            Session.queue_id.in_(queue_ids),
-            Session.session_date == today,
-            Session.is_active == True
+    active_sess_map = {}
+    for branch_uuid, (btz, b_today) in branch_tz_map.items():
+        b_q_ids = [q.id for q, o in queues_data if o.id == branch_uuid]
+        serving_res = await db.execute(
+            select(Token.queue_id, Token.token_number)
+            .where(
+                Token.queue_id.in_(b_q_ids),
+                Token.status == TokenStatus.serving,
+            )
+            .order_by(Token.served_at.desc().nullslast(), Token.created_at.desc())
         )
-    )
-    active_sess_map = {row.queue_id: (row.id, row.title) for row in sess_res.all()}
+        for q_id, t_num in serving_res.all():
+            if q_id not in serving_map:
+                serving_map[q_id] = t_num
+
+        sess_res = await db.execute(
+            select(Session.id, Session.queue_id, Session.title)
+            .where(
+                Session.queue_id.in_(b_q_ids),
+                Session.session_date == b_today,
+                Session.is_active == True,
+            )
+        )
+        for row in sess_res.all():
+            active_sess_map[row.queue_id] = (row.id, row.title)
     
     items = []
     for q, org in queues_data:
@@ -824,7 +857,8 @@ async def monitor_staff(
         
     query = select(User, Organization).join(Organization, User.org_id == Organization.id).where(
         User.org_id.in_(org_ids),
-        User.role != 'organization_admin'
+        User.role != 'organization_admin',
+        User.is_deleted == False,
     )
     res = await db.execute(query)
     

@@ -61,14 +61,21 @@ export default function OrganizationAnnouncementsPage() {
         }
     };
 
+    const toLocalInput = (iso?: string | null) => {
+        if (!iso) return "";
+        const d = new Date(iso);
+        const pad = (n: number) => String(n).padStart(2, "0");
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+
     const handleEdit = (ann: any) => {
         setEditingId(ann.id);
         setFormData({
             title: ann.title,
             message: ann.message,
             type: ann.type,
-            start_time: ann.start_time ? new Date(ann.start_time).toISOString().slice(0, 16) : "",
-            end_time: ann.end_time ? new Date(ann.end_time).toISOString().slice(0, 16) : "",
+            start_time: toLocalInput(ann.start_time),
+            end_time: toLocalInput(ann.end_time),
         });
         setShowModal(true);
     };

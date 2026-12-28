@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { config } from "@/lib/config";
@@ -17,7 +17,7 @@ export default function SmartTVPairingPage() {
     const expireTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    const generateCode = async () => {
+    const generateCode = useCallback(async () => {
         setStatus("generating");
         setError(null);
         try {
@@ -30,9 +30,9 @@ export default function SmartTVPairingPage() {
             }
         } catch (err: any) {
             setError(err.message || "Failed to generate pairing code. Retrying...");
-            setTimeout(generateCode, 3000);
+            setTimeout(() => { generateCode(); }, 3000);
         }
-    };
+    }, []);
 
     useEffect(() => {
         generateCode();
@@ -88,6 +88,14 @@ export default function SmartTVPairingPage() {
                             ws.close();
                             setTimeout(() => {
                                 router.push(`/display/hospital/${data.branch_slug}`);
+                            }, 1500);
+                        } else if (data.display_type === "hospital_department" && data.branch_slug) {
+                            isPaired = true;
+                            setStatus("paired");
+                            ws.close();
+                            const qs = data.department_id ? `?dept=${encodeURIComponent(data.department_id)}` : "";
+                            setTimeout(() => {
+                                router.push(`/display/hospital/${data.branch_slug}${qs}`);
                             }, 1500);
                         } else if (data.display_type === "hospital_floor" && data.branch_slug) {
                             isPaired = true;
@@ -156,7 +164,7 @@ export default function SmartTVPairingPage() {
 
                 <div className="bg-white/5 border border-white/10 p-6 sm:p-12 rounded-3xl backdrop-blur-md shadow-2xl flex flex-col items-center w-full max-w-sm sm:max-w-none sm:min-w-[500px]">
                     <h1 className="text-xl sm:text-2xl font-semibold text-slate-300 mb-2">Connect Smart TV</h1>
-                    <p className="text-slate-400 mb-8 sm:mb-10 text-xs sm:text-sm">Open the Queue Dashboard on your computer and enter this code.</p>
+                    <p className="text-slate-400 mb-8 sm:mb-10 text-xs sm:text-sm">Open Settings → Display on your computer and enter this 6-character code.</p>
 
                     {status === "generating" ? (
                         <div className="h-[120px] flex flex-col items-center justify-center gap-4">

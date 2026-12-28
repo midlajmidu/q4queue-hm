@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str = ""
     SMTP_FROM_EMAIL: str = ""
     SMTP_FROM_NAME: str = "Q4Queue System"
+    SMTP_TLS: bool = True
+    SMTP_SSL: bool = False
 
     # ── WhatsApp Cloud API ────────────────────────────────────────
     WHATSAPP_ACCESS_TOKEN: Optional[str] = None

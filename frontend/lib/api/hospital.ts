@@ -159,6 +159,19 @@ export const hospitalApi = {
         return request<{ allowed: boolean }>(`/hospital/queues/${queueId}/display-access`);
     },
 
+    checkHospitalDisplayAccess(
+        branchSlug: string,
+        params?: { department_id?: string | null; floor_id?: string | null }
+    ): Promise<{ allowed: boolean }> {
+        const qs = new URLSearchParams();
+        if (params?.department_id) qs.set("department_id", params.department_id);
+        if (params?.floor_id) qs.set("floor_id", params.floor_id);
+        const query = qs.toString();
+        return request<{ allowed: boolean }>(
+            `/hospital/display/${encodeURIComponent(branchSlug)}/access${query ? `?${query}` : ""}`
+        );
+    },
+
     // ── Post-Visit Feedback ──────────────────────────────────────
     getFeedbackSummary(queueId?: string): Promise<FeedbackSummary> {
         const qs = queueId ? `?queue_id=${encodeURIComponent(queueId)}` : "";

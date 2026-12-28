@@ -67,7 +67,7 @@ async def global_search(
     
     from app.models.organization import Organization
     orgs_res = await db.execute(
-        select(Organization.id, Organization.name, Organization.slug)
+        select(Organization.id, Organization.name, Organization.slug, Organization.branch_type)
         .where(Organization.parent_organization_id == current_user.parent_organization_id)
     )
     orgs = orgs_res.all()
@@ -92,12 +92,17 @@ async def global_search(
                 url=f"/organization-admin/branches/{o.id}"
             ))
 
-    # Search Tokens
+    # Search Tokens (cast integer token_number to String to avoid PostgreSQL ILIKE error)
+    from sqlalchemy import String, cast
     from app.models.token import Token
     tokens_res = await db.execute(
         select(Token)
         .where(Token.org_id.in_(org_ids))
-        .where((Token.customer_name.ilike(search_term)) | (Token.customer_phone.ilike(search_term)) | (Token.token_number.ilike(search_term)))
+        .where(
+            (Token.customer_name.ilike(search_term))
+            | (Token.customer_phone.ilike(search_term))
+            | (cast(Token.token_number, String).ilike(search_term))
+        )
         .limit(20)
     )
     for t in tokens_res.scalars().all():
@@ -114,18 +119,19 @@ async def global_search(
     # Search Users (Staff & Customers)
     users_res = await db.execute(
         select(User)
-        .where(User.org_id.in_(org_ids))
+        .where(User.org_id.in_(org_ids), User.is_deleted == False)
         .where((User.first_name.ilike(search_term)) | (User.last_name.ilike(search_term)) | (User.email.ilike(search_term)))
         .limit(20)
     )
-    from app.core.constants import BRANCH_MEMBER_ROLES
+    from app.core.constants import BRANCH_MEMBER_ROLES, format_role_label
+    branch_type_map = {o.id: o.branch_type for o in orgs}
     for u in users_res.scalars().all():
         b_name, b_slug = org_map.get(u.org_id, ("Unknown", ""))
-        role_display = u.role.replace("_", " ").title()
+        role_display = format_role_label(u.role, is_hospital=(branch_type_map.get(u.org_id) == "hospital"))
         results.append(SearchResult(
             type="customer" if u.role == "customer" else "staff",
             id=str(u.id),
-            title=f"{u.first_name} {u.last_name}",
+            title=f"{u.first_name or ''} {u.last_name or ''}".strip() or u.email,
             subtitle=f"{role_display} | {u.email}",
             branch_name=b_name,
             url=f"/organization-admin/monitoring/staff" if u.role in BRANCH_MEMBER_ROLES else "#"
@@ -178,8 +184,11 @@ async def update_branch_status(
     
     await record_event(
         event_type="BRANCH_DISABLED" if not status_in.is_active else "BRANCH_ENABLED",
+        org_id=branch.id,
         user_id=current_user.id,
         parent_org_id=current_user.parent_organization_id,
+        resource_type="organization",
+        resource_id=str(branch.id),
         details={"branch_id": str(branch.id), "branch_name": branch.name}
     )
     
@@ -194,6 +203,7 @@ async def remove_staff(
     # Verify the user exists and belongs to a branch under this parent org
     query = select(User, Organization).join(Organization, User.org_id == Organization.id).where(
         User.id == user_id,
+        User.is_deleted == False,
         Organization.parent_organization_id == current_user.parent_organization_id
     )
     result = await db.execute(query)
@@ -204,17 +214,41 @@ async def remove_staff(
         
     user, org = record
     
-    # Don't allow org admins to delete themselves or other org admins maybe?
     if user.id == current_user.id:
         raise HTTPException(status_code=400, detail="Cannot remove yourself")
-        
-    await db.delete(user)
+
+    # Prevent removing the last active branch admin
+    from app.core.constants import BRANCH_ADMIN_ROLES
+    if user.role in BRANCH_ADMIN_ROLES:
+        remaining_admins = await db.scalar(
+            select(func.count(User.id)).where(
+                User.org_id == org.id,
+                User.role.in_(BRANCH_ADMIN_ROLES),
+                User.is_deleted == False,
+                User.is_active == True,
+                User.id != user.id,
+            )
+        ) or 0
+        if remaining_admins == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot remove the last active admin of this branch. Assign another admin first.",
+            )
+
+    # Soft-delete instead of destructive hard delete
+    from datetime import datetime, timezone
+    user.is_deleted = True
+    user.deleted_at = datetime.now(timezone.utc)
+    user.is_active = False
     await db.commit()
     
     await record_event(
         event_type="STAFF_REMOVED",
+        org_id=org.id,
         user_id=current_user.id,
         parent_org_id=current_user.parent_organization_id,
+        resource_type="user",
+        resource_id=str(user.id),
         details={"removed_user_id": str(user.id), "removed_user_email": user.email, "branch": org.name}
     )
     
@@ -361,14 +395,31 @@ async def get_branch_summary(
     from app.core.tz_helpers import get_org_timezone
     tz_name = await get_org_timezone(db, branch_id)
     
-    # Staff counts (all non-admin branch staff/doctors/managers)
+    # Staff counts (active, non-deleted non-admin branch staff/doctors/managers)
     from app.core.constants import BRANCH_STAFF_ROLES
-    staff_res = await db.execute(select(func.count(User.id)).where(User.org_id == branch_id, User.role.in_(BRANCH_STAFF_ROLES)))
+    staff_res = await db.execute(
+        select(func.count(User.id)).where(
+            User.org_id == branch_id,
+            User.role.in_(BRANCH_STAFF_ROLES),
+            User.is_deleted == False,
+            User.is_active == True,
+        )
+    )
     total_staff = staff_res.scalar() or 0
-    online_staff = total_staff if total_staff > 0 else 0
+    from datetime import datetime, timezone, timedelta
+    two_mins_ago = datetime.now(timezone.utc) - timedelta(minutes=2)
+    online_staff = await db.scalar(
+        select(func.count(User.id)).where(
+            User.org_id == branch_id,
+            User.role.in_(BRANCH_STAFF_ROLES),
+            User.is_deleted == False,
+            User.is_active == True,
+            User.last_active_at >= two_mins_ago,
+        )
+    ) or 0
     
     # Active queues
-    aq_res = await db.execute(select(func.count(Queue.id)).where(Queue.org_id == branch_id, Queue.is_active == True))
+    aq_res = await db.execute(select(func.count(Queue.id)).where(Queue.org_id == branch_id, Queue.is_active == True, Queue.is_deleted == False))
     active_queues = aq_res.scalar() or 0
     
     # Active sessions in period
@@ -618,24 +669,40 @@ async def get_branch_staff(
     from datetime import datetime, timezone
     today = datetime.now(timezone.utc).date()
     
+    from datetime import datetime, timezone, timedelta
+    two_mins_ago = datetime.now(timezone.utc) - timedelta(minutes=2)
     from app.core.constants import BRANCH_STAFF_ROLES, format_role_label
     branch_type = await db.scalar(select(Organization.branch_type).where(Organization.id == branch_id))
-    staff_res = await db.execute(select(User).where(User.org_id == branch_id, User.role.in_(BRANCH_STAFF_ROLES)).order_by(User.first_name))
+    staff_res = await db.execute(
+        select(User).where(
+            User.org_id == branch_id,
+            User.role.in_(BRANCH_STAFF_ROLES),
+            User.is_deleted == False,
+        ).order_by(User.first_name)
+    )
     staff = staff_res.scalars().all()
     
     results = []
     for u in staff:
-        s_res = 1
-        comp_res = 0
-        
+        last_act = u.last_active_at
+        if last_act and last_act.tzinfo is None:
+            last_act = last_act.replace(tzinfo=timezone.utc)
+        is_online = bool(u.is_active and last_act and last_act >= two_mins_ago)
+        served_cnt = await db.scalar(
+            select(func.count(Token.id)).where(
+                Token.org_id == branch_id,
+                Token.completed_by_id == u.id,
+                Token.status == TokenStatus.done,
+            )
+        ) or 0
         results.append(StaffOverviewItem(
             user_id=u.id,
             name=f"{u.first_name or ''} {u.last_name or ''}".strip() or u.email,
             role=format_role_label(u.role, is_hospital=(branch_type == "hospital")),
-            status="Online",
-            last_login=u.created_at.isoformat(), # Ideally we'd have a last_login field
-            sessions_managed=1,
-            customers_served_today=0
+            status="Online" if is_online else "Offline",
+            last_login=last_act.isoformat() if last_act else "Never",
+            sessions_managed=0,
+            customers_served_today=served_cnt,
         ))
         
     return results
@@ -648,12 +715,13 @@ async def get_branch_admins(
 ):
     await _verify_branch_access(branch_id, db, current_user)
     
-    from app.core.constants import BRANCH_MEMBER_ROLES
+    from app.core.constants import BRANCH_ADMIN_ROLES
     admins_res = await db.execute(
         select(User)
         .where(
             User.org_id == branch_id,
-            User.role.in_(BRANCH_MEMBER_ROLES)
+            User.role.in_(BRANCH_ADMIN_ROLES),
+            User.is_deleted == False,
         )
         .order_by(User.role, User.first_name)
     )
@@ -846,7 +914,7 @@ async def get_branch_alerts(
     tot_waiting = tot_wait_res.scalar() or 0
     if tot_waiting > 0:
         from app.core.constants import BRANCH_STAFF_ROLES
-        staff_res = await db.execute(select(func.count(User.id)).where(User.org_id == branch_id, User.role.in_(BRANCH_STAFF_ROLES), User.is_active == True))
+        staff_res = await db.execute(select(func.count(User.id)).where(User.org_id == branch_id, User.role.in_(BRANCH_STAFF_ROLES), User.is_deleted == False, User.is_active == True))
         active_staff = staff_res.scalar() or 0
         if active_staff == 0:
             alerts.append(BranchAlert(id=uuid.uuid4(), issue=f"Staff Shortage: {tot_waiting} customers waiting with 0 active staff online", severity="High", timestamp=datetime.now(timezone.utc).isoformat()))

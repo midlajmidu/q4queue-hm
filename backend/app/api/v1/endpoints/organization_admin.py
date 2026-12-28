@@ -148,7 +148,7 @@ async def get_branch_details(
 
     # Get users
     users_result = await db.execute(
-        select(User).where(User.org_id == branch_id)
+        select(User).where(User.org_id == branch_id, User.is_deleted == False)
     )
     users = users_result.scalars().all()
     
@@ -169,7 +169,7 @@ async def get_branch_details(
 
     # Get counts
     queue_count_result = await db.execute(
-        select(func.count(Queue.id)).where(Queue.org_id == branch_id)
+        select(func.count(Queue.id)).where(Queue.org_id == branch_id, Queue.is_deleted == False)
     )
     queue_count = queue_count_result.scalar_one_or_none() or 0
 
@@ -178,10 +178,14 @@ async def get_branch_details(
     )
     session_count = session_count_result.scalar_one_or_none() or 0
 
+    b_type = getattr(branch, "branch_type", "standard") or "standard"
     return BranchDetailResponse(
         id=branch.id,
         name=branch.name,
         slug=branch.slug,
+        branch_type=b_type,
+        appointment_feature_enabled=True if b_type == "hospital" else bool(getattr(branch, "appointment_feature_enabled", False)),
+        dine_3d_view_enabled=bool(getattr(branch, "dine_3d_view_enabled", True)),
         is_active=branch.is_active,
         created_at=branch.created_at,
         address=branch.address,
@@ -370,12 +374,14 @@ async def reset_branch_admin_password(
     if not org_result.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Branch not found")
 
-    # Verify admin belongs to this branch and has role "admin"
+    # Verify admin belongs to this branch and has branch admin role
+    from app.core.constants import BRANCH_ADMIN_ROLES
     admin_result = await db.execute(
         select(User).where(
             User.id == admin_id,
             User.org_id == branch_id,
-            User.role == "admin"
+            User.role.in_(BRANCH_ADMIN_ROLES),
+            User.is_deleted == False,
         )
     )
     admin = admin_result.scalar_one_or_none()
@@ -427,11 +433,14 @@ async def org_admin_impersonate_branch(
     if not branch:
         raise HTTPException(status_code=404, detail="Branch not found or not in your organization.")
 
-    # Find the primary admin of that branch
+    # Find the primary active admin of that branch
+    from app.core.constants import BRANCH_ADMIN_ROLES
     admin_result = await db.execute(
         select(User).where(
             User.org_id == org_uuid,
-            User.role == "admin",
+            User.role.in_(BRANCH_ADMIN_ROLES),
+            User.is_deleted == False,
+            User.is_active == True,
         ).limit(1)
     )
     admin = admin_result.scalar_one_or_none()
@@ -625,10 +634,11 @@ async def org_admin_restore_branch_from_backup(
     if not org_result.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Branch not found")
 
-    if not file.filename.endswith(".q4branchbackup"):
+    safe_name = os.path.basename(file.filename or "")
+    if not safe_name.endswith(".q4branchbackup"):
         raise HTTPException(status_code=400, detail="Must upload a .q4branchbackup file")
         
-    filepath = f"/tmp/{uuid.uuid4()}_{file.filename}"
+    filepath = os.path.join("/tmp", f"{uuid.uuid4()}_{safe_name}")
     try:
         contents = await file.read()
         with open(filepath, "wb") as f:

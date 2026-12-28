@@ -6,6 +6,9 @@ import { Activity } from "lucide-react";
 export default function BranchHealthCenter({ data }: { data: any }) {
     if (!data) return <div className="h-40 bg-slate-100 animate-pulse rounded-2xl"></div>;
 
+    const isQueueOk = data.queue_health === 'Healthy' || data.queue_health === 'Optimal';
+    const isStaffOk = data.staff_availability === 'Optimal' || data.staff_availability === 'Adequate';
+
     return (
         <div className="bg-white rounded-xl border border-slate-200 shadow-[0_1px_2px_rgba(0,0,0,0.04)] p-6 flex flex-col justify-between group hover:border-slate-300 hover:shadow-[0_4px_12px_rgba(0,0,0,0.05)] transition-all">
             <div className="flex justify-between items-start mb-6">
@@ -20,23 +23,23 @@ export default function BranchHealthCenter({ data }: { data: any }) {
                     <div className="flex items-center gap-2.5 text-[13px] text-slate-500 font-medium">
                         <span className="relative flex h-2 w-2">
                             <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                                data.queue_health === 'Healthy' && data.staff_availability === 'Optimal' ? 'bg-emerald-400' : 'bg-amber-400'
+                                isQueueOk && isStaffOk ? 'bg-emerald-400' : 'bg-amber-400'
                             }`}></span>
                             <span className={`relative inline-flex rounded-full h-2 w-2 ${
-                                data.queue_health === 'Healthy' && data.staff_availability === 'Optimal' ? 'bg-emerald-500' : 'bg-amber-500'
+                                isQueueOk && isStaffOk ? 'bg-emerald-500' : 'bg-amber-500'
                             }`}></span>
                         </span>
                         Overall Status
                     </div>
                     <span className="text-[13px] font-semibold text-slate-900">
-                        {data.queue_health === 'Healthy' && data.staff_availability === 'Optimal' ? 'Operational' : 'Degraded'}
+                        {isQueueOk && isStaffOk ? 'Operational' : 'Degraded'}
                     </span>
                 </div>
                 
                 <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2.5 text-[13px] text-slate-500 font-medium">
                         <span className={`w-2 h-2 rounded-full ${
-                            data.queue_health === 'Healthy' ? 'bg-emerald-500' : data.queue_health === 'Degraded' ? 'bg-amber-500' : 'bg-rose-500'
+                            isQueueOk ? 'bg-emerald-500' : data.queue_health === 'Degraded' ? 'bg-amber-500' : 'bg-rose-500'
                         }`}></span>
                         Queues
                     </div>
@@ -46,7 +49,7 @@ export default function BranchHealthCenter({ data }: { data: any }) {
                 <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2.5 text-[13px] text-slate-500 font-medium">
                         <span className={`w-2 h-2 rounded-full ${
-                            data.staff_availability === 'Optimal' ? 'bg-emerald-500' : data.staff_availability === 'Low' ? 'bg-amber-500' : 'bg-rose-500'
+                            isStaffOk ? 'bg-emerald-500' : data.staff_availability === 'Low' ? 'bg-amber-500' : 'bg-rose-500'
                         }`}></span>
                         Staff Availability
                     </div>

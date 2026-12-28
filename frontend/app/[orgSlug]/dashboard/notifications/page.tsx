@@ -1,11 +1,13 @@
 "use client";
 import React, { useState, useMemo, useEffect, useCallback } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useNotifications, DashboardNotification } from "@/context/NotificationContext";
 import { PageWrapper } from "@/components/PageWrapper";
 import { api } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
+import { useBranch } from "@/context/BranchContext";
 import { useDashBase } from "@/hooks/useDashBase";
+import { isRestrictedStaff } from "@/lib/roles";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -70,10 +72,19 @@ function NotifIcon({ type }: { type: NotifType }) {
 
 export default function NotificationsPage() {
   const params = useParams();
+  const router = useRouter();
   const orgSlug = params?.orgSlug as string;
   const dashBase = useDashBase();
   const { user, isReadOnly: authReadOnly } = useAuth();
+  const { isHospital } = useBranch();
+  const isDoctor = isHospital && isRestrictedStaff(user?.role);
   const isReadOnly = !!authReadOnly || user?.role === "super_admin" || user?.role === "organization_admin";
+
+  useEffect(() => {
+    if (isDoctor) {
+      router.replace(dashBase);
+    }
+  }, [isDoctor, router, dashBase]);
 
   const { notifications, unreadCount, markAsRead, markAllAsRead, clearAll, error: notificationError, reload } = useNotifications();
 

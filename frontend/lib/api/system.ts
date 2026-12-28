@@ -29,8 +29,9 @@ export const systemApi = {
     connectPairingCode(data: {
         pair_code: string;
         queue_id?: string;
-        display_type?: "queue" | "hospital_overall" | "hospital_floor";
+        display_type?: "queue" | "hospital_overall" | "hospital_department" | "hospital_floor";
         branch_slug?: string;
+        department_id?: string;
         floor_id?: string;
     }): Promise<{ status: string; message: string }> {
         return request<{ status: string; message: string }>("/pairing/connect", {

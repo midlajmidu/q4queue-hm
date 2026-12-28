@@ -9,6 +9,9 @@ import { StandardPageHeader } from "@/components/StandardPageHeader";
 import TokenDetailModal from "@/components/TokenDetailModal";
 import type { TokenDetailData } from "@/components/TokenDetailModal";
 import { useBranchTimezone } from "@/context/BranchTimezoneContext";
+import { useBranch } from "@/context/BranchContext";
+import { useAuth } from "@/hooks/useAuth";
+import { isBranchAdmin, isRestrictedStaff } from "@/lib/roles";
 import { fmtTime, fmtDateTime, localTodayStr } from "@/lib/tzformat";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -156,6 +159,13 @@ export default function HistoryPage() {
     const orgSlug = params?.orgSlug as string;
 
     const tz = useBranchTimezone();
+    const { isHospital } = useBranch();
+    const { user } = useAuth();
+    const isDoctor = isHospital && isRestrictedStaff(user?.role);
+    const canExportCsv =
+        isBranchAdmin(user?.role) ||
+        user?.role === "organization_admin" ||
+        user?.role === "super_admin";
     const today = localTodayStr(tz);
     const [queues, setQueues] = useState<QueueResponse[]>([]);
     const [selectedQueueId, setSelectedQueueId] = useState("");
@@ -406,7 +416,24 @@ export default function HistoryPage() {
                                 </button>
                             )}
 
+                            {/* Read-Only pill for non-admin Staff / Doctor */}
+                            {!canExportCsv && (
+                                <span
+                                    title={isDoctor ? "Showing read-only history for your assigned doctor queue(s)" : "Read-only customer history"}
+                                    style={{
+                                        height: 36, padding: "0 12px", borderRadius: 8,
+                                        background: "var(--q-card-bg-alt)", color: "var(--q-text-sub)",
+                                        fontSize: 12, fontWeight: 600,
+                                        border: "1px solid var(--q-border-light)",
+                                        display: "inline-flex", alignItems: "center", gap: 6,
+                                    }}
+                                >
+                                    {isDoctor ? "Read-Only · Assigned Queue(s)" : "Read-Only"}
+                                </span>
+                            )}
+
                             {/* Export */}
+                            {canExportCsv && (
                             <button onClick={handleExport} disabled={exporting} style={{
                                 height: 36, padding: "0 14px", borderRadius: 8,
                                 background: "#4f46e5", color: "#fff", fontSize: 13, fontWeight: 600,
@@ -419,6 +446,7 @@ export default function HistoryPage() {
                                     : <><svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg> Export CSV</>
                                 }
                             </button>
+                            )}
                         </div>
                     }
                 />
