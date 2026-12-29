@@ -168,6 +168,7 @@ export default function HistoryPage() {
         user?.role === "super_admin";
     const today = localTodayStr(tz);
     const [queues, setQueues] = useState<QueueResponse[]>([]);
+    const isSingleDoctorQueue = isDoctor && queues.length === 1;
     const [selectedQueueId, setSelectedQueueId] = useState("");
     const [selectedStatus, setSelectedStatus] = useState("");
     const [searchQuery, setSearchQuery] = useState("");
@@ -195,16 +196,16 @@ export default function HistoryPage() {
     useEffect(() => { setOffset(0); }, [selectedStatus, selectedQueueId]);
 
     const handleClearFilters = useCallback(() => {
-        setSelectedQueueId("");
+        setSelectedQueueId(isSingleDoctorQueue ? queues[0].id : "");
         setSelectedStatus("");
         setSearchQuery("");
         setDebouncedSearch("");
         setStartDate("");
         setEndDate("");
         setOffset(0);
-    }, []);
+    }, [isSingleDoctorQueue, queues]);
 
-    const isFiltered = Boolean(selectedQueueId || selectedStatus || searchQuery || debouncedSearch || startDate || endDate);
+    const isFiltered = Boolean((!isSingleDoctorQueue && selectedQueueId) || selectedStatus || searchQuery || debouncedSearch || startDate || endDate);
 
     const handleExport = async () => {
         setExporting(true);
@@ -233,8 +234,17 @@ export default function HistoryPage() {
     };
 
     useEffect(() => {
-        api.listQueues().then(setQueues).catch(err => console.error("Failed to list queues:", err)).finally(() => setIsLoading(false));
+        api.listQueues()
+            .then(setQueues)
+            .catch(err => console.error("Failed to list queues:", err))
+            .finally(() => setIsLoading(false));
     }, []);
+
+    useEffect(() => {
+        if (isSingleDoctorQueue && selectedQueueId !== queues[0].id) {
+            setSelectedQueueId(queues[0].id);
+        }
+    }, [isSingleDoctorQueue, queues, selectedQueueId]);
 
     const loadHistory = useCallback(async (isSilent = false) => {
         if (!isSilent) setIsLoading(true);
@@ -364,11 +374,24 @@ export default function HistoryPage() {
                             <div>
                                 <p style={{ fontSize: 10, fontWeight: 700, color: "var(--q-text-muted)", textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 5 }}>Queue</p>
                                 <div style={{ position: "relative" }}>
-                                    <select className="cl-select" value={selectedQueueId} onChange={e => { setSelectedQueueId(e.target.value); setOffset(0); }} style={selectStyle}>
-                                        <option value="">All Queues</option>
+                                    <select
+                                        className="cl-select"
+                                        value={isSingleDoctorQueue ? queues[0].id : selectedQueueId}
+                                        disabled={isSingleDoctorQueue}
+                                        onChange={e => { setSelectedQueueId(e.target.value); setOffset(0); }}
+                                        style={{
+                                            ...selectStyle,
+                                            paddingRight: isSingleDoctorQueue ? 12 : 28,
+                                            cursor: isSingleDoctorQueue ? "default" : "pointer",
+                                            opacity: isSingleDoctorQueue ? 0.9 : 1,
+                                        }}
+                                    >
+                                        {!isSingleDoctorQueue && <option value="">All Queues</option>}
                                         {queues.map(q => <option key={q.id} value={q.id}>{q.name}</option>)}
                                     </select>
-                                    <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="var(--q-text-muted)" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }}><polyline points="6 9 12 15 18 9" /></svg>
+                                    {!isSingleDoctorQueue && (
+                                        <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="var(--q-text-muted)" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }}><polyline points="6 9 12 15 18 9" /></svg>
+                                    )}
                                 </div>
                             </div>
 

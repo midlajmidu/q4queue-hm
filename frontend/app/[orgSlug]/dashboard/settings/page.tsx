@@ -354,11 +354,10 @@ export default function SettingsPage() {
 
     const isHospitalBranch = settings?.branch_type === "hospital";
     const isHospitalDoctor = isHospitalBranch && isDoctor;
-    const isProfileReadOnly = isReadOnly || isHospitalDoctor;
 
     const handleSaveInfo = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (isProfileReadOnly) return;
+        if (isReadOnly) return;
         setInfoError(null);
         setInfoSuccess(null);
         setIsSavingInfo(true);
@@ -378,14 +377,12 @@ export default function SettingsPage() {
                 setShowSuccessModal("Settings updated successfully! Refreshing...");
                 setTimeout(() => window.location.reload(), 1500);
             } else {
-                const response = await api.updateMyProfile({
-                    first_name: firstName,
-                    last_name: lastName,
-                }) as any;
+                const payload = { first_name: firstName, last_name: lastName };
+                const response = await api.updateMyProfile(payload) as any;
                 if (response && response.access_token) {
                     setToken(response.access_token);
                 }
-                setMyProfile((prev: any) => prev ? { ...prev, first_name: firstName, last_name: lastName } : null);
+                setMyProfile((prev: any) => prev ? { ...prev, ...payload } : null);
                 setShowSuccessModal("Profile updated successfully! Refreshing...");
                 setTimeout(() => window.location.reload(), 1500);
             }
@@ -590,11 +587,11 @@ export default function SettingsPage() {
                                                     </div>
                                                     <div>
                                                         <label className="lbl">First Name</label>
-                                                        <input type="text" disabled={isProfileReadOnly} required value={firstName} onChange={(e) => setFirstName(e.target.value)} className="premium-input capitalize disabled:opacity-60 disabled:cursor-not-allowed" placeholder="e.g. John" />
+                                                        <input type="text" disabled={isReadOnly} required value={firstName} onChange={(e) => setFirstName(e.target.value)} className="premium-input capitalize disabled:opacity-60 disabled:cursor-not-allowed" placeholder="e.g. John" />
                                                     </div>
                                                     <div>
                                                         <label className="lbl">Last Name</label>
-                                                        <input type="text" disabled={isProfileReadOnly} required value={lastName} onChange={(e) => setLastName(e.target.value)} className="premium-input capitalize disabled:opacity-60 disabled:cursor-not-allowed" placeholder="e.g. Doe" />
+                                                        <input type="text" disabled={isReadOnly} required value={lastName} onChange={(e) => setLastName(e.target.value)} className="premium-input capitalize disabled:opacity-60 disabled:cursor-not-allowed" placeholder="e.g. Doe" />
                                                     </div>
                                                     <div style={{ gridColumn: '1 / -1' }}>
                                                         <label className="lbl" style={{ display: "flex", alignItems: "center", gap: 6 }} title="Your email address used for login.">
@@ -660,12 +657,10 @@ export default function SettingsPage() {
                                         </div>
 
                                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: 32, paddingTop: 24, borderTop: `1px solid ${C.borderLight}` }}>
-                                            {isProfileReadOnly ? (
-                                                <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-semibold border border-blue-200 dark:border-blue-800/40">
-                                                    <Eye size={14} className="text-blue-600 dark:text-blue-400" />
-                                                    {isHospitalDoctor
-                                                        ? "Read-Only Profile: Contact a hospital admin to update your details"
-                                                        : "Read-Only View: Branch settings can only be edited by the branch admin"}
+                                            {isReadOnly ? (
+                                                <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 text-xs font-semibold border border-violet-200 dark:border-violet-800/40">
+                                                    <Eye size={14} className="text-violet-600 dark:text-violet-400" />
+                                                    Read-Only View: Branch settings can only be edited by the branch admin
                                                 </span>
                                             ) : (
                                                 <>

@@ -53,6 +53,8 @@ interface FilterProps extends BaseProps {
     onDepartmentChange?: (deptId: string) => void;
     allDepartmentsLabel?: string;
     allDoctorsLabel?: string;
+    /** Hide "All Departments" / "All Doctors" options and lock to the single item when only 1 exists (e.g., Doctor role). */
+    hideAllWhenSingle?: boolean;
 }
 
 interface MultiProps extends BaseProps {
@@ -148,6 +150,20 @@ export function DepartmentDoctorSelect(props: DepartmentDoctorSelectProps) {
         }
         return queues.filter((q) => getDeptKey(q) === activeDeptId);
     }, [isHospital, queues, activeDeptId, props.mode]);
+
+    const lockSingleDept = props.mode === "filter" && Boolean(props.hideAllWhenSingle) && deptOptions.length === 1;
+    const lockSingleDoctor = props.mode === "filter" && Boolean(props.hideAllWhenSingle) && filteredDoctors.length === 1;
+
+    useEffect(() => {
+        if (!isHospital || props.mode !== "filter" || !props.hideAllWhenSingle) return;
+        if (deptOptions.length === 1 && activeDeptId !== deptOptions[0].id) {
+            setLocalDeptId(deptOptions[0].id);
+            props.onDepartmentChange?.(deptOptions[0].id);
+        }
+        if (filteredDoctors.length === 1 && props.value !== filteredDoctors[0].id) {
+            props.onChange(filteredDoctors[0].id);
+        }
+    }, [isHospital, props.mode, props.mode === "filter" ? props.hideAllWhenSingle : false, deptOptions, filteredDoctors, activeDeptId, props.mode === "filter" ? props.value : ""]);
 
     const heightCls = size === "lg" ? "py-3.5 text-sm rounded-2xl" : size === "sm" ? "py-2 text-xs rounded-xl" : "py-2.5 text-sm rounded-xl";
     const selectCls =
@@ -343,14 +359,14 @@ export function DepartmentDoctorSelect(props: DepartmentDoctorSelectProps) {
                         <Building2 className="w-4 h-4" />
                     </div>
                     <select
-                        value={activeDeptId}
+                        value={lockSingleDept ? deptOptions[0].id : activeDeptId}
                         required={required && props.mode === "single"}
-                        disabled={disabled || deptOptions.length === 0}
+                        disabled={disabled || deptOptions.length === 0 || lockSingleDept}
                         onChange={(e) => handleDeptChange(e.target.value)}
-                        className={selectCls}
+                        className={`${selectCls} ${lockSingleDept ? "!pr-3 !cursor-default !opacity-95" : ""}`}
                     >
                         {props.mode === "filter" ? (
-                            <option value="">{props.allDepartmentsLabel || "All Departments"}</option>
+                            !lockSingleDept && <option value="">{props.allDepartmentsLabel || "All Departments"}</option>
                         ) : (
                             <option value="">Select department…</option>
                         )}
@@ -360,7 +376,9 @@ export function DepartmentDoctorSelect(props: DepartmentDoctorSelectProps) {
                             </option>
                         ))}
                     </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    {!lockSingleDept && (
+                        <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    )}
                 </div>
             </div>
 
@@ -376,18 +394,19 @@ export function DepartmentDoctorSelect(props: DepartmentDoctorSelectProps) {
                         <Stethoscope className="w-4 h-4" />
                     </div>
                     <select
-                        value={props.value}
+                        value={lockSingleDoctor ? filteredDoctors[0].id : props.value}
                         required={required && props.mode === "single"}
                         disabled={
                             disabled ||
+                            lockSingleDoctor ||
                             (props.mode === "single" && (!activeDeptId || filteredDoctors.length === 0)) ||
                             (props.mode === "filter" && filteredDoctors.length === 0)
                         }
                         onChange={(e) => props.onChange(e.target.value)}
-                        className={selectCls}
+                        className={`${selectCls} ${lockSingleDoctor ? "!pr-3 !cursor-default !opacity-95" : ""}`}
                     >
                         {props.mode === "filter" ? (
-                            <option value="">{props.allDoctorsLabel || "All Doctors"}</option>
+                            !lockSingleDoctor && <option value="">{props.allDoctorsLabel || "All Doctors"}</option>
                         ) : (
                             <option value="">
                                 {!activeDeptId
@@ -403,7 +422,9 @@ export function DepartmentDoctorSelect(props: DepartmentDoctorSelectProps) {
                             </option>
                         ))}
                     </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    {!lockSingleDoctor && (
+                        <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    )}
                 </div>
             </div>
         </div>

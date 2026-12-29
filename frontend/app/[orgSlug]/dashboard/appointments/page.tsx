@@ -40,7 +40,7 @@ import RescheduleAppointmentModal from "@/components/RescheduleAppointmentModal"
 import WebRTCCallModal from "@/components/organization-admin/WebRTCCallModal";
 import { DepartmentDoctorSelect } from "@/components/hospital/DepartmentDoctorSelect";
 import { useAuth } from "@/hooks/useAuth";
-import { isBranchManager } from "@/lib/roles";
+import { isBranchManager, isRestrictedStaff } from "@/lib/roles";
 
 interface PageProps {
     params: Promise<{ orgSlug: string }>;
@@ -96,6 +96,7 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
     const { user, isReadOnly: authReadOnly } = useAuth();
     const isReadOnly = !!authReadOnly || user?.role === "super_admin" || user?.role === "organization_admin";
     const canDeleteAppointments = !isReadOnly && isBranchManager(user?.role);
+    const isDoctor = isHospital && isRestrictedStaff(user?.role);
 
     const [appointments, setAppointments] = useState<AppointmentResponse[]>([]);
     const [queues, setQueues] = useState<QueueResponse[]>([]);
@@ -1049,6 +1050,7 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
                                     onDepartmentChange={setSelectedDepartmentId}
                                     value={selectedQueueId}
                                     onChange={setSelectedQueueId}
+                                    hideAllWhenSingle={isDoctor}
                                     departmentLabel=""
                                     doctorLabel=""
                                     nonHospitalLabel=""
@@ -1324,6 +1326,7 @@ export default function AppointmentsDashboardPage({ params }: PageProps) {
                                 onDepartmentChange={setSelectedDepartmentId}
                                 value={selectedQueueId}
                                 onChange={setSelectedQueueId}
+                                hideAllWhenSingle={isDoctor}
                                 departmentLabel=""
                                 doctorLabel=""
                                 nonHospitalLabel=""
