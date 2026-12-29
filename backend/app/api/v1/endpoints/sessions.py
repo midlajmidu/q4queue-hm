@@ -19,7 +19,12 @@ from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_active_user, require_branch_admin, require_branch_admin_or_staff
+from app.core.deps import (
+    ensure_staff_can_access_queue,
+    get_current_active_user,
+    require_branch_admin,
+    require_branch_admin_or_staff,
+)
 from app.db.deps import get_db
 from app.models.user import User
 from app.schemas.session import SessionCreate, SessionResponse, PaginatedSessionResponse, SessionUpdate
@@ -124,6 +129,10 @@ async def toggle_session_active(
 ) -> SessionResponse:
     """Activate or deactivate a specific session."""
     try:
+        existing_session = await session_service.get_session_or_404(
+            db, session_id=session_id, user=current_user
+        )
+        await ensure_staff_can_access_queue(db, current_user, existing_session.queue_id)
         session = await session_service.set_session_active(
             db, session_id=session_id, user=current_user, is_active=is_active
         )
@@ -163,6 +172,10 @@ async def toggle_session_paused(
 ) -> SessionResponse:
     """Pause or resume a specific session."""
     try:
+        existing_session = await session_service.get_session_or_404(
+            db, session_id=session_id, user=current_user
+        )
+        await ensure_staff_can_access_queue(db, current_user, existing_session.queue_id)
         session = await session_service.set_session_paused(
             db, session_id=session_id, user=current_user, is_paused=is_paused
         )

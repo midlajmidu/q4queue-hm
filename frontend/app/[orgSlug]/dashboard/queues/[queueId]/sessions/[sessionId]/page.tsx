@@ -437,7 +437,9 @@ export default function QueueDetailPage({ params }: PageProps) {
     const isStaff = isRestrictedStaff(user?.role);
     const isGlobalOrOrgAdmin = user?.role === "super_admin" || user?.role === "organization_admin";
     const canManageQueue = !isGlobalOrOrgAdmin && !isReadOnly;
+    const isDoctor = user?.role === "doctor";
     const canConfigureQueue = canManageQueue && !isStaff;
+    const canControlSession = canManageQueue && (!isStaff || isDoctor);
     const { toast } = useToast();
     const tz = useBranchTimezone();
     const { branchType: ctxBranchType, loading: ctxBranchLoading } = useBranch();
@@ -2082,7 +2084,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                 <>
                                                     <div className="fixed inset-0 z-[40]" onClick={() => setMobileActionsOpen(false)} />
                                                     <div className="absolute top-full right-0 mt-2 w-48 bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 shadow-xl rounded-xl p-2 z-[50] flex flex-col gap-1 text-left">
-                                                        {canConfigureQueue && (
+                                                        {canControlSession && (
                                                             <>
                                                                 <button onClick={() => { handlePauseToggle(); setMobileActionsOpen(false); }} disabled={isDisabled || pausing || !isActive} className="text-left px-3 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg flex items-center gap-2 disabled:opacity-40">
                                                                     {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
@@ -2092,20 +2094,16 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                                     {isActive ? <Square className="w-3.5 h-3.5 fill-slate-400 text-slate-400" /> : <Play className="w-4 h-4 text-emerald-600" />}
                                                                     {isActive ? "End Session" : "Start Session"}
                                                                 </button>
+                                                                <button onClick={() => { setShowResetConfirm(true); setMobileActionsOpen(false); }} disabled={isDisabled || resetting} className="text-left px-3 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg flex items-center gap-2">
+                                                                    <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
+                                                                    Reset Queue
+                                                                </button>
                                                             </>
                                                         )}
-                                                        {!isStaff && canManageQueue && (
-                                                            <button onClick={() => { setShowResetConfirm(true); setMobileActionsOpen(false); }} disabled={isDisabled || resetting} className="text-left px-3 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg flex items-center gap-2">
-                                                                <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
-                                                                Reset Queue
-                                                            </button>
-                                                        )}
-                                                        {!isHospitalMode && (
-                                                            <a href={`/display/${queueId}`} target="_blank" rel="noopener noreferrer" onClick={() => setMobileActionsOpen(false)} className="text-left px-3 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg flex items-center gap-2">
-                                                                <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
-                                                                Display Screen
-                                                            </a>
-                                                        )}
+                                                        <a href={`/display/${queueId}`} target="_blank" rel="noopener noreferrer" onClick={() => setMobileActionsOpen(false)} className="text-left px-3 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg flex items-center gap-2">
+                                                            <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
+                                                            {isHospitalMode ? "Doctor Display" : "Display Screen"}
+                                                        </a>
                                                         {!isStaff && canManageQueue && (
                                                             <button onClick={() => { setShowDeleteConfirm(true); setMobileActionsOpen(false); }} className="text-left px-3 py-2 text-sm text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg flex items-center gap-2">
                                                                 <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
@@ -2124,7 +2122,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                                         <div className="hidden md:block border-r border-slate-200 dark:border-white/10 h-6 mx-1" />
 
                                         <div className="hidden md:flex items-center gap-2">
-                                            {canConfigureQueue && (
+                                            {canControlSession && (
                                                 <>
                                                     <button
                                                         onClick={handlePauseToggle}
@@ -2142,30 +2140,26 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                         {isActive ? <Square className="w-3 h-3 fill-slate-400 text-slate-400" /> : <Play className="w-3.5 h-3.5 text-emerald-600" />}
                                                         {isActive ? "End Session" : "Start Session"}
                                                     </button>
+                                                    <button
+                                                        onClick={() => setShowResetConfirm(true)}
+                                                        disabled={isDisabled || resetting}
+                                                        className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 shadow-sm text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2"
+                                                    >
+                                                        <svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
+                                                        Reset
+                                                    </button>
                                                 </>
                                             )}
-                                            {!isStaff && canManageQueue && (
-                                                <button
-                                                    onClick={() => setShowResetConfirm(true)}
-                                                    disabled={isDisabled || resetting}
-                                                    className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 shadow-sm text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2"
-                                                >
-                                                    <svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
-                                                    Reset
-                                                </button>
-                                            )}
 
-                                            {!isHospitalMode && (
-                                                <a
-                                                    href={`/display/${queueId}`}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 shadow-sm text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2"
-                                                >
-                                                    <svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
-                                                    Display
-                                                </a>
-                                            )}
+                                            <a
+                                                href={`/display/${queueId}`}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 shadow-sm text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2"
+                                            >
+                                                <svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
+                                                {isHospitalMode ? "Doctor Display" : "Display"}
+                                            </a>
                                             {!isStaff && canManageQueue && (
                                                 <button
                                                     onClick={() => setShowDeleteConfirm(true)}
