@@ -1,9 +1,8 @@
 "use client";
 
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useMemo, useRef, useEffect, useId } from "react";
 import { api, ApiError } from "@/lib/api";
 import { ServingToken, WaitingToken, TableConfig } from "@/types/api";
-import { motion } from "framer-motion";
 import dynamic from "next/dynamic";
 const DineFloor3D = dynamic(() => import("./DineFloor3D"), { ssr: false });
 import {
@@ -19,13 +18,13 @@ import {
     LayoutGrid,
     Box,
     ClipboardList,
+    PanelRightOpen,
+    PanelRightClose,
     Search,
-    Edit3,
     X,
     ArrowRight,
     CheckCircle2,
     Phone,
-    SlidersHorizontal,
     UtensilsCrossed,
     Link2,
     Lock,
@@ -36,7 +35,6 @@ import {
     Building2,
     Receipt,
     Layers,
-    Tag,
     UserPlus,
     Eye,
     RotateCcw,
@@ -47,7 +45,7 @@ import FloorTableDetails from "./FloorTableDetails";
 import WaitlistPeekDrawer from "./WaitlistPeekDrawer";
 import QuickWalkInModal from "./QuickWalkInModal";
 import SeatTableDrawer, { type SeatDrawerTab } from "./SeatTableDrawer";
-import ServerRotationBar from "./ServerRotationBar";
+import FloorSetupDialog from "./FloorSetupDialog";
 import DineFloatingViewToggle from "./DineFloatingViewToggle";
 import ModalPortal from "@/components/ui/ModalPortal";
 import TokenDetailModal, { type TokenDetailData } from "@/components/TokenDetailModal";
@@ -61,11 +59,13 @@ import {
     EnhancedTableConfig,
     TableLifecycleStatus,
     TABLE_STATUS_METADATA,
+    LINGERING_THRESHOLD_MINS,
     QuickWalkInPayload,
     resolveTableStatus,
 } from "@/types/dine";
 
 interface Props {
+    renderSessionHeader?: (parts: { summary: React.ReactNode; walkInAction: React.ReactNode; mobileWaitlistAction: React.ReactNode; openFloorSetup?: () => void }) => React.ReactNode;
     queueId: string;
     tables: (TableConfig | EnhancedTableConfig)[];
     allServingTokens: ServingToken[];
@@ -156,6 +156,7 @@ function getContactInitial(name?: string | null): string {
 }
 
 export default function DineTableGrid({
+    renderSessionHeader,
     queueId,
     tables,
     allServingTokens,
@@ -245,6 +246,7 @@ export default function DineTableGrid({
     const [focusFieldOnEdit, setFocusFieldOnEdit] = useState<"name" | "capacity" | "section">("name");
     const tableNameInputRef = useRef<HTMLInputElement>(null);
     const capacityInputRef = useRef<HTMLInputElement>(null);
+    const zoneOptionsRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         if (editingCapacityTable) {
@@ -255,6 +257,11 @@ export default function DineTableGrid({
                 } else if (focusFieldOnEdit === "capacity") {
                     capacityInputRef.current?.focus();
                     capacityInputRef.current?.select();
+                } else {
+                    const options = zoneOptionsRef.current;
+                    (options?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]') ??
+                        options?.querySelector("button") ??
+                        tableNameInputRef.current)?.focus();
                 }
             }, 60);
             return () => clearTimeout(timer);
@@ -306,6 +313,7 @@ export default function DineTableGrid({
 
     const [pendingZoneLayout, setPendingZoneLayout] = useState<RestaurantLayout | null>(null);
     const [savingZone, setSavingZone] = useState(false);
+    const [floorSetupOpen, setFloorSetupOpen] = useState(false);
     const layoutVersion = layoutSyncSignature(sharedLayout);
     const currentLayout = pendingZoneLayout ?? sharedLayout;
     const changeZone = async (name: string, remove: boolean) => {
@@ -437,6 +445,9 @@ export default function DineTableGrid({
 
     // Host Stand & Lifecycle Enhancement States
     const [isWaitlistOpen, setIsWaitlistOpen] = useState(false);
+    const [isWaitlistDockOpen, setIsWaitlistDockOpen] = useState(false);
+    const waitlistDockId = useId();
+    const waitlistToggleRef = useRef<HTMLButtonElement>(null);
     const [detailTableId, setDetailTableId] = useState<number | null>(null);
     const [isWalkInModalOpen, setIsWalkInModalOpen] = useState(false);
     const [walkInTargetTableId, setWalkInTargetTableId] = useState<number | null>(null);
@@ -460,13 +471,12 @@ export default function DineTableGrid({
 
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key !== "Escape") return;
+            if (e.key !== "Escape" || paymentPickerModal) return;
             if (isSubmittingSeating || isSubmittingWalkIn || isSubmittingJoin || isSavingCapacity || isConfirmingExtraChairs || loadingTable !== null || updatingPaymentTokenIds.size > 0) {
                 return;
             }
             if (extraChairConfirm) { setExtraChairConfirm(null); }
             else if (unpaidWarningModal) { setUnpaidWarningModal(null); }
-            else if (paymentPickerModal) { setPaymentPickerModal(null); }
             else if (freeSharedConfirm) { setFreeSharedConfirm(null); }
             else if (freeMergedConfirm) { setFreeMergedConfirm(null); }
             else if (joinTargetTable) { setJoinTargetTable(null); setSelectedJoinTableId(null); }
@@ -989,9 +999,11 @@ export default function DineTableGrid({
     };
 
     const handleRequestFreeTable = (tableId: number, tableName: string) => {
+        if (isReadOnly || loadingTable !== null) return;
         const tbl = tables.find(t => t.id === tableId);
         const occ = getTableOccupancy(tableId, tbl?.capacity ?? 0);
         const tokens = occ.tokens;
+        if (tokens.some((token) => updatingPaymentTokenIds.has(getTokenKey(token)))) return;
         if (tokens.length === 0) {
             void freeSingleTable(tableId, tableName);
             return;
@@ -1018,6 +1030,12 @@ export default function DineTableGrid({
             return;
         }
         void freeSingleTable(tableId, tableName);
+    };
+
+    const getClearTableLabel = (tokens: ServingToken[]) => {
+        if (tokens.length > 1) return "Clear parties";
+        if (tokens.some((token) => getTokenAllActiveTables(token).length > 1)) return "Clear joined tables";
+        return "Clear table";
     };
 
     // Unified Seating Handler (Seats single table OR merges multiple tables)
@@ -1849,7 +1867,6 @@ export default function DineTableGrid({
             ? tokens.reduce((max, t) => Math.max(max, getElapsedMinutes(t.served_at)), 0)
             : 0;
         const match = matcher.getMatchForTable(tbl.id);
-        const floorObj = currentLayout?.floors.find((f) => f.id === tbl.section || f.tables.some((ft) => ft.id === tbl.id));
 
         return (
             <DineTableCard
@@ -1858,20 +1875,19 @@ export default function DineTableGrid({
                 tokens={tokens}
                 prefix={prefix}
                 match={match}
+                hasWaitingParties={waitingTokens.length > 0}
                 elapsedMins={elapsedMins}
                 isLoading={loadingTable === tbl.id}
                 isReadOnly={isReadOnly}
                 isPaused={isPaused}
                 canEditLayout={canEditLayout}
-                groupTableIds={occ.groupTableIds}
                 groupCapacity={occ.groupCapacity}
-                floors={currentLayout?.floors ?? []}
-                tableShape={getTableShape(tbl.id)}
-                extraChairs={occ.extraChairs}
                 isBenchFull={occ.isBenchFull}
                 onViewDetails={setDetailTableId}
-                onToggleBenchFull={handleToggleBenchFull}
-                sectionDisplayName={floorObj?.name}
+                clearTableLabel={getClearTableLabel(tokens)}
+                onClearTable={loadingTable === null && !tokens.some((token) => updatingPaymentTokenIds.has(getTokenKey(token)))
+                    ? () => handleRequestFreeTable(tbl.id, tbl.name || `Table ${tbl.id}`)
+                    : undefined}
                 onGiveBill={(id) => void handleAdvanceTableStatus(id, "check_dropped")}
                 onSeatMatch={async (tableId, waitingTokenId) => {
                     const token = waitingTokens.find((t) => t.id === waitingTokenId);
@@ -1879,137 +1895,228 @@ export default function DineTableGrid({
                         await handleSeatWaitingToken(token, tableId);
                     }
                 }}
-                onSeatWalkIn={(tableId) => {
-                    const target = enhancedTables.find((item) => item.id === tableId) ?? tbl;
-                    setWalkInError(null);
-                    setAssignDrawerInitialTab("walkin");
-                    setAssigningTargetTable(target);
-                }}
-                onSeatParty={() => {
-                    setWalkInError(null);
-                    setAssignDrawerInitialTab("auto");
-                    setAssigningTargetTable(tbl);
-                }}
                 onAssignParty={() => {
                     setWalkInError(null);
                     setAssignDrawerInitialTab("auto");
                     setAssigningTargetTable(tbl);
                 }}
                 onAdvanceStatus={handleAdvanceTableStatus}
-                onFreeTable={(tableId, tableName) => {
-                    handleRequestFreeTable(tableId, tableName);
-                }}
-                onJoinTable={(token, currentTableId, currentTableName) => {
-                    setJoinTargetTable({ token, currentTableId, currentTableName });
-                    const sortedNeighbors = getSortedNeighborCandidates(currentTableId, vacantTables, currentLayout?.floors ?? []);
-                    setSelectedJoinTableId(sortedNeighbors[0]?.id ?? null);
-                }}
                 onOpenCapacityEdit={(t, e, field) => {
                     handleOpenCapacityEdit(t, e, field);
                 }}
                 onUpdatePaymentStatus={handleUpdatePaymentStatus}
-                onOpenPaymentPicker={(tableId, tableName, toks) => {
-                    setPaymentPickerModal({ tableId, tableName, tokens: toks });
+                onOpenPaymentPicker={(tableId) => {
+                    setDetailTableId(tableId);
                 }}
             />
         );
     };
 
     const occupiedCount = tables.filter(t => !getTableOccupancy(t.id, t.capacity).isVacant).length;
+    const hasWaitingParties = waitingTokens.length > 0;
+
+    const totalSeatedGuests = useMemo(() => {
+        const seen = new Set<string>();
+        let sum = 0;
+        for (const t of tables) {
+            const toks = occupancyTokensMap.get(t.id) || [];
+            for (const tk of toks) {
+                const k = getTokenKey(tk);
+                if (!seen.has(k)) {
+                    seen.add(k);
+                    sum += getTokenPax(tk);
+                }
+            }
+        }
+        return sum;
+    }, [tables, occupancyTokensMap]);
+
+    const sectionScopedTables = useMemo(() => {
+        if (section === "all") return enhancedTables;
+        return enhancedTables.filter(t => {
+            const sec = t.section && t.section.trim() ? t.section.trim() : "Main Dining";
+            return sec.toLowerCase() === section.toLowerCase();
+        });
+    }, [enhancedTables, section]);
+
+    const statusCounts = useMemo(() => {
+        const counts = {
+            all: sectionScopedTables.length,
+            available: 0,
+            seated: 0,
+            check_dropped: 0,
+            unpaid: 0,
+            held: 0,
+            blocked: 0,
+        };
+        for (const t of sectionScopedTables) {
+            const toks = occupancyTokensMap.get(t.id) || [];
+            const st = resolveTableStatus(t, toks);
+            if (st in counts) {
+                counts[st as keyof typeof counts] += 1;
+            }
+            if (toks.some(tok => tok.payment_status === "unpaid")) {
+                counts.unpaid += 1;
+            }
+        }
+        return counts;
+    }, [sectionScopedTables, occupancyTokensMap]);
 
     const detailTable = enhancedTables.find((table) => table.id === detailTableId);
     const detailOccupancy = detailTable ? getTableOccupancy(detailTable.id, detailTable.capacity) : null;
     const closeTableDetails = () => setDetailTableId(null);
 
+    const floorSummary = (
+        <p className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] leading-5 tabular-nums text-slate-600 dark:text-slate-400">
+            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+                {vacantTables.length} ready
+            </span>
+            <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+            <span><strong className="font-semibold text-slate-800 dark:text-slate-100">{occupiedCount}</strong> of {tables.length} occupied</span>
+            <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+            <span><strong className="font-semibold text-slate-800 dark:text-slate-100">{totalSeatedGuests}</strong> {totalSeatedGuests === 1 ? "guest" : "guests"} seated</span>
+        </p>
+    );
+
+    const walkInAction = viewMode !== "paper" && (
+        <button
+            type="button"
+            onClick={openWalkIn}
+            disabled={isReadOnly || isPaused}
+            aria-keyshortcuts="W"
+            className="inline-flex h-11 items-center gap-2 rounded-lg bg-indigo-600 px-3 @min-[32rem]/floor:h-9 @min-[32rem]/floor:px-3.5 text-[13px] font-medium text-white shadow-2xs transition-colors enabled:hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+        >
+            <UserPlus size={15} aria-hidden="true" className="shrink-0" />
+            <span className="hidden min-[380px]:inline">Add walk-in</span>
+            <span className="min-[380px]:hidden">Walk-in</span>
+            <kbd
+                aria-hidden="true"
+                className="ml-1 hidden @min-[60rem]/floor:inline-flex h-[18px] min-w-[18px] items-center justify-center rounded bg-white/20 px-1.5 font-sans text-[10.5px] font-semibold leading-none text-indigo-50"
+            >
+                W
+            </kbd>
+        </button>
+    );
+
+    const primaryStatusPills = [
+        { id: "all", label: "All", count: statusCounts.all, dot: null },
+        { id: "available", label: "Ready", count: statusCounts.available, dot: "bg-emerald-500" },
+        { id: "seated", label: "Dining", count: statusCounts.seated, dot: "bg-indigo-500" },
+        { id: "check_dropped", label: "Billing", count: statusCounts.check_dropped, dot: "bg-amber-500" },
+    ] as const;
+
+    const secondaryStatusItems = [
+        { id: "unpaid", label: "Unpaid", count: statusCounts.unpaid, dot: "bg-rose-500" },
+        { id: "held", label: "Held", count: statusCounts.held, dot: "bg-amber-400" },
+        { id: "blocked", label: "Blocked", count: statusCounts.blocked, dot: "bg-slate-400" },
+    ] as const;
+
+    const allStatusOptions = [...primaryStatusPills, ...secondaryStatusItems];
+    const isSecondaryFilterActive = secondaryStatusItems.some(opt => opt.id === activeStatusFilter);
+    const toolbarControl = "h-11 min-w-0 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 @min-[32rem]/floor:h-10";
+    const waitlistCount = (
+        <span className={`rounded-full px-1.5 py-0.5 text-xs tabular-nums ${hasWaitingParties ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>
+            {waitingTokens.length}
+        </span>
+    );
+    const mobileWaitlistAction = viewMode === "2d" && (
+        <button type="button" onClick={() => setIsWaitlistOpen(true)}
+            className={`${toolbarControl} inline-flex items-center gap-1.5 @min-[32rem]/floor:hidden`}>
+            <PanelRightOpen size={16} aria-hidden="true" />
+            Waitlist {waitlistCount}
+        </button>
+    );
+
     return (
-        <div className="group/dine-workspace w-full flex flex-col flex-1 pb-1">
-            {/* Top Bar: Title, Counts, and View Mode Toggle */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3.5">
-                <div>
-                    <h2 className="sr-only">{viewMode === "paper" ? "Host Stand Waitlist Register" : "Floor tables"}</h2>
-                    <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 font-medium flex-wrap">
-                        <span className="inline-flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500" />
-                            <span><strong className="text-slate-800 dark:text-slate-200 font-semibold">{occupiedCount}</strong> / {tables.length} occupied</span>
-                        </span>
-                        <span className="text-slate-300 dark:text-slate-700">·</span>
-                        <span className="inline-flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            <span><strong className="text-slate-800 dark:text-slate-200 font-semibold">{vacantTables.length}</strong> available</span>
-                        </span>
-                        <span className="text-slate-300 dark:text-slate-700">·</span>
-                        <span className="inline-flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500" />
-                            <span><strong className="text-slate-800 dark:text-slate-200 font-semibold">{waitingTokens.length}</strong> waiting parties</span>
-                        </span>
-                    </div>
-                </div>
+        <div className="@container/floor group/dine-workspace flex w-full min-w-0 flex-1 flex-col pb-1">
+            {renderSessionHeader ? renderSessionHeader({
+                summary: floorSummary,
+                walkInAction,
+                mobileWaitlistAction,
+                openFloorSetup: canEditLayout && !isReadOnly ? () => setFloorSetupOpen(true) : undefined,
+            }) : (
+                <header className="flex flex-wrap items-center justify-between gap-2">
+                    <div><h2 className="text-lg font-semibold">Floor tables</h2>{floorSummary}</div>
+                    <div className="flex flex-wrap items-center gap-2">{walkInAction}{mobileWaitlistAction}</div>
+                </header>
+            )}
 
-                <div className="flex items-center gap-2 flex-wrap">
-                    <div aria-label="Floor view" role="group" className="flex flex-wrap gap-0.5 rounded-xl border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-800">
-                        {([{ id: "2d", label: "Tables", Icon: LayoutGrid }, { id: "3d", label: "3D Floor Plan", Icon: Box }] as const).map(({ id, label, Icon }) => (
-                            <button key={id} type="button" aria-pressed={viewMode === id} onClick={() => selectView(id)}
-                                className="relative isolate flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                                {viewMode === id && <motion.span layoutId="activeTopBarViewTab" transition={{ type: "spring", stiffness: 450, damping: 38 }}
-                                    className="absolute inset-0 -z-10 rounded-lg bg-white shadow-sm dark:bg-slate-950" />}
-                                <Icon size={14} /> {label}
-                            </button>
-                        ))}
-                    </div>
-
-                    {viewMode !== "paper" && (
-                        <button
-                            type="button"
-                            onClick={openWalkIn}
-                            disabled={isReadOnly || isPaused}
-                            aria-keyshortcuts="W"
-                            className="inline-flex h-9 items-center gap-2 rounded-lg bg-indigo-600 px-3 text-sm font-semibold text-white enabled:hover:bg-indigo-700 disabled:opacity-50"
-                        >
-                            <UserPlus size={16} aria-hidden="true" />
-                            Add walk-in
-                        </button>
-                    )}
-
-                </div>
-            </div>
-
-
-            {/* ========================================================================= */}
-            {/* VIEW MODE 1A: 3D SPATIAL INTERACTIVE MODEL */}
-            {/* ========================================================================= */}
             {viewMode !== "paper" && (
-                <div className="mb-3 flex flex-wrap items-start gap-x-3 gap-y-2 border-b border-slate-200 pb-2 dark:border-slate-800">
-                    <div className="min-w-0 flex-1 basis-52">
-                        <ServerRotationBar
-                                tables={enhancedTables}
-                                tableTokensMap={occupancyTokensMap}
-                                floors={currentLayout?.floors ?? []}
-                                availableSections={availableSections}
-                                sectionLabels={Object.fromEntries((currentLayout?.floors ?? []).map((floor) => [floor.id, floor.name]))}
-                                selectedSection={section}
-                                onSelectSection={setSelectedSection}
-                                onAddSection={(name) => void changeZone(name, false)}
-                                onDeleteSection={(name) => void changeZone(name, true)}
-                                isReadOnly={!canEditLayout || savingZone}
-                            />
-                    </div>
-                    {viewMode === "2d" && (
-                        <select
-                            aria-label="Table status"
-                            value={activeStatusFilter}
-                            onChange={(event) => setActiveStatusFilter(event.target.value as typeof activeStatusFilter)}
-                            className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                        >
-                            <option value="all">All statuses</option>
-                            <option value="available">Ready</option>
-                            <option value="seated">Dining</option>
-                            <option value="check_dropped">Bill given or paid</option>
-                            <option value="unpaid">Unpaid</option>
-                            <option value="held">Held</option>
-                            <option value="blocked">Blocked</option>
+                <div className="mb-4 mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+                    <div className="grid w-full min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] items-center gap-2 @min-[32rem]/floor:flex @min-[32rem]/floor:w-auto @min-[32rem]/floor:flex-wrap">
+                        <div role="group" aria-label="Floor view" className="hidden h-9 shrink-0 items-center rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800 @min-[32rem]/floor:flex">
+                            {([{ id: "2d", label: "Tables", Icon: LayoutGrid }, { id: "3d", label: "3D Floor Plan", Icon: Box }] as const).map(({ id, label, Icon }) => (
+                                <button key={id} type="button" aria-pressed={viewMode === id} onClick={() => selectView(id)}
+                                    className={`flex h-full items-center gap-2 rounded-md px-3 text-sm font-medium focus-visible:outline-2 focus-visible:outline-indigo-500 ${viewMode === id ? "bg-white text-slate-950 shadow-sm dark:bg-slate-700 dark:text-white" : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"}`}>
+                                    <Icon size={16} aria-hidden="true" /> {label}
+                                </button>
+                            ))}
+                        </div>
+                        <select aria-label="Floor view" value={viewMode} onChange={event => selectView(event.target.value as "2d" | "3d")} className={`${toolbarControl} @min-[32rem]/floor:hidden`}>
+                            <option value="2d">Tables</option>
+                            <option value="3d">3D Floor Plan</option>
                         </select>
-                    )}
+                        {availableSections.length > 1 && (
+                            <select aria-label="Dining zone" value={section} onChange={event => setSelectedSection(event.target.value)} className={`${toolbarControl} @min-[32rem]/floor:max-w-36`}>
+                                <option value="all">All zones</option>
+                                {availableSections.map(zone => <option key={zone} value={zone}>{resolveFloorFullName(zone, currentLayout?.floors ?? [])}</option>)}
+                            </select>
+                        )}
+                        {viewMode === "2d" && (
+                            <>
+                                <select aria-label="Table status" value={activeStatusFilter} onChange={event => setActiveStatusFilter(event.target.value as typeof activeStatusFilter)} className={`${toolbarControl} @min-[60rem]/floor:hidden`}>
+                                    {allStatusOptions.map(option => <option key={option.id} value={option.id}>{option.id === "all" ? "All statuses" : `${option.label} (${option.count})`}</option>)}
+                                </select>
+                                <div role="group" aria-label="Filter tables by status" className="ml-2 hidden min-w-0 items-center gap-1 @min-[60rem]/floor:flex">
+                                    {primaryStatusPills.map(({ id, label, count, dot }) => (
+                                        <button key={id} type="button" aria-pressed={activeStatusFilter === id}
+                                            onClick={() => setActiveStatusFilter(activeStatusFilter === id ? "all" : id)}
+                                            className={`inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium focus-visible:outline-2 focus-visible:outline-indigo-500 ${activeStatusFilter === id ? "bg-slate-200/70 text-slate-900 dark:bg-slate-800 dark:text-white" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+                                            {dot && <span aria-hidden="true" className={`size-1.5 rounded-full ${dot}`} />}
+                                            {label}
+                                            <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{count}</span>
+                                        </button>
+                                    ))}
+                                    <StatusOverflow
+                                        options={secondaryStatusItems}
+                                        selected={isSecondaryFilterActive ? activeStatusFilter : ""}
+                                        onSelect={(value) => setActiveStatusFilter(value as typeof activeStatusFilter)}
+                                    />
+                                </div>
+                            </>
+                        )}
+                    </div>
+                    {viewMode === "2d" && <div className="ml-auto hidden shrink-0 @min-[32rem]/floor:block">
+                        {viewMode === "2d" && (
+                            <button ref={waitlistToggleRef} type="button" aria-controls={waitlistDockId} aria-expanded={isWaitlistDockOpen}
+                                onClick={() => setIsWaitlistDockOpen(open => !open)}
+                                className={`${toolbarControl} hidden items-center gap-2 @min-[49.75rem]/floor:inline-flex ${isWaitlistDockOpen ? "border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-200" : ""}`}>
+                                {isWaitlistDockOpen ? <PanelRightClose size={16} aria-hidden="true" /> : <PanelRightOpen size={16} aria-hidden="true" />}
+                                Waitlist {waitlistCount}
+                            </button>
+                        )}
+                        <button type="button" onClick={() => setIsWaitlistOpen(true)}
+                            className={`${toolbarControl} inline-flex items-center gap-2 ${viewMode === "2d" ? "@min-[49.75rem]/floor:hidden" : ""}`}>
+                            <PanelRightOpen size={16} aria-hidden="true" />
+                            Waitlist {waitlistCount}
+                        </button>
+                    </div>}
                 </div>
+            )}
+            {floorSetupOpen && canEditLayout && !isReadOnly && (
+                <ModalPortal>
+                    <FloorSetupDialog
+                        saving={savingZone}
+                        zones={availableSections.map(zone => {
+                            const tableCount = tables.filter(table => (table.section?.trim() || "Main Dining").toLowerCase() === zone.toLowerCase()).length;
+                            return { id: zone, name: resolveFloorFullName(zone, currentLayout?.floors ?? []), tableCount, canRemove: tableCount === 0 && zone.toLowerCase() !== "main dining" && availableSections.length > 1 };
+                        })}
+                        onAddZone={name => changeZone(name, false)}
+                        onRemoveZone={name => changeZone(name, true)}
+                        onClose={() => setFloorSetupOpen(false)}
+                    />
+                </ModalPortal>
             )}
             {viewMode === "3d" && (
                 <section aria-label="Live dining hall" className="min-w-0 space-y-2">
@@ -2117,51 +2224,77 @@ export default function DineTableGrid({
             {/* ========================================================================= */}
             {/* VIEW MODE 1B: 2D PLAIN CARD GRID VIEW */}
             {/* ========================================================================= */}
+            {/* Two 16rem cards, their gap, and a 17rem rail fit at this workspace width. */}
             {viewMode === "2d" && (
-                <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_16rem]">
-                    <aside aria-label="Floor waitlist" className="rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900 xl:sticky xl:top-4 xl:col-start-2 xl:row-start-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3.5 py-3 dark:border-slate-800">
-                            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Waitlist</h3>
-                            {waitingTokens.length > 0 && (
-                                <button type="button" onClick={() => setIsWaitlistOpen(true)} className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
-                                    View all ({waitingTokens.length})
+                <div className={`grid min-w-0 items-start transition-[grid-template-columns] duration-200 ease-in-out motion-reduce:transition-none ${isWaitlistDockOpen
+                    ? "@min-[49.75rem]/floor:grid-cols-[minmax(0,1fr)_17rem]"
+                    : "@min-[49.75rem]/floor:grid-cols-[minmax(0,1fr)_0rem]"}`}>
+                    <div
+                        id={waitlistDockId}
+                        inert={!isWaitlistDockOpen}
+                        aria-hidden={!isWaitlistDockOpen}
+                        className="hidden min-w-0 overflow-hidden @min-[49.75rem]/floor:sticky @min-[49.75rem]/floor:top-4 @min-[49.75rem]/floor:col-start-2 @min-[49.75rem]/floor:row-start-1 @min-[49.75rem]/floor:block"
+                    >
+                        <aside aria-label="Waiting list" className={`ml-4 w-64 rounded-xl border border-slate-200 bg-white transition-[transform,opacity] duration-200 ease-in-out motion-reduce:transition-none dark:border-slate-700 dark:bg-slate-900 ${isWaitlistDockOpen ? "translate-x-0 opacity-100" : "translate-x-full opacity-0"}`}>
+                            <header className="flex items-center justify-between gap-2 border-b border-slate-100 px-3.5 py-3 dark:border-slate-800">
+                                <div className="flex min-w-0 items-center gap-2">
+                                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Waiting list</h3>
+                                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">{waitingTokens.length}</span>
+                                </div>
+                                <button
+                                    type="button"
+                                    aria-label="Collapse waiting list"
+                                    onClick={() => {
+                                        setIsWaitlistDockOpen(false);
+                                        waitlistToggleRef.current?.focus();
+                                    }}
+                                    className="grid size-8 shrink-0 place-items-center rounded-md text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                                >
+                                    <PanelRightClose size={16} aria-hidden="true" />
                                 </button>
+                            </header>
+                            {hasWaitingParties ? (
+                                <ol className="max-h-[min(60vh,36rem)] divide-y divide-slate-100 overflow-y-auto overscroll-contain dark:divide-slate-800">
+                                    {waitingTokens.map((token) => {
+                                        const pax = getTokenPax(token);
+                                        const eligible = vacantTables.filter((table) => table.capacity >= pax);
+                                        return (
+                                            <li key={token.id} className="space-y-1.5 px-3.5 py-3">
+                                                <p className="text-sm font-medium text-slate-900 [overflow-wrap:anywhere] dark:text-slate-100">{token.customer_name || "Guest"}</p>
+                                                <p className="text-xs text-slate-600 [overflow-wrap:anywhere] dark:text-slate-400">
+                                                    #{prefix}{token.token_number} · {pax} {pax === 1 ? "guest" : "guests"} · {formatMinutes(getElapsedMinutes(token.created_at))} waiting
+                                                </p>
+                                                <p className="text-xs text-slate-600 dark:text-slate-400">
+                                                    {eligible.length > 0
+                                                        ? `${eligible.length} ready ${eligible.length === 1 ? "table fits" : "tables fit"} this party`
+                                                        : "No ready single table has enough seats."}
+                                                </p>
+                                                <button
+                                                    type="button"
+                                                    aria-label={`Choose table for party #${prefix}${token.token_number}`}
+                                                    onClick={() => openSelectTableForToken(token)}
+                                                    disabled={isReadOnly || isPaused || loadingTable !== null}
+                                                    className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-indigo-700 enabled:hover:bg-indigo-50 disabled:opacity-50 dark:border-slate-700 dark:text-indigo-300 dark:enabled:hover:bg-slate-800"
+                                                >
+                                                    Choose table
+                                                </button>
+                                            </li>
+                                        );
+                                    })}
+                                </ol>
+                            ) : (
+                                <p className="px-3.5 py-4 text-sm text-slate-600 dark:text-slate-400">No parties waiting.</p>
                             )}
-                        </div>
-                        {waitingTokens.length === 0 ? (
-                            <p className="px-3.5 py-3 text-sm text-slate-600 dark:text-slate-400">No parties waiting.</p>
-                        ) : (
-                            <ol className="divide-y divide-slate-100 dark:divide-slate-800">
-                                {waitingTokens.slice(0, 4).map((token) => {
-                                    const pax = getTokenPax(token);
-                                    const eligible = vacantTables.filter((table) => table.capacity >= pax);
-                                    return (
-                                        <li key={token.id} className="space-y-1.5 px-3.5 py-3">
-                                            <p className="text-sm font-medium text-slate-900 [overflow-wrap:anywhere] dark:text-slate-100">{token.customer_name || "Guest"}</p>
-                                            <p className="text-xs text-slate-600 [overflow-wrap:anywhere] dark:text-slate-400">
-                                                #{prefix}{token.token_number} · {pax} {pax === 1 ? "guest" : "guests"} · {formatMinutes(getElapsedMinutes(token.created_at))} waiting
-                                            </p>
-                                            <p className="text-xs text-slate-600 dark:text-slate-400">
-                                                {eligible.length > 0
-                                                    ? `${eligible.length} ready ${eligible.length === 1 ? "table fits" : "tables fit"} this party`
-                                                    : "No ready single table has enough seats."}
-                                            </p>
-                                            <button
-                                                type="button"
-                                                aria-label={`Choose table for party #${prefix}${token.token_number}`}
-                                                onClick={() => openSelectTableForToken(token)}
-                                                disabled={isReadOnly || isPaused || loadingTable !== null}
-                                                className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-indigo-700 enabled:hover:bg-indigo-50 disabled:opacity-50 dark:border-slate-700 dark:text-indigo-300 dark:enabled:hover:bg-slate-800"
-                                            >
-                                                Choose table
-                                            </button>
-                                        </li>
-                                    );
-                                })}
-                            </ol>
-                        )}
-                    </aside>
-                    <div className="min-w-0 xl:col-start-1 xl:row-start-1">
+                            {hasWaitingParties && (
+                                <div className="border-t border-slate-100 px-3.5 py-3 dark:border-slate-800">
+                                    <button type="button" onClick={() => setIsWaitlistOpen(true)} className="text-xs font-medium text-indigo-700 hover:underline dark:text-indigo-300">
+                                        Manage waitlist
+                                    </button>
+                                </div>
+                            )}
+                        </aside>
+                    </div>
+                    <div className="col-start-1 row-start-1 min-w-0">
                         {/* Zone-Grouped Layout or Empty State */}
                         {displayZones.length === 0 ? (
                             <div className="py-12 flex flex-col items-center justify-center text-center p-6 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 mb-6">
@@ -2172,7 +2305,7 @@ export default function DineTableGrid({
                                     No zones or tables configured
                                 </h4>
                                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mt-1">
-                                    Click "+ Add Zone" above to add dining areas for this counter.
+                                    Open Floor setup from Session actions to add dining zones.
                                 </p>
                             </div>
                         ) : activeStatusFilter !== "all" && filteredTables.length === 0 ? (
@@ -2211,7 +2344,7 @@ export default function DineTableGrid({
                                     }, 0);
 
                                     return (
-                                        <div key={zoneName} className="space-y-2.5">
+                                        <div key={zoneName} className="space-y-3">
                                             {/* Divider line before zone (for zones after the first) */}
                                             {index > 0 && (
                                                 <div className="pt-1.5 pb-0.5 border-t border-slate-200/70 dark:border-slate-800/70" />
@@ -2221,7 +2354,7 @@ export default function DineTableGrid({
                                             <div className="flex items-center justify-between gap-2 flex-wrap">
                                                 <div className="flex items-center gap-2 min-w-0 flex-wrap">
                                                     <Layers size={13} className="text-slate-400 shrink-0" />
-                                                    <h3 className="text-[13px] font-bold text-slate-900 dark:text-white tracking-tight">
+                                                    <h3 className="text-[15px] font-semibold text-slate-900 dark:text-white tracking-tight">
                                                         {resolveFloorFullName(zoneName, currentLayout?.floors ?? [])}
                                                         <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#F0EEFF] dark:bg-indigo-950/60 text-[#513BFA] dark:text-indigo-300">
                                                             {getFloorAbbreviation(zoneName, currentLayout?.floors ?? [])}
@@ -2235,7 +2368,7 @@ export default function DineTableGrid({
                                                                 <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{zoneAvailable} available</span>
                                                             </>
                                                         )}
-                                                        {zoneCovers > 0 && (
+                                                        {zoneCovers > 0 && (availableSections.length > 1 || activeStatusFilter !== "all") && (
                                                             <>
                                                                 {showZoneCounts && <span className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>}
                                                                 <span className="text-[#513BFA] dark:text-indigo-400 font-semibold">{zoneCovers} {zoneCovers === 1 ? "guest" : "guests"}</span>
@@ -2265,11 +2398,11 @@ export default function DineTableGrid({
                                                         No tables in {resolveFloorFullName(zoneName, currentLayout?.floors ?? [])}
                                                     </h4>
                                                     <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5 max-w-xs">
-                                                        Click any table's zone badge to assign it to "{resolveFloorFullName(zoneName, currentLayout?.floors ?? [])}".
+                                                        {canEditLayout ? "Open Details on a table and use Edit zone to move it here." : "Tables will appear here when assigned to this zone."}
                                                     </p>
                                                 </div>
                                             ) : (
-                                                <div className="grid items-start grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3">
+                                                <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3">
                                                     {zoneTables.map(renderTableCard)}
                                                 </div>
                                             )}
@@ -2592,177 +2725,82 @@ export default function DineTableGrid({
             {/* INLINE TABLE CAPACITY EDIT MODAL */}
             {/* ========================================================================= */}
             {editingCapacityTable && (
-                <ModalPortal>
-                    <div
-                        className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/70 dark:bg-black/80 backdrop-blur-md transition-all animate-in fade-in duration-200"
-                        onClick={() => setEditingCapacityTable(null)}
-                    >
-                        <div
-                            className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 max-w-sm w-full p-6 shadow-[0_25px_50px_-12px_rgba(0,0,0,0.35)] animate-in zoom-in-95 duration-200"
-                            onClick={(e) => e.stopPropagation()}
-                        >
-                            <div className="flex items-center justify-between mb-4">
-                                <div>
-                                    <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                                        <Edit3 size={14} className="text-indigo-500" />
-                                        Edit Table Details
-                                    </h3>
-                                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                                        Configure name, chairs & zone for <strong>{editingCapacityTable.name}</strong>
-                                    </p>
-                                </div>
-                                <button
-                                    type="button"
-                                    onClick={() => setEditingCapacityTable(null)}
-                                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg"
-                                >
-                                    <X size={16} />
-                                </button>
-                            </div>
-
-                            {/* Table Name Input */}
-                            <div className="mb-4">
-                                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5 flex items-center justify-between">
-                                    <span className="flex items-center gap-1">
-                                        <Tag size={12} className="text-indigo-500" /> Table Name
-                                    </span>
-                                    <span className="text-[10px] text-slate-400 font-normal">
-                                        ID #{editingCapacityTable.id}
-                                    </span>
-                                </label>
-                                <input
-                                    ref={tableNameInputRef}
-                                    type="text"
-                                    value={newTableNameInput}
-                                    onChange={(e) => setNewTableNameInput(e.target.value)}
-                                    onKeyDown={(e) => {
-                                        if (e.key === "Enter") {
-                                            e.preventDefault();
-                                            if (canEditLayout && !isReadOnly && !isSavingCapacity) {
-                                                handleSaveCapacity();
-                                            }
-                                        }
-                                    }}
-                                    placeholder={`e.g. Table ${editingCapacityTable.id}`}
-                                    maxLength={30}
-                                    className="w-full px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all uppercase"
-                                />
-                            </div>
-
-                            {/* Zone Selection */}
-                            <div className="mb-4">
-                                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5 flex items-center gap-1">
-                                    <Layers size={12} className="text-indigo-500" /> Dining Zone
-                                </label>
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                    {availableSections.map((sec) => {
-                                        const floorName = resolveFloorFullName(sec, currentLayout?.floors ?? []);
-                                        const shortCode = getFloorAbbreviation(sec, currentLayout?.floors ?? []);
-                                        return (
-                                            <button
-                                                key={sec}
-                                                type="button"
-                                                onClick={() => setNewSectionInput(sec)}
-                                                title={floorName}
-                                                className={`px-3 py-1.5 text-xs font-bold rounded-lg border transition-all cursor-pointer ${
-                                                    newSectionInput.toLowerCase() === sec.toLowerCase()
-                                                        ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
-                                                        : "bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-300"
-                                                }`}
-                                            >
-                                                {floorName} ({shortCode})
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-
-                            {/* Quick Presets */}
-                            <div className="mb-4">
-                                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                                    Chair Presets
-                                </label>
-                                <div className="grid grid-cols-4 gap-1.5">
-                                    {[2, 4, 6, 8, 10, 12, 14, 16].map(preset => (
-                                        <button
-                                            key={preset}
-                                            type="button"
-                                            onClick={() => setNewCapacityInput(preset)}
-                                            className={`py-1.5 text-xs font-bold rounded-lg border transition-all cursor-pointer ${newCapacityInput === preset
-                                                ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
-                                                : "bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-300"
-                                                }`}
-                                        >
-                                            {preset}p
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {/* Direct Number Input */}
-                            <div className="mb-5">
-                                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                                    Custom Number of Chairs
-                                </label>
-                                <div className="flex items-center gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={() => setNewCapacityInput(prev => Math.max(1, prev - 1))}
-                                        className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-lg flex items-center justify-center hover:bg-slate-200 transition-colors cursor-pointer"
-                                    >
-                                        -
-                                    </button>
-                                    <input
-                                        ref={capacityInputRef}
-                                        type="number"
-                                        min={1}
-                                        max={50}
-                                        value={newCapacityInput}
-                                        onChange={(e) => setNewCapacityInput(Math.max(1, parseInt(e.target.value) || 1))}
-                                        onKeyDown={(e) => {
-                                            if (e.key === "Enter") {
-                                                e.preventDefault();
-                                                if (canEditLayout && !isReadOnly && !isSavingCapacity) {
-                                                    handleSaveCapacity();
-                                                }
-                                            }
-                                        }}
-                                        className="flex-1 text-center py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-slate-900 dark:text-white text-base focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                                    />
-                                    <button
-                                        type="button"
-                                        onClick={() => setNewCapacityInput(prev => Math.min(50, prev + 1))}
-                                        className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-lg flex items-center justify-center hover:bg-slate-200 transition-colors cursor-pointer"
-                                    >
-                                        +
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* Action Buttons */}
-                            <div className="flex items-center gap-2">
-                                <button
-                                    type="button"
-                                    onClick={() => setEditingCapacityTable(null)}
-                                    className="flex-1 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={handleSaveCapacity}
-                                    disabled={isSavingCapacity}
-                                    className="flex-1 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-all disabled:opacity-50 cursor-pointer"
-                                >
-                                    {isSavingCapacity ? "Saving..." : "Save Changes"}
-                                </button>
-                            </div>
+                <TablePaymentDialog busy={isSavingCapacity} onClose={() => setEditingCapacityTable(null)} titleId="edit-table-title">
+                    <div className="flex items-start justify-between gap-4">
+                        <div className="min-w-0">
+                            <h2 id="edit-table-title" className="text-lg font-semibold tracking-tight text-slate-900 dark:text-white">Edit table details</h2>
+                            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Update the name, zone and seating capacity.</p>
                         </div>
+                        <button type="button" aria-label="Close edit table details" disabled={isSavingCapacity} onClick={() => setEditingCapacityTable(null)}
+                            className="grid size-10 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-500 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800">
+                            <X size={18} aria-hidden="true" />
+                        </button>
                     </div>
-                </ModalPortal>
+
+                    <form className="mt-6 space-y-5" onSubmit={(event) => { event.preventDefault(); void handleSaveCapacity(); }}>
+                        <div>
+                            <label htmlFor="edit-table-name" className="block text-sm font-medium text-slate-700 dark:text-slate-200">Table name</label>
+                            <input id="edit-table-name" ref={tableNameInputRef} type="text" value={newTableNameInput}
+                                onChange={(event) => setNewTableNameInput(event.target.value)} placeholder={`e.g. Table ${editingCapacityTable.id}`} maxLength={30}
+                                className="mt-2 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-800 dark:text-white" />
+                        </div>
+
+                        <fieldset>
+                            <legend id="dine-zone-options-label" className="text-sm font-medium text-slate-700 dark:text-slate-200">Dining zone</legend>
+                            <div ref={zoneOptionsRef} role="group" aria-labelledby="dine-zone-options-label" className="mt-2 flex flex-wrap gap-2">
+                                {availableSections.map((sec) => {
+                                    const floorName = resolveFloorFullName(sec, currentLayout?.floors ?? []);
+                                    const shortCode = getFloorAbbreviation(sec, currentLayout?.floors ?? []);
+                                    return (
+                                        <button key={sec} type="button" onClick={() => setNewSectionInput(sec)}
+                                            aria-pressed={newSectionInput.toLowerCase() === sec.toLowerCase()} title={floorName}
+                                            className={`min-h-10 rounded-lg border px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${newSectionInput.toLowerCase() === sec.toLowerCase()
+                                                ? "border-indigo-600 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950 dark:text-indigo-200"
+                                                : "border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"}`}>
+                                            {floorName} ({shortCode})
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </fieldset>
+
+                        <fieldset>
+                            <legend className="text-sm font-medium text-slate-700 dark:text-slate-200">Seating capacity</legend>
+                            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Choose a preset or enter a value from 1 to 50.</p>
+                            <div role="group" aria-label="Capacity presets" className="mt-3 grid grid-cols-4 gap-2">
+                                {[2, 4, 6, 8, 10, 12, 14, 16].map((preset) => (
+                                    <button key={preset} type="button" onClick={() => setNewCapacityInput(preset)} aria-pressed={newCapacityInput === preset}
+                                        className={`min-h-10 rounded-lg border text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${newCapacityInput === preset
+                                            ? "border-indigo-600 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950 dark:text-indigo-200"
+                                            : "border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"}`}>
+                                        {preset}
+                                    </button>
+                                ))}
+                            </div>
+                            <div className="mt-3 flex items-center gap-2">
+                                <button type="button" aria-label="Decrease seating capacity" disabled={newCapacityInput <= 1}
+                                    onClick={() => setNewCapacityInput((prev) => Math.max(1, prev - 1))}
+                                    className="grid size-11 shrink-0 place-items-center rounded-lg border border-slate-300 text-lg text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800">−</button>
+                                <input ref={capacityInputRef} aria-label="Seating capacity" type="number" min={1} max={50} value={newCapacityInput}
+                                    onChange={(event) => setNewCapacityInput(Math.max(1, parseInt(event.target.value) || 1))}
+                                    className="h-11 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-center text-sm font-semibold tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-800 dark:text-white" />
+                                <button type="button" aria-label="Increase seating capacity" disabled={newCapacityInput >= 50}
+                                    onClick={() => setNewCapacityInput((prev) => Math.min(50, prev + 1))}
+                                    className="grid size-11 shrink-0 place-items-center rounded-lg border border-slate-300 text-lg text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800">+</button>
+                            </div>
+                        </fieldset>
+
+                        <div className="flex justify-end gap-2 border-t border-slate-200 pt-4 dark:border-slate-700">
+                            <button type="button" disabled={isSavingCapacity} onClick={() => setEditingCapacityTable(null)}
+                                className="min-h-11 rounded-lg px-4 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-slate-800">Cancel</button>
+                            <button type="submit" disabled={isSavingCapacity}
+                                className="min-h-11 rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
+                                {isSavingCapacity ? "Saving…" : "Save changes"}
+                            </button>
+                        </div>
+                    </form>
+                </TablePaymentDialog>
             )}
-
-
 
             {/* ========================================================================= */}
             {/* JOIN NEIGHBORING TABLE MODAL                                               */}
@@ -2891,7 +2929,7 @@ export default function DineTableGrid({
                             <div className="flex items-center justify-between mb-3.5">
                                 <div>
                                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                                        Who is freeing {freeSharedConfirm.tableName}?
+                                        Clear parties from {freeSharedConfirm.tableName}
                                     </h3>
                                     <p className="text-xs text-slate-500 dark:text-slate-400">
                                         Select the departing party so other seated guests remain on this table.
@@ -2993,7 +3031,7 @@ export default function DineTableGrid({
                                                                     : "bg-slate-400 hover:bg-rose-600 dark:bg-slate-600 dark:hover:bg-rose-600"
                                                             }`}
                                                         >
-                                                            Free #{prefix}{tok.token_number}
+                                                            Clear #{prefix}{tok.token_number}
                                                         </button>
                                                     </div>
                                                 );
@@ -3026,9 +3064,9 @@ export default function DineTableGrid({
                                                             void freeSingleTable(tableId, tableName);
                                                         }
                                                     }}
-                                                    className="w-full py-2 px-3 text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 rounded-xl transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                                    className="w-full py-2 px-3 text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 hover:bg-rose-800 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 rounded-xl transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                                 >
-                                                    Free Entire Table (All {liveTokens.length} Parties)
+                                                    Clear entire table ({liveTokens.length} parties)
                                                 </button>
                                             )}
                                             <button
@@ -3052,155 +3090,148 @@ export default function DineTableGrid({
             {/* ========================================================================= */}
             {paymentPickerModal && (
                 <ModalPortal>
-                    <div
-                        className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/70 dark:bg-black/80 backdrop-blur-md transition-all animate-in fade-in duration-200"
-                        onClick={() => setPaymentPickerModal(null)}
-                    >
-                        <div
-                            className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 max-w-md w-full p-6 shadow-[0_25px_50px_-12px_rgba(0,0,0,0.35)] animate-in zoom-in-95 duration-200"
-                            onClick={(e) => e.stopPropagation()}
-                        >
-                            <div className="flex items-center justify-between mb-3.5">
-                                <div className="flex items-center gap-2">
-                                    <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-                                        <CreditCard size={16} />
-                                    </div>
-                                    <div>
-                                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                                            Who Paid the Bill? — {paymentPickerModal.tableName}
-                                        </h3>
-                                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                                            Mark bill payment individually for each party at this table.
-                                        </p>
-                                    </div>
+                    <TablePaymentDialog busy={updatingPaymentTokenIds.size > 0} onClose={() => setPaymentPickerModal(null)}>
+                        <div className="flex items-center justify-between mb-3.5">
+                            <div className="flex items-center gap-2">
+                                <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                                    <CreditCard size={16} />
                                 </div>
-                                <button
-                                    type="button"
-                                    onClick={() => setPaymentPickerModal(null)}
-                                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg"
-                                >
-                                    <X size={16} />
-                                </button>
+                                <div>
+                                    <h3 id="table-payment-title" className="text-sm font-bold text-slate-900 dark:text-white">
+                                        Who Paid the Bill? — {paymentPickerModal.tableName}
+                                    </h3>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                                        Mark bill payment individually for each party at this table.
+                                    </p>
+                                </div>
                             </div>
-
-                            <div className="space-y-2.5 max-h-72 overflow-y-auto mb-4 pr-0.5">
-                                {(() => {
-                                    const liveTbl = tables.find(t => t.id === paymentPickerModal.tableId);
-                                    const liveOcc = getTableOccupancy(paymentPickerModal.tableId, liveTbl?.capacity ?? 0);
-                                    const liveTokens = liveOcc.tokens;
-                                    const payColors = assignGroupColors(liveTokens);
-                                    if (liveTokens.length === 0) {
-                                        return (
-                                            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 text-center text-xs font-semibold text-slate-500 dark:text-slate-400">
-                                                No active parties remaining at this table.
-                                            </div>
-                                        );
-                                    }
-                                    return liveTokens.map((tok) => {
-                                    const tokKey = getTokenKey(tok);
-                                    const isPaid = tok.payment_status === "paid";
-                                    const isBusy = updatingPaymentTokenIds.has(tokKey);
-                                    const phoneText = formatDisplayPhone(tok.customer_phone);
-                                    const minsSeated = tok.served_at ? getElapsedMinutes(tok.served_at) : 0;
-                                    const partyColor = payColors[tokKey] || PARTY_GROUP_COLORS[0];
-                                    return (
-                                        <div
-                                            key={tokKey}
-                                            className="flex items-center justify-between gap-2.5 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80"
-                                        >
-                                            <div className="min-w-0 flex-1">
-                                                <div className="flex items-center gap-1.5 flex-wrap">
-                                                    <span
-                                                        className="inline-flex items-center gap-1.5 font-mono text-xs font-black text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950 px-2 py-0.5 rounded-md"
-                                                        style={{ borderLeft: `3px solid ${partyColor}` }}
-                                                    >
-                                                        <span
-                                                            className="w-2 h-2 rounded-full shrink-0"
-                                                            style={{ backgroundColor: partyColor }}
-                                                            aria-hidden="true"
-                                                        />
-                                                        #{prefix}{tok.token_number}
-                                                    </span>
-                                                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                                                        {tok.customer_name || "Guest"}
-                                                    </span>
-                                                    <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                                                        · {getTokenPax(tok)} Pax
-                                                    </span>
-                                                </div>
-                                                <div className="mt-1 flex items-center gap-2 flex-wrap text-[10.5px] font-bold">
-                                                    {isPaid ? (
-                                                        <span className="text-emerald-600 dark:text-emerald-400">Paid</span>
-                                                    ) : tok.payment_status === "unpaid" ? (
-                                                        <span className="text-rose-600 dark:text-rose-400">Unpaid</span>
-                                                    ) : (
-                                                        <span className="text-amber-600 dark:text-amber-400">No Bill Given</span>
-                                                    )}
-                                                    {phoneText && (
-                                                        <span className="font-normal font-mono text-slate-500 dark:text-slate-400">
-                                                            · {phoneText}
-                                                        </span>
-                                                    )}
-                                                    {minsSeated > 0 && (
-                                                        <span className="font-normal text-slate-500 dark:text-slate-400">
-                                                            · {formatMinutes(minsSeated)} seated
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            </div>
-                                            {!isPaid && tok.payment_status !== "unpaid" ? (
-                                                <button
-                                                    type="button"
-                                                    disabled={isBusy || isReadOnly || !tok.id}
-                                                    onClick={async () => {
-                                                        setPaymentTokenBusy(tokKey, true);
-                                                        try {
-                                                            await handleGiveBillSingleParty(tok, paymentPickerModal.tableId, paymentPickerModal.tableName);
-                                                        } finally {
-                                                            setPaymentTokenBusy(tokKey, false);
-                                                        }
-                                                    }}
-                                                    className="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed bg-purple-600 hover:bg-purple-700 text-white"
-                                                >
-                                                    {isBusy ? "Saving..." : "Give Bill"}
-                                                </button>
-                                            ) : (
-                                                <button
-                                                    type="button"
-                                                    disabled={isBusy || isReadOnly || !tok.id}
-                                                    onClick={async () => {
-                                                        const nextStatus: "paid" | "unpaid" = isPaid ? "unpaid" : "paid";
-                                                        setPaymentTokenBusy(tokKey, true);
-                                                        try {
-                                                            await handleUpdatePaymentStatus(tok.id, nextStatus);
-                                                        } finally {
-                                                            setPaymentTokenBusy(tokKey, false);
-                                                        }
-                                                    }}
-                                                    className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                                                        isPaid
-                                                            ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:bg-emerald-950 dark:text-emerald-300"
-                                                            : "bg-[#513BFA] hover:bg-[#432EE0] text-white"
-                                                    }`}
-                                                >
-                                                    {isBusy ? "Saving..." : isPaid ? "Paid (Undo)" : "Mark Paid"}
-                                                </button>
-                                            )}
-                                        </div>
-                                    );
-                                });
-                                })()}
-                            </div>
-
                             <button
                                 type="button"
-                                onClick={() => setPaymentPickerModal(null)}
-                                className="w-full py-2 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl transition-colors cursor-pointer"
+                                aria-label="Close payment dialog"
+                                disabled={updatingPaymentTokenIds.size > 0}
+                                onClick={(event) => event.currentTarget.closest("dialog")?.close()}
+                                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg"
                             >
-                                Done
+                                <X size={16} />
                             </button>
                         </div>
-                    </div>
+
+                        <div className="space-y-2.5 max-h-72 overflow-y-auto mb-4 pr-0.5">
+                            {(() => {
+                                const liveTbl = tables.find(t => t.id === paymentPickerModal.tableId);
+                                const liveOcc = getTableOccupancy(paymentPickerModal.tableId, liveTbl?.capacity ?? 0);
+                                const liveTokens = liveOcc.tokens;
+                                const payColors = assignGroupColors(liveTokens);
+                                if (liveTokens.length === 0) {
+                                    return (
+                                        <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 text-center text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                            No active parties remaining at this table.
+                                        </div>
+                                    );
+                                }
+                                return liveTokens.map((tok) => {
+                                const tokKey = getTokenKey(tok);
+                                const isPaid = tok.payment_status === "paid";
+                                const isBusy = updatingPaymentTokenIds.has(tokKey);
+                                const phoneText = formatDisplayPhone(tok.customer_phone);
+                                const minsSeated = tok.served_at ? getElapsedMinutes(tok.served_at) : 0;
+                                const partyColor = payColors[tokKey] || PARTY_GROUP_COLORS[0];
+                                return (
+                                    <div
+                                        key={tokKey}
+                                        className="flex items-center justify-between gap-2.5 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80"
+                                    >
+                                        <div className="min-w-0 flex-1">
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                <span
+                                                    className="inline-flex items-center gap-1.5 font-mono text-xs font-black text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950 px-2 py-0.5 rounded-md"
+                                                    style={{ borderLeft: `3px solid ${partyColor}` }}
+                                                >
+                                                    <span
+                                                        className="w-2 h-2 rounded-full shrink-0"
+                                                        style={{ backgroundColor: partyColor }}
+                                                        aria-hidden="true"
+                                                    />
+                                                    #{prefix}{tok.token_number}
+                                                </span>
+                                                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                                    {tok.customer_name || "Guest"}
+                                                </span>
+                                                <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                                    · {getTokenPax(tok)} Pax
+                                                </span>
+                                            </div>
+                                            <div className="mt-1 flex items-center gap-2 flex-wrap text-[10.5px] font-bold">
+                                                {isPaid ? (
+                                                    <span className="text-emerald-600 dark:text-emerald-400">Paid</span>
+                                                ) : tok.payment_status === "unpaid" ? (
+                                                    <span className="text-rose-600 dark:text-rose-400">Unpaid</span>
+                                                ) : (
+                                                    <span className="text-amber-600 dark:text-amber-400">No Bill Given</span>
+                                                )}
+                                                {phoneText && (
+                                                    <span className="font-normal font-mono text-slate-500 dark:text-slate-400">
+                                                        · {phoneText}
+                                                    </span>
+                                                )}
+                                                {minsSeated > 0 && (
+                                                    <span className="font-normal text-slate-500 dark:text-slate-400">
+                                                        · {formatMinutes(minsSeated)} seated
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+                                        {!isPaid && tok.payment_status !== "unpaid" ? (
+                                            <button
+                                                type="button"
+                                                disabled={isBusy || isReadOnly || !tok.id}
+                                                onClick={async () => {
+                                                    setPaymentTokenBusy(tokKey, true);
+                                                    try {
+                                                        await handleGiveBillSingleParty(tok, paymentPickerModal.tableId, paymentPickerModal.tableName);
+                                                    } finally {
+                                                        setPaymentTokenBusy(tokKey, false);
+                                                    }
+                                                }}
+                                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed bg-indigo-600 hover:bg-indigo-700 text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500"
+                                            >
+                                                <Receipt size={14} aria-hidden="true" />
+                                                {isBusy ? "Saving..." : "Give bill"}
+                                            </button>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                disabled={isBusy || isReadOnly || !tok.id}
+                                                onClick={async () => {
+                                                    const nextStatus: "paid" | "unpaid" = isPaid ? "unpaid" : "paid";
+                                                    setPaymentTokenBusy(tokKey, true);
+                                                    try {
+                                                        await handleUpdatePaymentStatus(tok.id, nextStatus);
+                                                    } finally {
+                                                        setPaymentTokenBusy(tokKey, false);
+                                                    }
+                                                }}
+                                                className={`inline-flex items-center gap-1.5 border px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${isPaid ? "border-slate-300 text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800" : "border-rose-700 bg-rose-700 text-white hover:bg-rose-800 dark:border-rose-400 dark:bg-rose-400 dark:text-slate-950 dark:hover:bg-rose-300"}`}
+                                            >
+                                                {!isPaid && <Check size={14} aria-hidden="true" />}
+                                                {isBusy ? "Saving..." : isPaid ? "Undo paid" : "Mark paid"}
+                                            </button>
+                                        )}
+                                    </div>
+                                );
+                            });
+                            })()}
+                        </div>
+
+                        <button
+                            type="button"
+                            disabled={updatingPaymentTokenIds.size > 0}
+                            onClick={(event) => event.currentTarget.closest("dialog")?.close()}
+                            className="w-full py-2 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl transition-colors cursor-pointer"
+                        >
+                            Done
+                        </button>
+                    </TablePaymentDialog>
                 </ModalPortal>
             )}
 
@@ -3403,7 +3434,7 @@ export default function DineTableGrid({
                                 </div>
                                 <div>
                                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                                        Free Joined Tables?
+                                        Clear joined tables?
                                     </h3>
                                     <p className="text-xs text-slate-500 dark:text-slate-400">
                                         Party #{prefix}{liveMergedToken.token_number} is seated across tables:{" "}
@@ -4099,13 +4130,38 @@ export default function DineTableGrid({
                 const canSeat = !isReadOnly && !isPaused && loadingTable === null &&
                     (status === "available" || (status !== "held" && status !== "blocked" && detailOccupancy.isPartiallyOccupied));
                 const canManage = !isReadOnly && loadingTable === null && detailOccupancy.tokens.length > 0;
+                const joinParty = status === "seated" && detailOccupancy.tokens.length === 1 ? detailOccupancy.tokens[0] : null;
+                const joinCandidates = joinParty && !isReadOnly && !isPaused && loadingTable === null
+                    ? getSortedNeighborCandidates(detailTable.id, vacantTables, currentLayout?.floors ?? [])
+                    : [];
+                const isBooth = getTableShape(detailTable.id) === "booth";
+                const joinedTableIds = detailOccupancy.groupTableIds.length > 1
+                    ? detailOccupancy.groupTableIds.filter((id) => id !== detailTable.id)
+                    : detailTable.mergedWithTableIds ?? [];
+                const canToggleBench = isBooth && detailOccupancy.tokens.length > 0 &&
+                    !isReadOnly && !isPaused && loadingTable === null &&
+                    (detailOccupancy.isPartiallyOccupied || detailOccupancy.isBenchFull);
+                const elapsedMins = detailOccupancy.tokens.reduce((longest, token) => Math.max(longest, getElapsedMinutes(token.served_at)), 0);
                 return (
                     <FloorTableDetails
                         name={tableName}
-                        status={TABLE_STATUS_METADATA[status].shortLabel}
+                        zoneName={resolveFloorFullName(detailTable.section, currentLayout?.floors ?? [])}
+                        onEditZone={canEditLayout && !isReadOnly ? (event) => {
+                            closeTableDetails();
+                            handleOpenCapacityEdit(detailTable, event, "section");
+                        } : undefined}
+                        status={status === "check_dropped" ? detailOccupancy.tokens.length > 0 && detailOccupancy.tokens.every((token) => token.payment_status === "paid") ? "Paid" : detailOccupancy.tokens.some((token) => token.payment_status === "unpaid") ? "Settling" : "Pending" : TABLE_STATUS_METADATA[status].shortLabel}
                         summary={`${detailOccupancy.seatedPax} seated · ${detailOccupancy.groupCapacity} seats`}
                         prefix={prefix}
                         parties={detailOccupancy.tokens}
+                        suggestedParty={status === "available" ? matcher.getMatchForTable(detailTable.id) : undefined}
+                        joinedTableIds={detailOccupancy.tokens.length > 0 ? joinedTableIds : undefined}
+                        extraSeats={detailOccupancy.tokens.length > 0 ? detailOccupancy.extraChairs : 0}
+                        isBooth={isBooth}
+                        isBenchFull={detailOccupancy.isBenchFull}
+                        serverName={detailOccupancy.tokens.length > 0 ? detailTable.serverName : undefined}
+                        onToggleBench={canToggleBench ? () => handleToggleBenchFull(detailTable.id) : undefined}
+                        durationNotice={elapsedMins >= LINGERING_THRESHOLD_MINS ? `Longest seated party: ${formatMinutes(elapsedMins)}. Check that the seating record is current.` : undefined}
                         onClose={closeTableDetails}
                         onAssignParty={canSeat ? () => {
                             closeTableDetails();
@@ -4113,11 +4169,25 @@ export default function DineTableGrid({
                             setAssignDrawerInitialTab("auto");
                             setAssigningTargetTable(detailTable);
                         } : undefined}
-                        onManagePayments={canManage ? () => {
+                        assignPartyLabel={status === "available" ? (hasWaitingParties ? "Seat party" : "Seat walk-in") : "Seat another party"}
+                        onJoinTable={joinParty && joinCandidates.length > 0 ? () => {
                             closeTableDetails();
-                            setPaymentPickerModal({ tableId: detailTable.id, tableName, tokens: detailOccupancy.tokens });
+                            setJoinTargetTable({ token: joinParty, currentTableId: detailTable.id, currentTableName: tableName });
+                            setSelectedJoinTableId(joinCandidates[0].id);
                         } : undefined}
-                        onClearTable={canManage ? () => {
+                        busyPartyIds={updatingPaymentTokenIds}
+                        clearTableLabel={getClearTableLabel(detailOccupancy.tokens)}
+                        onPartyPayment={canManage ? (party) => {
+                            const key = getTokenKey(party);
+                            setPaymentTokenBusy(key, true);
+                            const update = party.payment_status === "paid"
+                                ? handleUpdatePaymentStatus(party.id, "unpaid")
+                                : party.payment_status === "unpaid"
+                                    ? handleUpdatePaymentStatus(party.id, "paid")
+                                    : handleGiveBillSingleParty(party, detailTable.id, tableName);
+                            void update.catch(() => {}).finally(() => setPaymentTokenBusy(key, false));
+                        } : undefined}
+                        onClearTable={canManage && !detailOccupancy.tokens.some((token) => updatingPaymentTokenIds.has(getTokenKey(token))) ? () => {
                             closeTableDetails();
                             handleRequestFreeTable(detailTable.id, tableName);
                         } : undefined}
@@ -4550,5 +4620,105 @@ function ExtraChairNativeDialog({
                 </button>
             </div>
         </dialog>
+    );
+}
+
+function TablePaymentDialog({ busy, onClose, children, titleId = "table-payment-title" }: { busy: boolean; onClose: () => void; children: React.ReactNode; titleId?: string }) {
+    const dialogRef = useRef<HTMLDialogElement>(null);
+
+    useEffect(() => {
+        dialogRef.current?.showModal();
+    }, []);
+
+    return (
+        <dialog
+            ref={dialogRef}
+            aria-labelledby={titleId}
+            onClose={onClose}
+            onCancel={(event) => { if (busy) event.preventDefault(); }}
+            className="m-auto max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl backdrop:bg-slate-950/60 dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+        >
+            {children}
+        </dialog>
+    );
+}
+
+
+function StatusOverflow({ options, selected, onSelect }: {
+    options: readonly { id: string; label: string; count: number; dot: string }[];
+    selected: string;
+    onSelect: (value: string) => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const wrapperRef = useRef<HTMLDivElement>(null);
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const active = options.find((option) => option.id === selected);
+
+    useEffect(() => {
+        if (!open) return;
+        const dismiss = (event: PointerEvent) => {
+            if (!wrapperRef.current?.contains(event.target as Node)) setOpen(false);
+        };
+        document.addEventListener("pointerdown", dismiss);
+        return () => document.removeEventListener("pointerdown", dismiss);
+    }, [open]);
+
+    const moveFocus = (direction: number) => {
+        const items = Array.from(wrapperRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? []);
+        const index = items.indexOf(document.activeElement as HTMLButtonElement);
+        items[(index + direction + items.length) % items.length]?.focus();
+    };
+
+    return (
+        <div ref={wrapperRef} className="relative" onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
+        }}>
+            <button ref={triggerRef} type="button" aria-haspopup="menu" aria-expanded={open}
+                onClick={() => setOpen((value) => !value)}
+                onKeyDown={(event) => {
+                    if (event.key === "Escape" && open) {
+                        event.preventDefault();
+                        setOpen(false);
+                    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                        event.preventDefault();
+                        setOpen(true);
+                        requestAnimationFrame(() => moveFocus(event.key === "ArrowDown" ? 1 : -1));
+                    }
+                }}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${active ? "bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+                {active && <span aria-hidden="true" className={`size-1.5 rounded-full ${active.dot}`} />}
+                {active ? <>{active.label} <span className="tabular-nums text-slate-500 dark:text-slate-400">{active.count}</span></> : "More statuses"}
+                <ChevronDown size={14} aria-hidden="true" />
+            </button>
+            {open && (
+                <div role="menu" aria-label="More table statuses"
+                    onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                            event.preventDefault();
+                            setOpen(false);
+                            triggerRef.current?.focus();
+                        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                            event.preventDefault();
+                            moveFocus(event.key === "ArrowDown" ? 1 : -1);
+                        } else if (event.key === "Home" || event.key === "End") {
+                            event.preventDefault();
+                            const items = wrapperRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]');
+                            items?.[event.key === "Home" ? 0 : items.length - 1]?.focus();
+                        }
+                    }}
+                    className="absolute left-0 top-full z-50 mt-1 w-48 rounded-lg border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+                    {options.map((option) => (
+                        <button key={option.id} type="button" role="menuitemradio" aria-checked={selected === option.id}
+                            onClick={() => { onSelect(selected === option.id ? "all" : option.id); setOpen(false); triggerRef.current?.focus(); }}
+                            className="flex min-h-9 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] text-slate-700 hover:bg-slate-100 focus-visible:bg-slate-100 focus-visible:outline-none dark:text-slate-200 dark:hover:bg-slate-800 dark:focus-visible:bg-slate-800">
+                            <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${option.dot}`} />
+                            <span className="min-w-0 flex-1">{option.label}</span>
+                            <span className="tabular-nums text-slate-500 dark:text-slate-400">{option.count}</span>
+                            <span className="w-4">{selected === option.id && <Check size={14} aria-hidden="true" />}</span>
+                        </button>
+                    ))}
+                </div>
+            )}
+        </div>
     );
 }

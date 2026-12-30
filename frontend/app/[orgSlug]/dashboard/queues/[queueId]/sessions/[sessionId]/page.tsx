@@ -1847,6 +1847,97 @@ export default function QueueDetailPage({ params }: PageProps) {
         return true;
     });
 
+    const renderSessionActions = (openFloorSetup?: () => void) => (
+        <div
+            className={`relative shrink-0 ${isDineMode ? "" : "mt-1 md:hidden"}`}
+            onKeyDown={(event) => {
+                if (event.key === "Escape" && mobileActionsOpen) {
+                    event.stopPropagation();
+                    setMobileActionsOpen(false);
+                    event.currentTarget.querySelector("button")?.focus();
+                } else if (mobileActionsOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                    event.preventDefault();
+                    const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'));
+                    if (items.length === 0) return;
+                    const index = items.indexOf(document.activeElement as HTMLElement);
+                    const next = event.key === "ArrowDown" ? (index + 1) % items.length : (index <= 0 ? items.length - 1 : index - 1);
+                    items[next].focus();
+                }
+            }}
+        >
+            <button
+                type="button"
+                aria-label="Session actions"
+                aria-expanded={mobileActionsOpen}
+                aria-controls={mobileActionsOpen ? "session-actions" : undefined}
+                className={
+                    isDineMode
+                        ? `inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-lg border px-2 @min-[32rem]/floor:h-9 @min-[32rem]/floor:px-3 text-[13px] font-medium transition-colors cursor-pointer ${
+                              mobileActionsOpen
+                                  ? "border-slate-300 bg-slate-100 text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
+                                  : "border-slate-200/90 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700/90 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                          }`
+                        : "p-1 -mr-1 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                }
+                onClick={() => setMobileActionsOpen(prev => !prev)}
+            >
+                {isDineMode && <span className="hidden md:inline">Session actions</span>}
+                <MoreVertical size={isDineMode ? 15 : 24} aria-hidden="true" />
+            </button>
+            {mobileActionsOpen && (
+                <>
+                    <div className="fixed inset-0 z-[40]" onClick={() => setMobileActionsOpen(false)} />
+                    <div id="session-actions" role="menu" className="absolute top-full right-0 mt-1.5 w-52 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700/90 shadow-lg rounded-xl p-1.5 z-[50] flex flex-col gap-0.5 text-left">
+                        {canControlSession && (
+                            <button role="menuitem" onClick={() => { handlePauseToggle(); setMobileActionsOpen(false); }} disabled={isDisabled || pausing || !isActive} className="text-left px-2.5 py-2 text-[13px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2.5 disabled:opacity-40 cursor-pointer">
+                                {isPaused ? <Play className="w-3.5 h-3.5 text-emerald-600 shrink-0" /> : <Pause className="w-3.5 h-3.5 text-slate-500 shrink-0" />}
+                                <span>{isPaused ? "Resume Session" : "Take a Break"}</span>
+                            </button>
+                        )}
+                        <a role="menuitem" href={`/display/${queueId}`} target="_blank" rel="noopener noreferrer" onClick={() => setMobileActionsOpen(false)} className="text-left px-2.5 py-2 text-[13px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2.5">
+                            <Tv className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+                            <span>{isHospitalMode ? "Doctor Display" : "Display Screen"}</span>
+                        </a>
+                        {openFloorSetup && (
+                            <button role="menuitem" type="button" onClick={() => { setMobileActionsOpen(false); openFloorSetup(); }} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-slate-700 hover:bg-slate-100/80 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer">
+                                <Settings2 size={14} className="text-slate-500 shrink-0" aria-hidden="true" />
+                                <span>Floor Setup</span>
+                            </button>
+                        )}
+                        {(canControlSession || (!isStaff && canManageQueue)) && (
+                            <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                        )}
+                        {canControlSession && (
+                            <>
+                                <button role="menuitem" onClick={() => { handleEndSessionToggle(); setMobileActionsOpen(false); }} disabled={isDisabled || togglingSessionActive} className="text-left px-2.5 py-2 text-[13px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2.5 disabled:opacity-40 cursor-pointer">
+                                    {isActive ? <Square className="w-3.5 h-3.5 fill-slate-400 text-slate-400 shrink-0" /> : <Play className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                                    <span>{isActive ? "End Session" : "Start Session"}</span>
+                                </button>
+                                <button role="menuitem" onClick={() => { setShowResetConfirm(true); setMobileActionsOpen(false); }} disabled={isDisabled || resetting} className="text-left px-2.5 py-2 text-[13px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-800 rounded-lg flex items-center gap-2.5 disabled:opacity-40 cursor-pointer">
+                                    <RefreshCw className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+                                    <span>Reset Queue</span>
+                                </button>
+                            </>
+                        )}
+                        {!isStaff && canManageQueue && <div className="my-1 border-t border-slate-100 dark:border-slate-800" />}
+                        {!isStaff && canManageQueue && (
+                            <button role="menuitem" onClick={() => { setShowDeleteConfirm(true); setMobileActionsOpen(false); }} className="text-left px-2.5 py-2 text-[13px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg flex items-center gap-2.5 cursor-pointer">
+                                <svg className="shrink-0" width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                                <span>Delete Queue</span>
+                            </button>
+                        )}
+                        {isDineMode && (state?.prefix || initialQueue?.prefix) && (
+                            <div className="mt-1 flex items-center justify-between border-t border-slate-100 px-2.5 pt-2 pb-1 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                                <span>Token prefix</span>
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">{state?.prefix || initialQueue?.prefix}</span>
+                            </div>
+                        )}
+                    </div>
+                </>
+            )}
+        </div>
+    );
+
     if (!isMounted) {
         return (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", width: "100%", minHeight: "100vh", /* background removed */ }}>
@@ -2024,7 +2115,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                 <div ref={sessionContentRef} role="region" aria-label="Queue session content" tabIndex={0}
                     className="qd-session-content min-h-0 min-w-0 flex-1 overflow-y-auto bg-gray-50 dark:bg-transparent"
                     onScroll={handleScroll}>
-                    <div className="px-4 py-6 md:px-7 md:py-7 w-full" style={{ maxWidth: (!isModeResolved || isDineMode) ? "100%" : 1160, margin: "0 auto", display: "flex", flexDirection: "column", gap: 24 }}>
+                    <div className={isDineMode ? "px-4 pt-5 pb-6 md:px-8 md:pt-6 md:pb-8 w-full" : "px-4 py-6 md:px-7 md:py-7 w-full"} style={{ maxWidth: (!isModeResolved || isDineMode) ? "100%" : 1160, margin: "0 auto", display: "flex", flexDirection: "column", gap: isDineMode ? 20 : 24 }}>
 
                         {/* ═══════════════════════════════════════════
                         SECTION: Dashboard / Queues
@@ -2032,20 +2123,20 @@ export default function QueueDetailPage({ params }: PageProps) {
                         {activeSection === "queues" && (
                             <div className="fade-in" style={{ display: "flex", flexDirection: "column", gap: 22 }}>
 
-                                {/* Header */}
+                                {!isDineMode && (
                                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center w-full gap-4 relative">
-                                    <div className={`flex w-full items-start md:items-center gap-3 ${isDineMode ? "min-w-0" : "md:w-auto"}`}>
+                                    <div className="flex w-full items-start gap-3 md:w-auto md:items-center">
                                         <button className="md:hidden mt-1 p-1 -ml-1 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors flex-shrink-0" onClick={() => setMobileMenuOpen(true)}>
                                             <Menu size={24} />
                                         </button>
                                         <div className="flex-1">
                                             <div className="flex items-center gap-3 flex-wrap">
-                                                <h1 className={`${isDineMode ? "text-2xl font-semibold tracking-tight" : "qd-section-title"} text-gray-900 dark:text-white capitalize`}>{queueName}</h1>
+                                                <h1 className="qd-section-title text-gray-900 dark:text-white capitalize">{queueName}</h1>
                                             </div>
                                             <p className="text-slate-500 dark:text-slate-400" style={{ fontSize: 13, marginTop: 4 }}>
                                                 Prefix: <span className="mono text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700" style={{ fontWeight: 600, padding: "1px 7px", borderRadius: 5 }}>{state?.prefix || initialQueue?.prefix || "—"}</span>
                                             </p>
-                                            {!isDineMode && (state?.open_time || initialQueue?.open_time) && (state?.close_time || initialQueue?.close_time) && (
+                                            {(state?.open_time || initialQueue?.open_time) && (state?.close_time || initialQueue?.close_time) && (
                                                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-semibold shadow-sm mt-2">
                                                     <Clock className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
                                                     <span>{formatTime12(state?.open_time || initialQueue?.open_time)} - {formatTime12(state?.close_time || initialQueue?.close_time)}</span>
@@ -2096,63 +2187,10 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                 </div>
                                             )}
                                         </div>
-                                        <div
-                                            className={`relative shrink-0 ${isDineMode ? "" : "mt-1 md:hidden"}`}
-                                            onKeyDown={(event) => {
-                                                if (event.key === "Escape" && mobileActionsOpen) {
-                                                    setMobileActionsOpen(false);
-                                                    event.currentTarget.querySelector("button")?.focus();
-                                                }
-                                            }}
-                                        >
-                                            <button
-                                                type="button"
-                                                aria-label="Session actions"
-                                                aria-expanded={mobileActionsOpen}
-                                                aria-controls={mobileActionsOpen ? "session-actions" : undefined}
-                                                className={isDineMode ? "inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800" : "p-1 -mr-1 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"}
-                                                onClick={() => setMobileActionsOpen(prev => !prev)}
-                                            >
-                                                {isDineMode && <span className="hidden sm:inline">Session actions</span>}
-                                                <MoreVertical size={isDineMode ? 16 : 24} aria-hidden="true" />
-                                            </button>
-                                            {mobileActionsOpen && (
-                                                <>
-                                                    <div className="fixed inset-0 z-[40]" onClick={() => setMobileActionsOpen(false)} />
-                                                    <div id="session-actions" className="absolute top-full right-0 mt-2 w-48 bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 shadow-xl rounded-xl p-2 z-[50] flex flex-col gap-1 text-left">
-                                                        {canControlSession && (
-                                                            <>
-                                                                <button onClick={() => { handlePauseToggle(); setMobileActionsOpen(false); }} disabled={isDisabled || pausing || !isActive} className="text-left px-3 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg flex items-center gap-2 disabled:opacity-40">
-                                                                    {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-                                                                    {isPaused ? "Resume" : "Take a Break"}
-                                                                </button>
-                                                                <button onClick={() => { handleEndSessionToggle(); setMobileActionsOpen(false); }} disabled={isDisabled || togglingSessionActive} className="text-left px-3 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg flex items-center gap-2 disabled:opacity-40">
-                                                                    {isActive ? <Square className="w-3.5 h-3.5 fill-slate-400 text-slate-400" /> : <Play className="w-4 h-4 text-emerald-600" />}
-                                                                    {isActive ? "End Session" : "Start Session"}
-                                                                </button>
-                                                                <button onClick={() => { setShowResetConfirm(true); setMobileActionsOpen(false); }} disabled={isDisabled || resetting} className="text-left px-3 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg flex items-center gap-2">
-                                                                    <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
-                                                                    Reset Queue
-                                                                </button>
-                                                            </>
-                                                        )}
-                                                        <a href={`/display/${queueId}`} target="_blank" rel="noopener noreferrer" onClick={() => setMobileActionsOpen(false)} className="text-left px-3 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg flex items-center gap-2">
-                                                            <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
-                                                            {isHospitalMode ? "Doctor Display" : "Display Screen"}
-                                                        </a>
-                                                        {!isStaff && canManageQueue && (
-                                                            <button onClick={() => { setShowDeleteConfirm(true); setMobileActionsOpen(false); }} className="text-left px-3 py-2 text-sm text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg flex items-center gap-2">
-                                                                <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
-                                                                Delete Queue
-                                                            </button>
-                                                        )}
-                                                    </div>
-                                                </>
-                                            )}
-                                        </div>
+                                        {renderSessionActions()}
                                     </div>
 
-                                    <div className={isDineMode ? "hidden" : "flex flex-wrap items-center gap-3"}>
+                                    <div className="flex flex-wrap items-center gap-3">
 
 
                                         <div className="hidden md:block border-r border-slate-200 dark:border-white/10 h-6 mx-1" />
@@ -2208,6 +2246,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                                         </div>
                                     </div>
                                 </div>
+                                )}
 
                                 {/* Historical Session Notice Banner */}
                                 {!isTodaySession && (
@@ -2282,6 +2321,49 @@ export default function QueueDetailPage({ params }: PageProps) {
                                             if (isDineMode) {
                                                 return (
                                                     <DineTableGrid
+                                                        renderSessionHeader={({ summary, walkInAction, mobileWaitlistAction, openFloorSetup }) => (
+                                                            <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+                                                                    <div className="flex w-full min-w-0 items-start gap-2 @min-[32rem]/floor:w-auto @min-[32rem]/floor:flex-1">
+                                                                        <button type="button" aria-label="Open queue management" className="-ml-2 grid size-11 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 md:hidden dark:text-slate-300 dark:hover:bg-slate-800" onClick={() => setMobileMenuOpen(true)}>
+                                                                            <Menu size={19} aria-hidden="true" />
+                                                                        </button>
+                                                                        <div className="min-w-0">
+                                                                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                                                                <h1 className="text-2xl font-semibold leading-8 tracking-tight text-slate-950 [overflow-wrap:anywhere] dark:text-white @min-[32rem]/floor:text-[26px]">{queueName}</h1>
+                                                                                {isTodaySession && isPaused && (
+                                                                                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300">
+                                                                                        <span aria-hidden="true" className="size-1.5 rounded-full bg-amber-500" />
+                                                                                        Paused
+                                                                                    </span>
+                                                                                )}
+                                                                                {isTodaySession && !isActive && (
+                                                                                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/60 dark:text-rose-300">
+                                                                                        <span aria-hidden="true" className="size-1.5 rounded-full bg-rose-500" />
+                                                                                        Ended
+                                                                                    </span>
+                                                                                )}
+                                                                            </div>
+                                                                            {summary}
+                                                                        </div>
+                                                                    </div>
+                                                                    <div className="flex max-w-full flex-wrap items-center gap-2 @min-[32rem]/floor:ml-auto">
+                                                                        {isTodaySession && isActive && isPaused && canControlSession && !isDisabled && (
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={handlePauseToggle}
+                                                                                disabled={pausing}
+                                                                                className="inline-flex h-11 @min-[32rem]/floor:h-[38px] items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 text-[13px] font-semibold text-amber-800 transition-colors hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-amber-950/70 dark:text-amber-200 dark:hover:bg-amber-900/70 cursor-pointer"
+                                                                            >
+                                                                                <Play size={13} aria-hidden="true" className="fill-current" />
+                                                                                <span>Resume</span>
+                                                                            </button>
+                                                                        )}
+                                                                        {walkInAction}
+                                                                        {mobileWaitlistAction}
+                                                                        {renderSessionActions(openFloorSetup)}
+                                                                    </div>
+                                                            </header>
+                                                        )}
                                                         queueId={queueId}
                                                         tables={dineTables}
                                                         allServingTokens={(state?.all_serving_tokens ?? []) as ServingToken[]}

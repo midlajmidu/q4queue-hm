@@ -10,7 +10,7 @@ import { useFloorLayout } from "./hooks/useFloorLayout";
 import DineFloorTabs from "./DineFloorTabs";
 import DineTableHUD from "./DineTableHUD";
 import DineFloorEditor from "./DineFloorEditor";
-import { ClipboardList, Eye, RotateCcw, Search, UserPlus, Users, UtensilsCrossed, X } from "lucide-react";
+import { ClipboardList, Eye, Maximize2, Minimize2, Pencil, RotateCcw, Search, UserPlus, Users, UtensilsCrossed, X } from "lucide-react";
 import { getFloorAbbreviation, resolveFloorFullName, formatDisplayPhone } from "./floorLabels";
 import { getPreJoinedGroups, JoinedTableGroup } from "./tableNeighbors";
 import { formatMinutes } from "@/lib/time-utils";
@@ -347,23 +347,13 @@ export default function DineFloor3D({
 
   return (
     <>
-      <div className="relative flex min-h-10 flex-wrap items-center justify-start gap-x-3 bg-slate-950/95 px-2 py-1 text-[10px] text-slate-200">
-        {([
-          ["Available", "bg-white border border-slate-400"],
-          ["Occupied", "bg-blue-500"],
-          ["Lingering", "bg-red-500"],
-        ] as const).map(([label, dotClass]) => (
-          <span key={label} className="flex items-center gap-1"><span className={`${dotClass} size-2 rounded-full`} />{label}</span>
-        ))}
-        <span className="ml-auto font-semibold">{vacantCount} of {visibleTables.length} tables available</span>
-      </div>
     <div
       ref={containerRef}
       tabIndex={0}
       aria-label="Interactive dining floor"
       className={`group/floor-stage relative w-full overflow-hidden transition-all duration-300 ${isFullscreen
           ? "fixed inset-0 z-[100] w-screen h-screen rounded-none border-none bg-slate-950 shadow-none"
-          : "rounded-2xl border border-slate-700/60 bg-slate-900 shadow-2xl h-[clamp(360px,65dvh,540px)] lg:h-[clamp(420px,calc(100dvh-19rem),680px)]"
+          : "rounded-xl border border-slate-200 bg-slate-900 shadow-sm dark:border-slate-700 h-[clamp(360px,70dvh,700px)] lg:h-[max(420px,calc(100dvh-14rem))]"
         }`}
       style={
         isFullscreen
@@ -390,34 +380,35 @@ export default function DineFloor3D({
         }} isDirty={isDirty}
         isSaving={isSaving} onSave={handleSave} onAddFloor={addFloor}
         isFullscreen={isFullscreen} onToggleFullscreen={toggleFullscreen}
-      /> : <div className="absolute inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 bg-slate-950/85 p-2 text-xs text-slate-100">
-        <div role="group" aria-label="Camera focus" className="flex gap-1 rounded-full bg-white/10 p-1 backdrop-blur-md">
+      /> : <div className="absolute inset-x-0 top-0 z-20 flex h-14 items-center justify-between gap-3 overflow-x-auto border-b border-white/10 bg-slate-950 px-3 text-xs text-slate-100 sm:px-4">
+        <div role="group" aria-label="Camera focus" className="flex shrink-0 gap-0.5 rounded-lg bg-slate-800 p-1">
           <span className="group/table-focus relative">
             <button
               type="button"
               aria-disabled={!selected}
+              title={selected ? "Focus selected table" : "Select a table to focus"}
               aria-describedby={selected ? undefined : tableFocusHintId}
               aria-pressed={focusTable && !!selected}
               onClick={() => { if (selected) setFocusTable(true); }}
-              className="rounded-full px-3 py-1.5 font-semibold aria-pressed:bg-white aria-pressed:text-slate-950 aria-pressed:shadow aria-disabled:cursor-help aria-disabled:opacity-45"
+              className="h-8 rounded-md px-3 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 aria-pressed:bg-white aria-pressed:text-slate-950 aria-disabled:cursor-help aria-disabled:opacity-50"
             >
               Table
             </button>
             {!selected && (
               <span id={tableFocusHintId} role="tooltip"
-                className="pointer-events-none absolute left-0 top-full z-10 mt-2 hidden w-max rounded-md border border-white/15 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 shadow-md group-hover/table-focus:block group-focus-within/table-focus:block">
+                className="sr-only">
                 Select a table to focus
               </span>
             )}
           </span>
           <button type="button" aria-pressed={!focusTable || !selected} onClick={() => setFocusTable(false)}
-            className="rounded-full px-3 py-1.5 font-semibold aria-pressed:bg-white aria-pressed:text-slate-950 aria-pressed:shadow">Hall</button>
+            className="h-8 rounded-md px-3 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 aria-pressed:bg-white aria-pressed:text-slate-950">Hall</button>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <select aria-label="Hall angle" value={cameraPreset} onChange={(event) => {
             setCameraPreset(event.target.value as typeof cameraPreset);
             setFocusTable(false);
-          }} className="rounded-md bg-slate-800 p-1.5 text-xs text-slate-100">
+          }} className="h-9 rounded-lg border border-slate-700 bg-slate-800 px-2 text-xs text-slate-100 focus-visible:outline-2 focus-visible:outline-indigo-400">
             <option value="isometric">¾ Isometric</option><option value="top_down">Top-Down</option>
             <option value="front">Front</option>
           </select>
@@ -431,7 +422,7 @@ export default function DineFloor3D({
                 return next;
               });
             }}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-indigo-400 cursor-pointer ${
               paperViewOpen
                 ? "bg-indigo-600 text-white shadow-sm"
                 : "bg-slate-800 text-slate-100 hover:bg-slate-700"
@@ -448,13 +439,14 @@ export default function DineFloor3D({
               </span>
             )}
           </button>
-          {canEdit && activeFloor && <button type="button" className="p-1.5 hover:text-white cursor-pointer" onClick={() => {
+          {canEdit && activeFloor && <button type="button" className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-slate-300 transition-colors hover:bg-slate-800 hover:text-white focus-visible:outline-2 focus-visible:outline-indigo-400 cursor-pointer" onClick={() => {
             setPaperViewOpen(false);
             setSaveError(false);
             setActiveFloorId(activeFloor.id);
             setEditorMode(true);
-          }}>Edit Layout</button>}
-          <button type="button" className="p-1.5 hover:text-white cursor-pointer" onClick={toggleFullscreen} aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}>
+          }}><Pencil size={14} aria-hidden="true" />Edit layout</button>}
+          <button type="button" className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-slate-300 transition-colors hover:bg-slate-800 hover:text-white focus-visible:outline-2 focus-visible:outline-indigo-400 cursor-pointer" onClick={toggleFullscreen} aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}>
+            {isFullscreen ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
             {isFullscreen ? "Exit fullscreen" : "Fullscreen"}
           </button>
         </div>
@@ -463,7 +455,7 @@ export default function DineFloor3D({
       {isFullscreen && <p className={`absolute right-3 z-30 rounded bg-slate-950/90 p-2 text-xs text-white ${isEditorMode ? "top-24" : "top-20"}`}>Press Esc to exit full screen</p>}
 
       {/* ── 3D Canvas ──────────────────────────────────────────── */}
-      <div className={`absolute inset-x-0 overflow-hidden ${isEditorMode ? "top-11 bottom-0 lg:group-has-[[data-floor-editor]]/floor-stage:right-[22rem]" : "top-20 bottom-10 sm:top-12"}`}>
+      <div className={`absolute inset-x-0 overflow-hidden ${isEditorMode ? "top-11 bottom-0 lg:group-has-[[data-floor-editor]]/floor-stage:right-[22rem]" : "top-14 bottom-10"}`}>
         {activeFloor && (
           <DineFloorCanvas
             floors={layout.floors}
@@ -536,7 +528,7 @@ export default function DineFloor3D({
       {!isEditorMode && paperViewOpen && (
         <aside
           aria-label="3D Paper View waitlist"
-          className="absolute bottom-3 right-2 top-20 z-30 flex w-[calc(100%-1rem)] max-w-[390px] flex-col overflow-hidden rounded-2xl border border-[#E6E4F8] dark:border-slate-700/80 bg-white/95 dark:bg-slate-900/95 text-[#151B35] dark:text-slate-100 shadow-[0_20px_50px_-12px_rgba(21,27,53,0.22)] backdrop-blur-xl sm:right-3 sm:top-14"
+          className="absolute bottom-12 right-2 top-16 z-30 flex w-[calc(100%-1rem)] max-w-[390px] flex-col overflow-hidden rounded-2xl border border-[#E6E4F8] dark:border-slate-700/80 bg-white/95 dark:bg-slate-900/95 text-[#151B35] dark:text-slate-100 shadow-[0_20px_50px_-12px_rgba(21,27,53,0.22)] backdrop-blur-xl sm:right-3"
         >
           {/* Header */}
           <div className="flex items-center justify-between gap-2.5 border-b border-[#ECEEF7] dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3.5 shrink-0">
@@ -792,7 +784,7 @@ export default function DineFloor3D({
 
       {/* ── HUD Overlay (Guest seating & ops - active inside container so fullscreen shows it) ── */}
       {!isEditorMode && selected && (
-        <div data-table-details className="pointer-events-none absolute inset-x-2 bottom-3 top-24 z-30 flex min-h-0 items-end justify-end sm:inset-x-3 sm:top-16">
+        <div data-table-details className="pointer-events-none absolute inset-x-2 bottom-12 top-16 z-30 flex min-h-0 items-end justify-end sm:inset-x-3">
           <DineTableHUD
             tableId={selected.id}
             tables={allTables}
@@ -888,9 +880,21 @@ export default function DineFloor3D({
         );
       })()}
 
-      {!selected && !isEditorMode && <p className="pointer-events-none absolute inset-x-0 bottom-12 text-center text-xs text-slate-300">
+      {!selected && !isEditorMode && <p className="pointer-events-none absolute inset-x-2 bottom-12 text-center text-xs text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
         Drag to orbit · scroll or pinch to zoom · select a table
       </p>}
+      {!isEditorMode && (
+        <div aria-label="Table status legend" className="absolute inset-x-0 bottom-0 z-20 flex h-10 items-center gap-4 overflow-x-auto border-t border-white/10 bg-slate-950 px-3 text-xs text-slate-200 sm:px-4">
+          {([
+            ["Available", "border border-slate-400 bg-white"],
+            ["Occupied", "bg-blue-500"],
+            ["Lingering", "bg-red-500"],
+          ] as const).map(([label, dotClass]) => (
+            <span key={label} className="inline-flex shrink-0 items-center gap-1.5"><span aria-hidden="true" className={`${dotClass} size-2 rounded-full`} />{label}</span>
+          ))}
+          <span className="ml-auto shrink-0 tabular-nums text-slate-300">{vacantCount} of {visibleTables.length} available</span>
+        </div>
+      )}
     </div>
     </>
   );
