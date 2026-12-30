@@ -29,7 +29,7 @@ from app.core.deps import (
     require_branch_admin_or_staff,
 )
 from app.db.deps import get_db
-from app.middleware.rate_limiter import join_rate_limit
+from app.middleware.rate_limiter import join_rate_limit, kiosk_join_rate_limit
 from app.models.appointment import Appointment, AppointmentStatus
 from app.models.hospital import (
     HospitalDepartment,
@@ -905,7 +905,7 @@ async def public_hospital_directory(
     "/public/{branch_slug}/join/{queue_id}",
     response_model=JoinResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(join_rate_limit)],
+    dependencies=[Depends(kiosk_join_rate_limit)],
 )
 async def public_hospital_lobby_join(
     branch_slug: str,

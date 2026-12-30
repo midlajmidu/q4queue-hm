@@ -90,7 +90,16 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                 setDoctorEmail(queue.doctor_email || "");
                 setDoctorPhotoUrl(queue.doctor_photo_url || null);
                 setSessionTokenCap(queue.session_token_cap ? String(queue.session_token_cap) : "");
-                setDoctorStatus((queue.doctor_status as DoctorStatus) || "available");
+                const rawDocStatus = queue.doctor_status || "available";
+                const normDocStatus =
+                    rawDocStatus === "in_consult"
+                        ? "in_consultation"
+                        : rawDocStatus === "on_rounds"
+                          ? "emergency_away"
+                          : rawDocStatus === "off_duty"
+                            ? "ended"
+                            : rawDocStatus;
+                setDoctorStatus(normDocStatus as DoctorStatus);
                 setEmailNotice(null);
             }
             if (queue.table_config && queue.table_config.length > 0) {
@@ -1085,10 +1094,10 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                                         className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white"
                                     >
                                         <option value="available">Available</option>
-                                        <option value="in_consult">In Consultation</option>
+                                        <option value="in_consultation">In Consultation</option>
                                         <option value="on_break">On Break</option>
-                                        <option value="on_rounds">On Rounds</option>
-                                        <option value="off_duty">Off Duty</option>
+                                        <option value="emergency_away">On Rounds</option>
+                                        <option value="ended">Off Duty</option>
                                     </select>
                                 </div>
                                 <div>

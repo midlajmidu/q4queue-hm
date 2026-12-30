@@ -181,7 +181,7 @@ async def list_staff(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     sort_order: Literal["asc", "desc"] = Query(default="asc"),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_staff_manager),
     db: AsyncSession = Depends(get_db),
 ) -> PaginatedStaffResponse:
     """List all staff in the current user's org. Excludes super_admin entries."""

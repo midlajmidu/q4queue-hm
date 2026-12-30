@@ -2,6 +2,7 @@
 app/api/v1/endpoints/appointments.py
 Staff and branch admin endpoints for managing appointments and early bookings.
 """
+import logging
 import uuid
 from datetime import date
 from typing import List, Optional
@@ -28,6 +29,9 @@ from app.services.appointment_service import (
     maybe_remove_appointment_token,
     _is_next_day_slot,
 )
+
+logger = logging.getLogger(__name__)
+
 
 async def check_appointment_feature_enabled(
     current_user: User = Depends(require_branch_admin_or_staff()),
@@ -174,7 +178,7 @@ async def staff_create_appointment(
             db,
             queue_id=data.queue_id,
             data=appt_create_data,
-            booked_by=f"staff_{current_user.email or current_user.id}",
+            booked_by=f"staff_{current_user.email or current_user.id}"[:255],
         )
         if data.notes:
             appt.notes = data.notes
@@ -215,6 +219,7 @@ async def staff_create_appointment(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         await db.rollback()
+        logger.error("Failed to create staff appointment: %s", e, exc_info=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to create appointment")
 
 
@@ -600,7 +605,7 @@ async def staff_check_in_appointment(
             db,
             appointment=appt,
             session_id=session_id,
-            checked_in_by=f"staff_{current_user.email or current_user.id}",
+            checked_in_by=f"staff_{current_user.email or current_user.id}"[:255],
             override_cap=override_cap,
         )
         await db.commit()

@@ -113,11 +113,11 @@ class Appointment(Base):
     custom_data: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     field_schema: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    booked_by: Mapped[str] = mapped_column(String(30), default="customer_online", server_default="customer_online", nullable=False)
+    booked_by: Mapped[str] = mapped_column(String(255), default="customer_online", server_default="customer_online", nullable=False)
 
     # Arrival Check-in
     checked_in_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    checked_in_by: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    checked_in_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
     # WhatsApp / SMS Reminders
     reminder_sent_24h: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)

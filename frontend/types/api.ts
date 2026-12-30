@@ -1955,7 +1955,7 @@ export interface BranchDirectoryResponse {
 
 // ── Hospital Operating Mode ───────────────────────────────────────
 export type BranchType = "standard" | "dine" | "hospital";
-export type DoctorStatus = "available" | "in_consult" | "on_break" | "on_rounds" | "off_duty";
+export type DoctorStatus = "available" | "in_consultation" | "on_break" | "emergency_away" | "ended";
 
 export interface HospitalDepartment {
     id: string;

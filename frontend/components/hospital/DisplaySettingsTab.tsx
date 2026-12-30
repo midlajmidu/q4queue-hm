@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { QueueResponse } from "@/types/api";
 import { useBranch } from "@/context/BranchContext";
-import { Tv, ExternalLink, Copy, Check, Building2, Layers, Stethoscope, X, ArrowRight, Loader2 } from "lucide-react";
+import { Tv, ExternalLink, Copy, Check, Building2, Layers, Stethoscope, X, ArrowRight, Loader2, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 
 type PairingTarget =
@@ -47,6 +47,19 @@ export function DisplaySettingsTab({
     const [queues, setQueues] = useState<QueueResponse[]>([]);
     const [loading, setLoading] = useState(true);
     const [copiedPath, setCopiedPath] = useState<string | null>(null);
+    const [openSections, setOpenSections] = useState<{
+        departments: boolean;
+        floors: boolean;
+        doctors: boolean;
+    }>({
+        departments: false,
+        floors: false,
+        doctors: false,
+    });
+
+    const toggleSection = (key: "departments" | "floors" | "doctors") => {
+        setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+    };
 
     // Smart TV pairing modal
     const [pairingTarget, setPairingTarget] = useState<PairingTarget | null>(null);
@@ -231,106 +244,161 @@ export function DisplaySettingsTab({
             </section>
 
             {/* 2. Department-wise Display */}
-            <section className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-slate-900 p-5 space-y-3 shadow-sm">
-                <div>
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">2. Department-wise Displays</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        {isDoctor
-                            ? "Live display screens for your assigned department(s) only."
-                            : "Dedicated TV boards filtered by individual medical department."}
-                    </p>
-                </div>
-                {visibleDepartments.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-xl">
-                        {isDoctor ? "No department is linked to your assigned queue yet." : "No departments configured yet. Add departments under Settings → Hospital Setup."}
-                    </p>
-                ) : (
-                    <div className="space-y-2.5">
-                        {visibleDepartments.map((dept) => {
-                            const count = queues.filter((q) => q.department_id === dept.id).length;
-                            return renderCard(
-                                {
-                                    display_type: "hospital_department",
-                                    department_id: dept.id,
-                                    label: `${dept.name} Display`,
-                                    subtitle: `${count} doctor queue${count === 1 ? "" : "s"} in ${dept.name}`,
-                                    urlPath: `/display/hospital/${orgSlug}?dept=${encodeURIComponent(dept.id)}`,
-                                },
-                                <Building2 size={18} />
-                            );
-                        })}
+            <section className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
+                <button
+                    type="button"
+                    onClick={() => toggleSection("departments")}
+                    aria-expanded={openSections.departments}
+                    aria-controls="display-section-departments"
+                    className="w-full p-5 flex items-center justify-between gap-4 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                >
+                    <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">2. Department-wise Displays</h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            {isDoctor
+                                ? "Live display screens for your assigned department(s) only."
+                                : "Dedicated TV boards filtered by individual medical department."}
+                        </p>
+                    </div>
+                    <ChevronDown
+                        size={18}
+                        className={`shrink-0 text-slate-400 transition-transform duration-200 ${openSections.departments ? "rotate-180 text-blue-600 dark:text-blue-400" : ""}`}
+                    />
+                </button>
+                {openSections.departments && (
+                    <div
+                        id="display-section-departments"
+                        className="px-5 pb-5 pt-3 border-t border-slate-100 dark:border-white/10"
+                    >
+                        {visibleDepartments.length === 0 ? (
+                            <p className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-xl">
+                                {isDoctor ? "No department is linked to your assigned queue yet." : "No departments configured yet. Add departments under Settings → Hospital Setup."}
+                            </p>
+                        ) : (
+                            <div className="space-y-2.5">
+                                {visibleDepartments.map((dept) => {
+                                    const count = queues.filter((q) => q.department_id === dept.id).length;
+                                    return renderCard(
+                                        {
+                                            display_type: "hospital_department",
+                                            department_id: dept.id,
+                                            label: `${dept.name} Display`,
+                                            subtitle: `${count} doctor queue${count === 1 ? "" : "s"} in ${dept.name}`,
+                                            urlPath: `/display/hospital/${orgSlug}?dept=${encodeURIComponent(dept.id)}`,
+                                        },
+                                        <Building2 size={18} />
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
                 )}
             </section>
 
             {/* 3. Floor-wise Display (if floors exist) */}
             {visibleFloors.length > 0 && (
-                <section className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-slate-900 p-5 space-y-3 shadow-sm">
-                    <div>
-                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">3. Floor-wise Displays</h3>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            {isDoctor
-                                ? "Live display screens for your assigned floor(s) only."
-                                : "Dedicated waiting-area TV boards filtered by floor."}
-                        </p>
-                    </div>
-                    <div className="space-y-2.5">
-                        {visibleFloors.map((fl) => {
-                            const count = queues.filter((q) => q.floor_id === fl.id).length;
-                            return renderCard(
-                                {
-                                    display_type: "hospital_floor",
-                                    floor_id: fl.id,
-                                    label: `${fl.name} Display`,
-                                    subtitle: `${count} doctor queue${count === 1 ? "" : "s"} on ${fl.name}`,
-                                    urlPath: `/display/hospital/${orgSlug}?floor=${encodeURIComponent(fl.id)}`,
-                                },
-                                <Layers size={18} />
-                            );
-                        })}
-                    </div>
+                <section className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
+                    <button
+                        type="button"
+                        onClick={() => toggleSection("floors")}
+                        aria-expanded={openSections.floors}
+                        aria-controls="display-section-floors"
+                        className="w-full p-5 flex items-center justify-between gap-4 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                    >
+                        <div className="min-w-0">
+                            <h3 className="text-sm font-bold text-slate-900 dark:text-white">3. Floor-wise Displays</h3>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                {isDoctor
+                                    ? "Live display screens for your assigned floor(s) only."
+                                    : "Dedicated waiting-area TV boards filtered by floor."}
+                            </p>
+                        </div>
+                        <ChevronDown
+                            size={18}
+                            className={`shrink-0 text-slate-400 transition-transform duration-200 ${openSections.floors ? "rotate-180 text-blue-600 dark:text-blue-400" : ""}`}
+                        />
+                    </button>
+                    {openSections.floors && (
+                        <div
+                            id="display-section-floors"
+                            className="px-5 pb-5 pt-3 border-t border-slate-100 dark:border-white/10 space-y-2.5"
+                        >
+                            {visibleFloors.map((fl) => {
+                                const count = queues.filter((q) => q.floor_id === fl.id).length;
+                                return renderCard(
+                                    {
+                                        display_type: "hospital_floor",
+                                        floor_id: fl.id,
+                                        label: `${fl.name} Display`,
+                                        subtitle: `${count} doctor queue${count === 1 ? "" : "s"} on ${fl.name}`,
+                                        urlPath: `/display/hospital/${orgSlug}?floor=${encodeURIComponent(fl.id)}`,
+                                    },
+                                    <Layers size={18} />
+                                );
+                            })}
+                        </div>
+                    )}
                 </section>
             )}
 
             {/* 4. Doctor-specific Display */}
-            <section className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-slate-900 p-5 space-y-3 shadow-sm">
-                <div>
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                        {visibleFloors.length > 0 ? "4." : "3."} Doctor-specific Displays
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        {isDoctor
-                            ? "Outside-room TV display for your assigned doctor queue(s)."
-                            : "Individual consultation-room TV screens showing current patient token & queue."}
-                    </p>
-                </div>
-                {queues.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-xl">
-                        {isDoctor ? "No doctor queue is currently assigned to your account." : "No doctor queues created yet."}
-                    </p>
-                ) : (
-                    <div className="space-y-2.5">
-                        {queues.map((q) => {
-                            const deptName = departments.find((d) => d.id === q.department_id)?.name;
-                            const floorName = floors.find((f) => f.id === q.floor_id)?.name;
-                            const meta = [
-                                q.room_number ? `Room ${q.room_number}` : null,
-                                deptName || null,
-                                floorName || null,
-                            ]
-                                .filter(Boolean)
-                                .join(" · ");
-                            return renderCard(
-                                {
-                                    display_type: "queue",
-                                    queue_id: q.id,
-                                    label: q.doctor_name ? `${q.doctor_name} (${q.name})` : q.name,
-                                    subtitle: meta || "Individual consultation display",
-                                    urlPath: `/display/${q.id}`,
-                                },
-                                <Stethoscope size={18} />
-                            );
-                        })}
+            <section className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
+                <button
+                    type="button"
+                    onClick={() => toggleSection("doctors")}
+                    aria-expanded={openSections.doctors}
+                    aria-controls="display-section-doctors"
+                    className="w-full p-5 flex items-center justify-between gap-4 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                >
+                    <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                            {visibleFloors.length > 0 ? "4." : "3."} Doctor-specific Displays
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            {isDoctor
+                                ? "Outside-room TV display for your assigned doctor queue(s)."
+                                : "Individual consultation-room TV screens showing current patient token & queue."}
+                        </p>
+                    </div>
+                    <ChevronDown
+                        size={18}
+                        className={`shrink-0 text-slate-400 transition-transform duration-200 ${openSections.doctors ? "rotate-180 text-blue-600 dark:text-blue-400" : ""}`}
+                    />
+                </button>
+                {openSections.doctors && (
+                    <div
+                        id="display-section-doctors"
+                        className="px-5 pb-5 pt-3 border-t border-slate-100 dark:border-white/10"
+                    >
+                        {queues.length === 0 ? (
+                            <p className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-xl">
+                                {isDoctor ? "No doctor queue is currently assigned to your account." : "No doctor queues created yet."}
+                            </p>
+                        ) : (
+                            <div className="space-y-2.5">
+                                {queues.map((q) => {
+                                    const deptName = departments.find((d) => d.id === q.department_id)?.name;
+                                    const floorName = floors.find((f) => f.id === q.floor_id)?.name;
+                                    const meta = [
+                                        q.room_number ? `Room ${q.room_number}` : null,
+                                        deptName || null,
+                                        floorName || null,
+                                    ]
+                                        .filter(Boolean)
+                                        .join(" · ");
+                                    return renderCard(
+                                        {
+                                            display_type: "queue",
+                                            queue_id: q.id,
+                                            label: q.doctor_name ? `${q.doctor_name} (${q.name})` : q.name,
+                                            subtitle: meta || "Individual consultation display",
+                                            urlPath: `/display/${q.id}`,
+                                        },
+                                        <Stethoscope size={18} />
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
                 )}
             </section>

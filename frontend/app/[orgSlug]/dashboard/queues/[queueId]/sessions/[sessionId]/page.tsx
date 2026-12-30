@@ -2050,7 +2050,13 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                         </span>
                                                     )}
                                                     <select
-                                                        value={state?.doctor_status || initialQueue?.doctor_status || "available"}
+                                                        value={(() => {
+                                                            const raw = state?.doctor_status || initialQueue?.doctor_status || "available";
+                                                            if (raw === "in_consult") return "in_consultation";
+                                                            if (raw === "on_rounds") return "emergency_away";
+                                                            if (raw === "off_duty") return "ended";
+                                                            return raw;
+                                                        })()}
                                                         disabled={doctorStatusUpdating || isReadOnly}
                                                         onChange={async (e) => {
                                                             const next = e.target.value as import("@/types/api").DoctorStatus;
@@ -2068,10 +2074,10 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                         title="Doctor Status"
                                                     >
                                                         <option value="available">Available</option>
-                                                        <option value="in_consult">In Consultation</option>
+                                                        <option value="in_consultation">In Consultation</option>
                                                         <option value="on_break">On Break</option>
-                                                        <option value="on_rounds">On Rounds</option>
-                                                        <option value="off_duty">Off Duty</option>
+                                                        <option value="emergency_away">On Rounds</option>
+                                                        <option value="ended">Off Duty</option>
                                                     </select>
                                                 </div>
                                             )}

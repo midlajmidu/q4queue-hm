@@ -48,6 +48,18 @@ join_rate_limit = RateLimiter(
     burst_window=10,
 )
 
+# ── Hospital lobby kiosk check-in (shared entrance tablet IP) ────────────────
+# Higher burst & sustained ceiling so back-to-back patients at a single lobby
+# kiosk do not hit 429 during morning OPD rush.
+kiosk_join_rate_limit = RateLimiter(
+    limit=max(_s.RATE_LIMIT_JOIN * 4, 120),
+    window=60,
+    prefix="kiosk_join",
+    use_user_id=False,
+    burst_limit=25,
+    burst_window=10,
+)
+
 # ── Authenticated admin/staff API actions ─────────────────────────────────────
 # User-aware: keys by user_id if JWT present, falls back to IP
 # High limit: 120/min — admin dashboards are interactive
