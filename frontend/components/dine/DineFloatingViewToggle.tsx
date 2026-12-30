@@ -16,6 +16,7 @@ export interface DineFloatingViewToggleProps {
   onToggleView?: () => void;
 
   // Walk-in action props
+  showWalkIn?: boolean;
   onToggleWalkIn?: () => void;
   isWalkInOpen?: boolean;
 
@@ -33,6 +34,7 @@ export default function DineFloatingViewToggle({
   onToggle,
   showViewToggle,
   onToggleView,
+  showWalkIn = true,
   onToggleWalkIn,
   isWalkInOpen = false,
   nextParty,
@@ -49,7 +51,7 @@ export default function DineFloatingViewToggle({
   // Resolved handlers & visibility
   const handleToggleViewAction = onToggleView || onToggle;
   const isViewToggleVisible = showViewToggle ?? Boolean(handleToggleViewAction);
-  const isWalkInVisible = Boolean(onToggleWalkIn);
+  const isWalkInVisible = showWalkIn && Boolean(onToggleWalkIn);
 
   // Initialize corner from localStorage on mount
   useEffect(() => {

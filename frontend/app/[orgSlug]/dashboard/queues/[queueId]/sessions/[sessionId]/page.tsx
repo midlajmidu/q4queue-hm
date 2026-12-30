@@ -1811,7 +1811,7 @@ export default function QueueDetailPage({ params }: PageProps) {
     const baseNavItems: { id: ActiveSection; label: string; icon: React.ReactNode }[] = [
         {
             id: "queues", 
-            label: isDineMode ? "Floor Plan & Tables" : "Dashboard / Queues",
+            label: isDineMode ? "Tables & Floor Plan" : "Dashboard / Queues",
             icon: isDineMode ? <Utensils width="15" height="15" strokeWidth="1.8" /> : <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M4 6h16M4 10h16M4 14h16M4 18h16" /></svg>,
         },
         {
@@ -2034,13 +2034,13 @@ export default function QueueDetailPage({ params }: PageProps) {
 
                                 {/* Header */}
                                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center w-full gap-4 relative">
-                                    <div className="flex w-full md:w-auto items-start md:items-center gap-3">
+                                    <div className={`flex w-full items-start md:items-center gap-3 ${isDineMode ? "min-w-0" : "md:w-auto"}`}>
                                         <button className="md:hidden mt-1 p-1 -ml-1 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors flex-shrink-0" onClick={() => setMobileMenuOpen(true)}>
                                             <Menu size={24} />
                                         </button>
                                         <div className="flex-1">
                                             <div className="flex items-center gap-3 flex-wrap">
-                                                <h1 className="qd-section-title text-gray-900 dark:text-white capitalize">{queueName}</h1>
+                                                <h1 className={`${isDineMode ? "text-2xl font-semibold tracking-tight" : "qd-section-title"} text-gray-900 dark:text-white capitalize`}>{queueName}</h1>
                                             </div>
                                             <p className="text-slate-500 dark:text-slate-400" style={{ fontSize: 13, marginTop: 4 }}>
                                                 Prefix: <span className="mono text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700" style={{ fontWeight: 600, padding: "1px 7px", borderRadius: 5 }}>{state?.prefix || initialQueue?.prefix || "—"}</span>
@@ -2096,14 +2096,30 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                 </div>
                                             )}
                                         </div>
-                                        <div className="relative md:hidden flex-shrink-0 mt-1">
-                                            <button className="p-1 -mr-1 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors" onClick={() => setMobileActionsOpen(prev => !prev)}>
-                                                <MoreVertical size={24} />
+                                        <div
+                                            className={`relative shrink-0 ${isDineMode ? "" : "mt-1 md:hidden"}`}
+                                            onKeyDown={(event) => {
+                                                if (event.key === "Escape" && mobileActionsOpen) {
+                                                    setMobileActionsOpen(false);
+                                                    event.currentTarget.querySelector("button")?.focus();
+                                                }
+                                            }}
+                                        >
+                                            <button
+                                                type="button"
+                                                aria-label="Session actions"
+                                                aria-expanded={mobileActionsOpen}
+                                                aria-controls={mobileActionsOpen ? "session-actions" : undefined}
+                                                className={isDineMode ? "inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800" : "p-1 -mr-1 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"}
+                                                onClick={() => setMobileActionsOpen(prev => !prev)}
+                                            >
+                                                {isDineMode && <span className="hidden sm:inline">Session actions</span>}
+                                                <MoreVertical size={isDineMode ? 16 : 24} aria-hidden="true" />
                                             </button>
                                             {mobileActionsOpen && (
                                                 <>
                                                     <div className="fixed inset-0 z-[40]" onClick={() => setMobileActionsOpen(false)} />
-                                                    <div className="absolute top-full right-0 mt-2 w-48 bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 shadow-xl rounded-xl p-2 z-[50] flex flex-col gap-1 text-left">
+                                                    <div id="session-actions" className="absolute top-full right-0 mt-2 w-48 bg-white dark:bg-slate-800 border border-slate-200 dark:border-white/10 shadow-xl rounded-xl p-2 z-[50] flex flex-col gap-1 text-left">
                                                         {canControlSession && (
                                                             <>
                                                                 <button onClick={() => { handlePauseToggle(); setMobileActionsOpen(false); }} disabled={isDisabled || pausing || !isActive} className="text-left px-3 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg flex items-center gap-2 disabled:opacity-40">
@@ -2136,7 +2152,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                                         </div>
                                     </div>
 
-                                    <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                                    <div className={isDineMode ? "hidden" : "flex flex-wrap items-center gap-3"}>
 
 
                                         <div className="hidden md:block border-r border-slate-200 dark:border-white/10 h-6 mx-1" />

@@ -235,7 +235,7 @@ export default function DineFloorCanvas({
 
   return (
     <Canvas
-      fallback={<div role="alert" className="p-6 text-white">3D rendering is unavailable. Use 2D Map above.</div>}
+      fallback={<div role="alert" className="p-6 text-white">3D rendering is unavailable. Switch to Tables.</div>}
       camera={initialCamera}
       onCreated={handleCanvasCreated}
       shadows={isEditorMode}

@@ -21,6 +21,7 @@ import {
   CreditCard,
   UserPlus,
   Edit2,
+  ChevronRight,
   Lock,
   ClipboardList,
   Receipt,
@@ -52,6 +53,7 @@ export interface DineTableCardProps {
   extraChairs?: number;
   isBenchFull?: boolean;
   onToggleBenchFull?: (tableId: number) => void;
+  onViewDetails?: (tableId: number) => void;
   onSeatMatch?: (tableId: number, waitingTokenId: string) => void;
   onSeatWalkIn?: (tableId: number) => void;
   onSeatParty?: (tableId: number) => void;
@@ -83,6 +85,7 @@ export default function DineTableCard({
   extraChairs = 0,
   isBenchFull = false,
   onToggleBenchFull,
+  onViewDetails,
   onSeatMatch,
   onSeatWalkIn,
   onSeatParty,
@@ -152,56 +155,53 @@ export default function DineTableCard({
   const compactPrimaryIcon = hasAddPartyAction && (status === "check_dropped" || hasSeatedSecondaryAction)
     ? "shrink-0 @max-[15rem]:hidden"
     : "shrink-0";
+  const hasTableDetails = status !== "available" || Boolean(match);
+
   return (
-    <article aria-label={tableName} className="flex min-h-[11.5rem] min-w-0 flex-col gap-[7px] rounded-xl border border-slate-200 bg-white p-4 transition-colors hover:border-slate-300 dark:border-slate-700/80 dark:bg-slate-900 dark:hover:border-slate-600 [&_button:enabled]:cursor-pointer [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-indigo-500">
-      <div className="flex shrink-0 items-center gap-2">
-        <button
-          type="button"
-          disabled={!canEdit}
-          onClick={(e) => onOpenCapacityEdit?.(table, e, "capacity")}
-          title={canEdit ? "Edit chair capacity" : undefined}
-          aria-label={`${tableName}, ${table.capacity} seats${dining ? `, ${seatedPax} seated` : ""}`}
-          className="grid -my-0.5 h-12 w-12 shrink-0 place-items-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition-colors enabled:hover:border-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:enabled:hover:border-slate-500"
-        >
-          <span className={`font-semibold leading-6 tabular-nums ${table.capacity >= 100 ? "text-sm" : "text-lg"}`}>
-            {table.capacity}
+    <article aria-label={tableName} className="flex h-[11.5rem] min-w-0 flex-col gap-[7px] rounded-xl border border-slate-200 bg-white p-4 transition-colors hover:border-slate-300 dark:border-slate-700/80 dark:bg-slate-900 dark:hover:border-slate-600 [&_button:enabled]:cursor-pointer [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-indigo-500">
+      <div className="flex h-11 min-w-0 shrink-0 flex-col justify-center">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={(e) => onOpenCapacityEdit?.(table, e, "name")}
+            title={canEdit ? `${tableName} — Edit table name` : tableName}
+            className="group/name flex min-w-0 items-center gap-1 text-left text-[15px] font-semibold leading-5 tracking-tight text-slate-900 enabled:hover:text-indigo-600 dark:text-white"
+          >
+            <span className="truncate">{tableName}</span>
+            {canEdit && <Edit2 size={11} className="shrink-0 opacity-0 group-hover/name:opacity-100 group-focus-visible/name:opacity-100" />}
+          </button>
+          <span className={`inline-flex shrink-0 items-center gap-1.5 text-xs font-medium leading-5 ${statusColor}`}>
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+            {statusLabel}
           </span>
-        </button>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              disabled={!canEdit}
-              onClick={(e) => onOpenCapacityEdit?.(table, e, "name")}
-              title={canEdit ? `${tableName} — Edit table name` : tableName}
-              className="group/name flex min-w-0 items-center gap-1 text-left text-[15px] font-semibold leading-5 tracking-tight text-slate-900 enabled:hover:text-indigo-600 dark:text-white"
-            >
-              <span className="truncate">{tableName}</span>
-              {canEdit && <Edit2 size={11} className="shrink-0 opacity-0 group-hover/name:opacity-100 group-focus-visible/name:opacity-100" />}
+        </div>
+        <div className="mt-1 flex min-w-0 items-center gap-2 text-xs leading-4 text-slate-500 dark:text-slate-400">
+          <button type="button" disabled={!canEdit} onClick={(e) => onOpenCapacityEdit?.(table, e, "section")}
+            title={canEdit ? `${floorName} — Edit zone` : floorName} className="min-w-0 truncate enabled:hover:text-indigo-600">
+            {getFloorAbbreviation(floor, floors)}
+          </button>
+          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+          <button type="button" disabled={!canEdit} onClick={(e) => onOpenCapacityEdit?.(table, e, "capacity")}
+            title={canEdit ? "Edit chair capacity" : undefined} className="min-w-0 truncate tabular-nums enabled:hover:text-indigo-600">
+            {dining ? isShared ? `${seatedPax}/${effectiveTableCapacity} seated · ${tokens.length} parties` : `${seatedPax} of ${effectiveTableCapacity} seated` : `${table.capacity} ${table.capacity === 1 ? "seat" : "seats"}`}
+          </button>
+          {onViewDetails && (
+            <button type="button" onClick={() => onViewDetails(table.id)}
+              aria-label={`View details for ${tableName}`}
+              className="ml-auto inline-flex min-h-5 shrink-0 items-center gap-0.5 rounded px-1 font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">
+              Details <ChevronRight size={13} aria-hidden="true" />
             </button>
-            <span className={`inline-flex shrink-0 items-center gap-1.5 text-xs font-medium leading-5 ${statusColor}`}>
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
-              {statusLabel}
-            </span>
-          </div>
-          <div className="mt-1 flex min-w-0 items-center gap-2 text-xs leading-4 text-slate-500 dark:text-slate-400">
-            <button type="button" disabled={!canEdit} onClick={(e) => onOpenCapacityEdit?.(table, e, "section")}
-              title={canEdit ? `${floorName} — Edit zone` : floorName} className="min-w-0 truncate enabled:hover:text-indigo-600">
-              {getFloorAbbreviation(floor, floors)}
-            </button>
-            <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
-            <button type="button" disabled={!canEdit} onClick={(e) => onOpenCapacityEdit?.(table, e, "capacity")}
-              title={canEdit ? "Edit chair capacity" : undefined} className="min-w-0 truncate tabular-nums enabled:hover:text-indigo-600">
-              {dining ? isShared ? `${seatedPax}/${effectiveTableCapacity} seated · ${tokens.length} parties` : `${seatedPax} of ${effectiveTableCapacity} seated` : `${table.capacity} ${table.capacity === 1 ? "seat" : "seats"}`}
-            </button>
-          </div>
+          )}
         </div>
       </div>
 
       <div
         role="group"
         aria-label={isShared ? `${tableName}: ${tokens.length} seated parties and table details` : `${tableName} details`}
-        className={`flex min-h-0 min-w-0 flex-1 flex-col gap-1 rounded-lg bg-slate-100 px-2.5 dark:bg-slate-700/60 ${isShared ? "py-px" : "py-2"} ${dining ? "" : "justify-center"}`}
+        tabIndex={hasTableDetails ? 0 : undefined}
+        aria-hidden={hasTableDetails ? undefined : true}
+        className={`flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain rounded-lg px-2.5 focus-visible:outline-2 focus-visible:outline-indigo-500 ${hasTableDetails ? "bg-slate-100 dark:bg-slate-700/60" : ""} ${isShared ? "py-px" : "py-2"} ${dining ? "" : "justify-center"}`}
       >
         <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs text-slate-600 empty:hidden dark:text-slate-400">
           {isMerged && (
@@ -242,17 +242,6 @@ export default function DineTableCard({
         </div>
 
         <div className={`flex min-w-0 shrink-0 flex-col text-xs text-slate-600 empty:hidden dark:text-slate-400 ${isShared ? "gap-0" : "gap-1"}`}>
-          {status === "available" && !match && (
-            <div className="flex min-w-0 flex-col gap-1">
-              <div className="flex items-center justify-between gap-2 tabular-nums">
-                <span className="text-slate-500 dark:text-slate-400">0 seated</span>
-                <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                  {table.capacity} {table.capacity === 1 ? "seat" : "seats"} available
-                </span>
-              </div>
-              <div aria-hidden="true" className="h-1 rounded-full bg-emerald-200 dark:bg-emerald-700" />
-            </div>
-          )}
           {status === "available" && match && (
             <div className="flex min-w-0 flex-col gap-1">
               <div className="flex items-center justify-between gap-2 text-[11px] leading-3">
@@ -260,8 +249,8 @@ export default function DineTableCard({
                 <span className="shrink-0 tabular-nums">{match.pax} {match.pax === 1 ? "guest" : "guests"}</span>
               </div>
               <div className="flex items-center gap-2">
-                <span className="max-w-[45%] truncate font-mono text-indigo-700 dark:text-indigo-300">#{prefix}{match.tokenNumber}</span>
-                <span className="truncate font-medium text-slate-900 dark:text-slate-100">{match.customerName || "Guest"}</span>
+                <span className="max-w-[45%] shrink-0 break-all font-mono text-indigo-700 dark:text-indigo-300">#{prefix}{match.tokenNumber}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere] font-medium text-slate-900 dark:text-slate-100">{match.customerName || "Guest"}</span>
               </div>
             </div>
           )}

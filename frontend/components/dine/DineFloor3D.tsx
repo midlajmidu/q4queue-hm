@@ -339,7 +339,7 @@ export default function DineFloor3D({
           3D Floor View requires WebGL support.
         </div>
         <div className="text-slate-600 text-xs">
-          <button type="button" onClick={onFallback} className="rounded-lg bg-slate-700 px-4 py-2 text-white">Return to 2D Map</button>
+          <button type="button" onClick={onFallback} className="rounded-lg bg-slate-700 px-4 py-2 text-white">Return to Tables</button>
         </div>
       </div>
     );

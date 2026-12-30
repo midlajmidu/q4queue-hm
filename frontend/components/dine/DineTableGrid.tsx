@@ -16,7 +16,6 @@ import {
     Sparkles,
     Clock,
     AlertTriangle,
-    List,
     LayoutGrid,
     Box,
     ClipboardList,
@@ -44,7 +43,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import DineTableCard from "./DineTableCard";
-import WaitlistPeekDrawer, { WaitlistBadgeButton } from "./WaitlistPeekDrawer";
+import FloorTableDetails from "./FloorTableDetails";
+import WaitlistPeekDrawer from "./WaitlistPeekDrawer";
 import QuickWalkInModal from "./QuickWalkInModal";
 import SeatTableDrawer, { type SeatDrawerTab } from "./SeatTableDrawer";
 import ServerRotationBar from "./ServerRotationBar";
@@ -60,6 +60,7 @@ import { formatMinutes } from "@/lib/time-utils";
 import {
     EnhancedTableConfig,
     TableLifecycleStatus,
+    TABLE_STATUS_METADATA,
     QuickWalkInPayload,
     resolveTableStatus,
 } from "@/types/dine";
@@ -173,13 +174,13 @@ export default function DineTableGrid({
     onPendingSelectTokenHandled,
 }: Props) {
     const preferenceKey = `dine_floor_view_v2_${branchSlug}`;
-    const [viewMode, setViewMode] = useState<"3d" | "2d" | "paper">("3d");
+    const [viewMode, setViewMode] = useState<"3d" | "2d" | "paper">("2d");
     useEffect(() => {
         try {
             const saved = localStorage.getItem(preferenceKey);
-            setViewMode(saved === "2d" ? "2d" : "3d");
+            setViewMode(saved === "3d" ? "3d" : "2d");
         } catch {
-            setViewMode("3d");
+            setViewMode("2d");
         }
     }, [preferenceKey]);
 
@@ -191,8 +192,6 @@ export default function DineTableGrid({
     };
 
     const [loadingTable, setLoadingTable] = useState<number | null>(null);
-    const [mobileExpandAll, setMobileExpandAll] = useState(false);
-    const [expandedTable, setExpandedTable] = useState<number | null>(null);
 
     // Paper view states
     const [searchQuery, setSearchQuery] = useState("");
@@ -438,11 +437,20 @@ export default function DineTableGrid({
 
     // Host Stand & Lifecycle Enhancement States
     const [isWaitlistOpen, setIsWaitlistOpen] = useState(false);
+    const [detailTableId, setDetailTableId] = useState<number | null>(null);
     const [isWalkInModalOpen, setIsWalkInModalOpen] = useState(false);
     const [walkInTargetTableId, setWalkInTargetTableId] = useState<number | null>(null);
     const [walkInError, setWalkInError] = useState<string | null>(null);
     const [activeStatusFilter, setActiveStatusFilter] = useState<TableLifecycleStatus | "all" | "unpaid">("all");
-    const [tableStatusOverrides, setTableStatusOverrides] = useState<Record<number, TableLifecycleStatus>>({});
+    const [localTableStatuses, setTableStatusOverrides] = useState<Record<number, TableLifecycleStatus>>({});
+    const tableStatusOverrides = useMemo(() => {
+        const statuses: Record<number, TableLifecycleStatus> = {};
+        for (const table of tables) {
+            const status = resolveTableStatus({ ...table, status: localTableStatuses[table.id] ?? (table as EnhancedTableConfig).status });
+            if (status === "held" || status === "blocked") statuses[table.id] = status;
+        }
+        return { ...localTableStatuses, ...statuses };
+    }, [tables, localTableStatuses]);
     const [isSubmittingWalkIn, setIsSubmittingWalkIn] = useState(false);
     const [isMounted, setIsMounted] = useState(false);
 
@@ -1826,13 +1834,11 @@ export default function DineTableGrid({
         }
     };
 
-    const handlePageNextParty = async () => {
-        const nextParty = waitingTokens[0];
-        if (!nextParty) {
-            toast.info("No waiting parties to page");
-            return;
-        }
-        toast.info(`Paging reminder noted for Party #${prefix}${nextParty.token_number} (${nextParty.customer_name || "Guest"}) — call guest inside the lobby`);
+    const openWalkIn = () => {
+        if (isReadOnly || isPaused) return;
+        setWalkInTargetTableId(null);
+        setWalkInError(null);
+        setIsWalkInModalOpen(true);
     };
 
     const renderTableCard = (tbl: EnhancedTableConfig) => {
@@ -1863,6 +1869,7 @@ export default function DineTableGrid({
                 tableShape={getTableShape(tbl.id)}
                 extraChairs={occ.extraChairs}
                 isBenchFull={occ.isBenchFull}
+                onViewDetails={setDetailTableId}
                 onToggleBenchFull={handleToggleBenchFull}
                 sectionDisplayName={floorObj?.name}
                 onGiveBill={(id) => void handleAdvanceTableStatus(id, "check_dropped")}
@@ -1910,22 +1917,17 @@ export default function DineTableGrid({
 
     const occupiedCount = tables.filter(t => !getTableOccupancy(t.id, t.capacity).isVacant).length;
 
+    const detailTable = enhancedTables.find((table) => table.id === detailTableId);
+    const detailOccupancy = detailTable ? getTableOccupancy(detailTable.id, detailTable.capacity) : null;
+    const closeTableDetails = () => setDetailTableId(null);
+
     return (
         <div className="group/dine-workspace w-full flex flex-col flex-1 pb-1">
             {/* Top Bar: Title, Counts, and View Mode Toggle */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3.5">
                 <div>
-                    <div className="flex items-center gap-2.5">
-                        <h2 className="text-lg font-bold text-slate-900 dark:text-white m-0">
-                            {viewMode !== "paper" ? "Floor Tables" : "Host Stand Waitlist Register"}
-                        </h2>
-                        {viewMode === "paper" && (
-                            <span className="text-[10.5px] font-bold tracking-wide bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700">
-                                Paper View
-                            </span>
-                        )}
-                    </div>
-                    <div className="flex items-center gap-3 mt-1.5 text-xs text-slate-500 dark:text-slate-400 font-medium flex-wrap">
+                    <h2 className="sr-only">{viewMode === "paper" ? "Host Stand Waitlist Register" : "Floor tables"}</h2>
+                    <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 font-medium flex-wrap">
                         <span className="inline-flex items-center gap-1.5">
                             <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500" />
                             <span><strong className="text-slate-800 dark:text-slate-200 font-semibold">{occupiedCount}</strong> / {tables.length} occupied</span>
@@ -1945,7 +1947,7 @@ export default function DineTableGrid({
 
                 <div className="flex items-center gap-2 flex-wrap">
                     <div aria-label="Floor view" role="group" className="flex flex-wrap gap-0.5 rounded-xl border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-800">
-                        {([{ id: "3d", label: "3D View", Icon: Box }, { id: "2d", label: "2D Map", Icon: LayoutGrid }] as const).map(({ id, label, Icon }) => (
+                        {([{ id: "2d", label: "Tables", Icon: LayoutGrid }, { id: "3d", label: "3D Floor Plan", Icon: Box }] as const).map(({ id, label, Icon }) => (
                             <button key={id} type="button" aria-pressed={viewMode === id} onClick={() => selectView(id)}
                                 className="relative isolate flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
                                 {viewMode === id && <motion.span layoutId="activeTopBarViewTab" transition={{ type: "spring", stiffness: 450, damping: 38 }}
@@ -1955,16 +1957,19 @@ export default function DineTableGrid({
                         ))}
                     </div>
 
-                    {/* Mobile Expand Toggle (2D Plain Grid View only) */}
-                    {viewMode === "2d" && (
+                    {viewMode !== "paper" && (
                         <button
                             type="button"
-                            onClick={() => { setMobileExpandAll(prev => !prev); setExpandedTable(null); }}
-                            className="md:hidden flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider border transition-all bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-indigo-600 shadow-sm"
+                            onClick={openWalkIn}
+                            disabled={isReadOnly || isPaused}
+                            aria-keyshortcuts="W"
+                            className="inline-flex h-9 items-center gap-2 rounded-lg bg-indigo-600 px-3 text-sm font-semibold text-white enabled:hover:bg-indigo-700 disabled:opacity-50"
                         >
-                            {mobileExpandAll ? <><List size={14} /> Compact</> : <><LayoutGrid size={14} /> Expand</>}
+                            <UserPlus size={16} aria-hidden="true" />
+                            Add walk-in
                         </button>
                     )}
+
                 </div>
             </div>
 
@@ -1973,18 +1978,38 @@ export default function DineTableGrid({
             {/* VIEW MODE 1A: 3D SPATIAL INTERACTIVE MODEL */}
             {/* ========================================================================= */}
             {viewMode !== "paper" && (
-                <ServerRotationBar
-                        tables={enhancedTables}
-                        tableTokensMap={occupancyTokensMap}
-                        floors={currentLayout?.floors ?? []}
-                        availableSections={availableSections}
-                        sectionLabels={Object.fromEntries((currentLayout?.floors ?? []).map((floor) => [floor.id, floor.name]))}
-                        selectedSection={section}
-                        onSelectSection={setSelectedSection}
-                        onAddSection={(name) => void changeZone(name, false)}
-                        onDeleteSection={(name) => void changeZone(name, true)}
-                        isReadOnly={!canEditLayout || savingZone}
-                    />
+                <div className="mb-3 flex flex-wrap items-start gap-x-3 gap-y-2 border-b border-slate-200 pb-2 dark:border-slate-800">
+                    <div className="min-w-0 flex-1 basis-52">
+                        <ServerRotationBar
+                                tables={enhancedTables}
+                                tableTokensMap={occupancyTokensMap}
+                                floors={currentLayout?.floors ?? []}
+                                availableSections={availableSections}
+                                sectionLabels={Object.fromEntries((currentLayout?.floors ?? []).map((floor) => [floor.id, floor.name]))}
+                                selectedSection={section}
+                                onSelectSection={setSelectedSection}
+                                onAddSection={(name) => void changeZone(name, false)}
+                                onDeleteSection={(name) => void changeZone(name, true)}
+                                isReadOnly={!canEditLayout || savingZone}
+                            />
+                    </div>
+                    {viewMode === "2d" && (
+                        <select
+                            aria-label="Table status"
+                            value={activeStatusFilter}
+                            onChange={(event) => setActiveStatusFilter(event.target.value as typeof activeStatusFilter)}
+                            className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                        >
+                            <option value="all">All statuses</option>
+                            <option value="available">Ready</option>
+                            <option value="seated">Dining</option>
+                            <option value="check_dropped">Bill given or paid</option>
+                            <option value="unpaid">Unpaid</option>
+                            <option value="held">Held</option>
+                            <option value="blocked">Blocked</option>
+                        </select>
+                    )}
+                </div>
             )}
             {viewMode === "3d" && (
                 <section aria-label="Live dining hall" className="min-w-0 space-y-2">
@@ -2093,116 +2118,168 @@ export default function DineTableGrid({
             {/* VIEW MODE 1B: 2D PLAIN CARD GRID VIEW */}
             {/* ========================================================================= */}
             {viewMode === "2d" && (
-                <>
-                    {/* Zone-Grouped Layout or Empty State */}
-                    {displayZones.length === 0 ? (
-                        <div className="py-12 flex flex-col items-center justify-center text-center p-6 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 mb-6">
-                            <div className="w-10 h-10 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mb-3">
-                                <Layers size={18} />
-                            </div>
-                            <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                                No zones or tables configured
-                            </h4>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mt-1">
-                                Click "+ Add Zone" above to add dining areas for this counter.
-                            </p>
+                <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_16rem]">
+                    <aside aria-label="Floor waitlist" className="rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900 xl:sticky xl:top-4 xl:col-start-2 xl:row-start-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3.5 py-3 dark:border-slate-800">
+                            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Waitlist</h3>
+                            {waitingTokens.length > 0 && (
+                                <button type="button" onClick={() => setIsWaitlistOpen(true)} className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                                    View all ({waitingTokens.length})
+                                </button>
+                            )}
                         </div>
-                    ) : (
-                        <div className="space-y-5 mb-6">
-                            {displayZones.map((zoneName, index) => {
-                                const zoneTables = filteredTables.filter((tbl) => {
-                                    const sec = tbl.section && tbl.section.trim() ? tbl.section.trim() : "Main Dining";
-                                    return sec.toLowerCase() === zoneName.toLowerCase();
-                                });
+                        {waitingTokens.length === 0 ? (
+                            <p className="px-3.5 py-3 text-sm text-slate-600 dark:text-slate-400">No parties waiting.</p>
+                        ) : (
+                            <ol className="divide-y divide-slate-100 dark:divide-slate-800">
+                                {waitingTokens.slice(0, 4).map((token) => {
+                                    const pax = getTokenPax(token);
+                                    const eligible = vacantTables.filter((table) => table.capacity >= pax);
+                                    return (
+                                        <li key={token.id} className="space-y-1.5 px-3.5 py-3">
+                                            <p className="text-sm font-medium text-slate-900 [overflow-wrap:anywhere] dark:text-slate-100">{token.customer_name || "Guest"}</p>
+                                            <p className="text-xs text-slate-600 [overflow-wrap:anywhere] dark:text-slate-400">
+                                                #{prefix}{token.token_number} · {pax} {pax === 1 ? "guest" : "guests"} · {formatMinutes(getElapsedMinutes(token.created_at))} waiting
+                                            </p>
+                                            <p className="text-xs text-slate-600 dark:text-slate-400">
+                                                {eligible.length > 0
+                                                    ? `${eligible.length} ready ${eligible.length === 1 ? "table fits" : "tables fit"} this party`
+                                                    : "No ready single table has enough seats."}
+                                            </p>
+                                            <button
+                                                type="button"
+                                                aria-label={`Choose table for party #${prefix}${token.token_number}`}
+                                                onClick={() => openSelectTableForToken(token)}
+                                                disabled={isReadOnly || isPaused || loadingTable !== null}
+                                                className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-indigo-700 enabled:hover:bg-indigo-50 disabled:opacity-50 dark:border-slate-700 dark:text-indigo-300 dark:enabled:hover:bg-slate-800"
+                                            >
+                                                Choose table
+                                            </button>
+                                        </li>
+                                    );
+                                })}
+                            </ol>
+                        )}
+                    </aside>
+                    <div className="min-w-0 xl:col-start-1 xl:row-start-1">
+                        {/* Zone-Grouped Layout or Empty State */}
+                        {displayZones.length === 0 ? (
+                            <div className="py-12 flex flex-col items-center justify-center text-center p-6 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 mb-6">
+                                <div className="w-10 h-10 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mb-3">
+                                    <Layers size={18} />
+                                </div>
+                                <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                                    No zones or tables configured
+                                </h4>
+                                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mt-1">
+                                    Click "+ Add Zone" above to add dining areas for this counter.
+                                </p>
+                            </div>
+                        ) : activeStatusFilter !== "all" && filteredTables.length === 0 ? (
+                            <div className="mb-6 rounded-xl border border-dashed border-slate-200 p-6 text-center dark:border-slate-700">
+                                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">No tables match this status in the selected zones.</p>
+                                <button type="button" onClick={() => setActiveStatusFilter("all")} className="mt-2 text-sm font-medium text-indigo-700 dark:text-indigo-300">
+                                    Clear status filter
+                                </button>
+                            </div>
+                        ) : (
+                            <div className="space-y-5 mb-6">
+                                {displayZones.filter((zoneName) => activeStatusFilter === "all" || filteredTables.some((table) => (table.section?.trim() || "Main Dining").toLowerCase() === zoneName.toLowerCase())).map((zoneName, index) => {
+                                    const zoneTables = filteredTables.filter((tbl) => {
+                                        const sec = tbl.section && tbl.section.trim() ? tbl.section.trim() : "Main Dining";
+                                        return sec.toLowerCase() === zoneName.toLowerCase();
+                                    });
 
-                                const zoneAvailable = zoneTables.filter((t) => {
-                                    const tokens = occupancyTokensMap.get(t.id) || [];
-                                    return resolveTableStatus(t, tokens) === "available";
-                                }).length;
+                                    const showZoneCounts = availableSections.length > 1 || activeStatusFilter !== "all";
+                                    const zoneAvailable = zoneTables.filter((t) => {
+                                        const tokens = occupancyTokensMap.get(t.id) || [];
+                                        return resolveTableStatus(t, tokens) === "available";
+                                    }).length;
 
-                                const zoneSeenTokens = new Set<string>();
-                                const zoneCovers = zoneTables.reduce((sum, t) => {
-                                    const tokens = occupancyTokensMap.get(t.id) || [];
-                                    let added = 0;
-                                    for (const tk of tokens) {
-                                        const k = getTokenKey(tk);
-                                        if (!zoneSeenTokens.has(k)) {
-                                            zoneSeenTokens.add(k);
-                                            added += getTokenPax(tk);
+                                    const zoneSeenTokens = new Set<string>();
+                                    const zoneCovers = zoneTables.reduce((sum, t) => {
+                                        const tokens = occupancyTokensMap.get(t.id) || [];
+                                        let added = 0;
+                                        for (const tk of tokens) {
+                                            const k = getTokenKey(tk);
+                                            if (!zoneSeenTokens.has(k)) {
+                                                zoneSeenTokens.add(k);
+                                                added += getTokenPax(tk);
+                                            }
                                         }
-                                    }
-                                    return sum + added;
-                                }, 0);
+                                        return sum + added;
+                                    }, 0);
 
-                                return (
-                                    <div key={zoneName} className="space-y-2.5">
-                                        {/* Divider line before zone (for zones after the first) */}
-                                        {index > 0 && (
-                                            <div className="pt-1.5 pb-0.5 border-t border-slate-200/70 dark:border-slate-800/70" />
-                                        )}
+                                    return (
+                                        <div key={zoneName} className="space-y-2.5">
+                                            {/* Divider line before zone (for zones after the first) */}
+                                            {index > 0 && (
+                                                <div className="pt-1.5 pb-0.5 border-t border-slate-200/70 dark:border-slate-800/70" />
+                                            )}
 
-                                        {/* Minimal Zone Section Header */}
-                                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                                            <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                                                <Layers size={13} className="text-slate-400 shrink-0" />
-                                                <h3 className="text-[13px] font-bold text-slate-900 dark:text-white tracking-tight">
-                                                    {resolveFloorFullName(zoneName, currentLayout?.floors ?? [])}
-                                                    <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#F0EEFF] dark:bg-indigo-950/60 text-[#513BFA] dark:text-indigo-300">
-                                                        {getFloorAbbreviation(zoneName, currentLayout?.floors ?? [])}
+                                            {/* Minimal Zone Section Header */}
+                                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                                <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                                                    <Layers size={13} className="text-slate-400 shrink-0" />
+                                                    <h3 className="text-[13px] font-bold text-slate-900 dark:text-white tracking-tight">
+                                                        {resolveFloorFullName(zoneName, currentLayout?.floors ?? [])}
+                                                        <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#F0EEFF] dark:bg-indigo-950/60 text-[#513BFA] dark:text-indigo-300">
+                                                            {getFloorAbbreviation(zoneName, currentLayout?.floors ?? [])}
+                                                        </span>
+                                                    </h3>
+                                                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                                        {showZoneCounts && `${zoneTables.length} ${zoneTables.length === 1 ? "table" : "tables"}`}
+                                                        {showZoneCounts && activeStatusFilter === "all" && zoneAvailable > 0 && (
+                                                            <>
+                                                                <span className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
+                                                                <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{zoneAvailable} available</span>
+                                                            </>
+                                                        )}
+                                                        {zoneCovers > 0 && (
+                                                            <>
+                                                                {showZoneCounts && <span className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>}
+                                                                <span className="text-[#513BFA] dark:text-indigo-400 font-semibold">{zoneCovers} {zoneCovers === 1 ? "guest" : "guests"}</span>
+                                                            </>
+                                                        )}
                                                     </span>
-                                                </h3>
-                                                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                                    {zoneTables.length} {zoneTables.length === 1 ? "table" : "tables"}
-                                                    {zoneAvailable > 0 && (
-                                                        <>
-                                                            <span className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
-                                                            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{zoneAvailable} available</span>
-                                                        </>
-                                                    )}
-                                                    {zoneCovers > 0 && (
-                                                        <>
-                                                            <span className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
-                                                            <span className="text-[#513BFA] dark:text-indigo-400 font-semibold">{zoneCovers} {zoneCovers === 1 ? "guest" : "guests"}</span>
-                                                        </>
-                                                    )}
-                                                </span>
+                                                </div>
+
+                                                {selectedSection !== "all" && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setSelectedSection("all")}
+                                                        className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors cursor-pointer"
+                                                    >
+                                                        Show all zones
+                                                    </button>
+                                                )}
                                             </div>
 
-                                            {selectedSection !== "all" && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setSelectedSection("all")}
-                                                    className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors cursor-pointer"
-                                                >
-                                                    Show all zones
-                                                </button>
+                                            {/* Zone Table Cards or Empty State */}
+                                            {zoneTables.length === 0 ? (
+                                                <div className="py-8 px-6 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 flex flex-col items-center justify-center text-center">
+                                                    <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mb-2">
+                                                        <Layers size={16} />
+                                                    </div>
+                                                    <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                                                        No tables in {resolveFloorFullName(zoneName, currentLayout?.floors ?? [])}
+                                                    </h4>
+                                                    <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5 max-w-xs">
+                                                        Click any table's zone badge to assign it to "{resolveFloorFullName(zoneName, currentLayout?.floors ?? [])}".
+                                                    </p>
+                                                </div>
+                                            ) : (
+                                                <div className="grid items-start grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3">
+                                                    {zoneTables.map(renderTableCard)}
+                                                </div>
                                             )}
                                         </div>
-
-                                        {/* Zone Table Cards or Empty State */}
-                                        {zoneTables.length === 0 ? (
-                                            <div className="py-8 px-6 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 flex flex-col items-center justify-center text-center">
-                                                <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mb-2">
-                                                    <Layers size={16} />
-                                                </div>
-                                                <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                                                    No tables in {resolveFloorFullName(zoneName, currentLayout?.floors ?? [])}
-                                                </h4>
-                                                <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5 max-w-xs">
-                                                    Click any table's zone badge to assign it to "{resolveFloorFullName(zoneName, currentLayout?.floors ?? [])}".
-                                                </p>
-                                            </div>
-                                        ) : (
-                                            <div className="grid items-start grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3">
-                                                {zoneTables.map(renderTableCard)}
-                                            </div>
-                                        )}
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    )}
-                </>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+                </div>
             )}
 
             {/* ========================================================================= */}
@@ -3735,7 +3812,9 @@ export default function DineTableGrid({
                                                                 </div>
                                                                 <div className="min-w-0">
                                                                     <div className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
-                                                                        <span>{tbl.name || `Table ${tbl.id}`}</span>
+                                                                        <button type="button" aria-pressed={isSelected} disabled={isSubmittingSeating || isReadOnly || isPaused} className="truncate text-left focus-visible:outline-2 focus-visible:outline-indigo-500">
+                                                                            {tbl.name || `Table ${tbl.id}`}
+                                                                        </button>
                                                                         <span className="text-[9px] font-extrabold text-teal-700 dark:text-teal-300 bg-teal-100 dark:bg-teal-900/60 px-1.5 py-0.2 rounded">
                                                                             Shared
                                                                         </span>
@@ -3844,7 +3923,9 @@ export default function DineTableGrid({
                                                             </div>
                                                             <div className="min-w-0">
                                                                 <div className="text-xs sm:text-[13px] font-bold text-[#151B35] dark:text-white truncate">
-                                                                    {tbl.name || `Table ${tbl.id}`}
+                                                                    <button type="button" aria-pressed={isSelected} disabled={isSubmittingSeating || isReadOnly || isPaused || isLocked} className="max-w-full truncate text-left focus-visible:outline-2 focus-visible:outline-indigo-500">
+                                                                        {tbl.name || `Table ${tbl.id}`}
+                                                                    </button>
                                                                 </div>
                                                                 <div className={`text-[11px] font-semibold truncate ${isLocked ? "text-[#513BFA] dark:text-[#C4B5FD]" : "text-[#10B981] dark:text-emerald-400"}`}>
                                                                     {isLocked ? "Selected table (locked)" : "Vacant & Ready"}
@@ -4011,6 +4092,38 @@ export default function DineTableGrid({
                 </ModalPortal>
             );
         })()}
+
+            {detailTable && detailOccupancy && (() => {
+                const tableName = detailTable.name || `Table ${detailTable.id}`;
+                const status = resolveTableStatus(detailTable, detailOccupancy.tokens);
+                const canSeat = !isReadOnly && !isPaused && loadingTable === null &&
+                    (status === "available" || (status !== "held" && status !== "blocked" && detailOccupancy.isPartiallyOccupied));
+                const canManage = !isReadOnly && loadingTable === null && detailOccupancy.tokens.length > 0;
+                return (
+                    <FloorTableDetails
+                        name={tableName}
+                        status={TABLE_STATUS_METADATA[status].shortLabel}
+                        summary={`${detailOccupancy.seatedPax} seated · ${detailOccupancy.groupCapacity} seats`}
+                        prefix={prefix}
+                        parties={detailOccupancy.tokens}
+                        onClose={closeTableDetails}
+                        onAssignParty={canSeat ? () => {
+                            closeTableDetails();
+                            setWalkInError(null);
+                            setAssignDrawerInitialTab("auto");
+                            setAssigningTargetTable(detailTable);
+                        } : undefined}
+                        onManagePayments={canManage ? () => {
+                            closeTableDetails();
+                            setPaymentPickerModal({ tableId: detailTable.id, tableName, tokens: detailOccupancy.tokens });
+                        } : undefined}
+                        onClearTable={canManage ? () => {
+                            closeTableDetails();
+                            handleRequestFreeTable(detailTable.id, tableName);
+                        } : undefined}
+                    />
+                );
+            })()}
 
             {/* Waitlist Peek Slide-Over Drawer */}
             <WaitlistPeekDrawer
@@ -4336,25 +4449,13 @@ export default function DineTableGrid({
                 </ModalPortal>
             )}
 
-            {/* ========================================================================= */}
-            {/* DRAGGABLE CORNER-SNAPPING FLOATING ACTIONS (Walk-In & 2D/3D View Switcher) */}
-            {/* ========================================================================= */}
-            <div className="group-has-[[data-floor-editor]]/dine-workspace:hidden group-has-[[data-table-details]]/dine-workspace:hidden">
-                <DineFloatingViewToggle
-                    onToggleWalkIn={() => {
-                        setWalkInTargetTableId(null);
-                        setWalkInError(null);
-                        setIsWalkInModalOpen((prev) => !prev);
-                    }}
-                    isWalkInOpen={isWalkInModalOpen}
-                    showViewToggle={false}
-                    nextParty={waitingTokens[0] || null}
-                    onPageNextParty={handlePageNextParty}
-                    prefix={prefix}
-                    isReadOnly={isReadOnly}
-                    isPaused={isPaused}
-                />
-            </div>
+            <DineFloatingViewToggle
+                onToggleWalkIn={openWalkIn}
+                showWalkIn={viewMode === "paper"}
+                showViewToggle={false}
+                isReadOnly={isReadOnly}
+                isPaused={isPaused}
+            />
         </div>
     );
 }

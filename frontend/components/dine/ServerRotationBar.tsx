@@ -110,19 +110,20 @@ export default function ServerRotationBar({
   };
 
   return (
-    <div className="flex flex-col gap-2 mb-3">
+    <div className="flex flex-col gap-2">
       {/* ========================================================================= */}
       {/* 1. SECTION TABS                                                           */}
       {/* ========================================================================= */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+        <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 scrollbar-none">
           {/* All Sections */}
           <button
             type="button"
             onClick={() => onSelectSection("all")}
+            aria-pressed={selectedSection === "all"}
             className={`h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 border select-none ${
               selectedSection === "all"
-                ? "bg-[#513BFA] text-white border-[#513BFA] shadow-xs"
+                ? "bg-slate-100 text-slate-900 border-slate-300 dark:bg-slate-800 dark:text-white dark:border-slate-600"
                 : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-slate-800 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-slate-700"
             }`}
           >
@@ -130,7 +131,7 @@ export default function ServerRotationBar({
             <span
               className={`text-[10px] font-black px-1.5 py-0.2 rounded-full ${
                 selectedSection === "all"
-                  ? "bg-white/20 text-white"
+                  ? "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
                   : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
               }`}
             >
@@ -154,9 +155,10 @@ export default function ServerRotationBar({
                   type="button"
                   title={fullName}
                   onClick={() => onSelectSection(sec)}
+                  aria-pressed={isSelected}
                   className={`h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 border select-none ${
                     isSelected
-                      ? "bg-[#513BFA] text-white border-[#513BFA] shadow-xs"
+                      ? "bg-slate-100 text-slate-900 border-slate-300 dark:bg-slate-800 dark:text-white dark:border-slate-600"
                       : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-slate-800 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-slate-700"
                   }`}
                 >
@@ -164,7 +166,7 @@ export default function ServerRotationBar({
                   <span
                     className={`text-[10px] font-black px-1.5 py-0.2 rounded-full ${
                       isSelected
-                        ? "bg-white/20 text-white"
+                        ? "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
                         : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
                     }`}
                   >
@@ -173,7 +175,7 @@ export default function ServerRotationBar({
                   {avail > 0 && (
                     <span
                       className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        isSelected ? "bg-emerald-300" : "bg-emerald-500"
+                        isSelected ? "bg-emerald-600" : "bg-emerald-500"
                       }`}
                       title={`${avail} available`}
                     />
