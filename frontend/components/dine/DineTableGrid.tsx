@@ -36,6 +36,7 @@ import {
     Receipt,
     Layers,
     UserPlus,
+    UserRound,
     Eye,
     RotateCcw,
 } from "lucide-react";
@@ -2258,26 +2259,33 @@ export default function DineTableGrid({
                                     {waitingTokens.map((token) => {
                                         const pax = getTokenPax(token);
                                         const eligible = vacantTables.filter((table) => table.capacity >= pax);
+                                        const name = token.customer_name?.trim();
+                                        const initial = name ? Array.from(name)[0].toLocaleUpperCase() : null;
                                         return (
-                                            <li key={token.id} className="space-y-1.5 px-3.5 py-3">
-                                                <p className="text-sm font-medium text-slate-900 [overflow-wrap:anywhere] dark:text-slate-100">{token.customer_name || "Guest"}</p>
-                                                <p className="text-xs text-slate-600 [overflow-wrap:anywhere] dark:text-slate-400">
-                                                    #{prefix}{token.token_number} · {pax} {pax === 1 ? "guest" : "guests"} · {formatMinutes(getElapsedMinutes(token.created_at))} waiting
-                                                </p>
-                                                <p className="text-xs text-slate-600 dark:text-slate-400">
-                                                    {eligible.length > 0
-                                                        ? `${eligible.length} ready ${eligible.length === 1 ? "table fits" : "tables fit"} this party`
-                                                        : "No ready single table has enough seats."}
-                                                </p>
-                                                <button
+                                            <li key={token.id} className="flex items-start gap-2.5 px-3.5 py-3.5">
+                                                <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-indigo-50 text-sm font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-200">
+                                                    {initial || <UserRound size={16} />}
+                                                </span>
+                                                <div className="min-w-0 flex-1">
+                                                    <p className="text-sm font-semibold leading-5 text-slate-900 [overflow-wrap:anywhere] dark:text-slate-100">{name || "Guest"}</p>
+                                                    <p className="mt-1 text-xs leading-5 text-slate-600 [overflow-wrap:anywhere] dark:text-slate-400">
+                                                        #{prefix}{token.token_number} · {pax} {pax === 1 ? "guest" : "guests"} · {formatMinutes(getElapsedMinutes(token.created_at))} waiting
+                                                    </p>
+                                                    <p className="mt-1 text-xs leading-5 text-slate-600 dark:text-slate-400">
+                                                        {eligible.length > 0
+                                                            ? `${eligible.length} suitable ${eligible.length === 1 ? "table" : "tables"} available`
+                                                            : "No suitable single tables available"}
+                                                    </p>
+                                                    <button
                                                     type="button"
                                                     aria-label={`Choose table for party #${prefix}${token.token_number}`}
                                                     onClick={() => openSelectTableForToken(token)}
                                                     disabled={isReadOnly || isPaused || loadingTable !== null}
-                                                    className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-indigo-700 enabled:hover:bg-indigo-50 disabled:opacity-50 dark:border-slate-700 dark:text-indigo-300 dark:enabled:hover:bg-slate-800"
+                                                    className="mt-2 min-h-10 rounded-md border border-slate-200 px-3 text-xs font-medium text-indigo-700 enabled:hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:opacity-50 dark:border-slate-700 dark:text-indigo-300 dark:enabled:hover:bg-slate-800"
                                                 >
                                                     Choose table
                                                 </button>
+                                                </div>
                                             </li>
                                         );
                                     })}

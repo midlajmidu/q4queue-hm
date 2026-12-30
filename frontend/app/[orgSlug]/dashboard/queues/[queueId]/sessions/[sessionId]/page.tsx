@@ -2252,18 +2252,18 @@ export default function QueueDetailPage({ params }: PageProps) {
                                 {!isTodaySession && (
                                     <div
                                         role="alert"
-                                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-3.5 py-2 rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/80 dark:border-white/10 text-xs transition-all shadow-[0_1px_3px_rgba(0,0,0,0.02)]"
+                                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-900"
                                     >
-                                        <div className="flex items-center gap-2.5 min-w-0">
-                                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md font-semibold text-[11px] bg-slate-200/80 dark:bg-slate-700/80 text-slate-700 dark:text-slate-300 shrink-0">
+                                        <div className="min-w-0 flex-1">
+                                            <span className="inline-flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
                                                 <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500" />
                                                 <span>Closed</span>
                                                 {sessionInfo?.session_date && (
                                                     <span className="font-mono text-[11px] opacity-80">· {sessionInfo.session_date}</span>
                                                 )}
                                             </span>
-                                            <p className="text-slate-500 dark:text-slate-400 font-medium truncate">
-                                                Viewing past session (read-only). Token creation and live calling are disabled.
+                                            <p className="mt-1 text-sm leading-5 text-slate-600 dark:text-slate-400">
+                                                Read-only session. Token creation and live calling are disabled.
                                             </p>
                                         </div>
 
@@ -2272,10 +2272,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                 href={`${dashBase}/queues/${queueId}/sessions/${todaySessionId}`}
                                                 className="group inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 bg-white dark:bg-slate-900/80 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-white/10 hover:border-indigo-200 dark:hover:border-indigo-500/30 rounded-lg shadow-xs hover:shadow-sm transition-all shrink-0 self-start sm:self-auto"
                                             >
-                                                <span className="relative flex h-2 w-2 shrink-0">
-                                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                                                </span>
+                                                <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
                                                 <span>Switch to Today&apos;s Live Session</span>
                                                 <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-500 dark:group-hover:text-indigo-400 group-hover:translate-x-0.5 transition-all" />
                                             </Link>
