@@ -46,6 +46,7 @@ import { toast } from "sonner";
 import DineTableCard from "./DineTableCard";
 import WaitlistPeekDrawer, { WaitlistBadgeButton } from "./WaitlistPeekDrawer";
 import QuickWalkInModal from "./QuickWalkInModal";
+import SeatTableDrawer, { type SeatDrawerTab } from "./SeatTableDrawer";
 import ServerRotationBar from "./ServerRotationBar";
 import DineFloatingViewToggle from "./DineFloatingViewToggle";
 import ModalPortal from "@/components/ui/ModalPortal";
@@ -232,10 +233,9 @@ export default function DineTableGrid({
         onPendingSelectTokenHandled?.();
     }, [pendingSelectToken, onPendingSelectTokenHandled]);
 
-    // Target table for Assign Customer modal
+    // Target table for unified Seat Table slide-over drawer
     const [assigningTargetTable, setAssigningTargetTable] = useState<EnhancedTableConfig | null>(null);
-    const [assignModalSearch, setAssignModalSearch] = useState("");
-    const [assignModalFilter, setAssignModalFilter] = useState<"all" | "fits" | "exceeds">("all");
+    const [assignDrawerInitialTab, setAssignDrawerInitialTab] = useState<"auto" | SeatDrawerTab>("auto");
 
     // Capacity, Zone & Name edit modal state
     const [editingCapacityTable, setEditingCapacityTable] = useState<{ id: number; name: string; capacity: number; section?: string } | null>(null);
@@ -453,7 +453,7 @@ export default function DineTableGrid({
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key !== "Escape") return;
-            if (isSubmittingSeating || isSubmittingJoin || isSavingCapacity || isConfirmingExtraChairs || loadingTable !== null || updatingPaymentTokenIds.size > 0) {
+            if (isSubmittingSeating || isSubmittingWalkIn || isSubmittingJoin || isSavingCapacity || isConfirmingExtraChairs || loadingTable !== null || updatingPaymentTokenIds.size > 0) {
                 return;
             }
             if (extraChairConfirm) { setExtraChairConfirm(null); }
@@ -464,11 +464,11 @@ export default function DineTableGrid({
             else if (joinTargetTable) { setJoinTargetTable(null); setSelectedJoinTableId(null); }
             else if (editingCapacityTable) { setEditingCapacityTable(null); }
             else if (assignTableToken) { closeSelectTableModal(); }
-            else if (assigningTargetTable) { setAssigningTargetTable(null); setAssignModalSearch(""); }
+            else if (assigningTargetTable) { setAssigningTargetTable(null); setWalkInError(null); }
         };
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [assignTableToken, joinTargetTable, editingCapacityTable, freeMergedConfirm, freeSharedConfirm, paymentPickerModal, unpaidWarningModal, extraChairConfirm, assigningTargetTable, isSubmittingSeating, isSubmittingJoin, isSavingCapacity, isConfirmingExtraChairs, loadingTable, updatingPaymentTokenIds]);
+    }, [assignTableToken, joinTargetTable, editingCapacityTable, freeMergedConfirm, freeSharedConfirm, paymentPickerModal, unpaidWarningModal, extraChairConfirm, assigningTargetTable, isSubmittingSeating, isSubmittingWalkIn, isSubmittingJoin, isSavingCapacity, isConfirmingExtraChairs, loadingTable, updatingPaymentTokenIds]);
 
     // Helper: Return all active table IDs for a serving token (assigned_line + shared_lines)
     const getTokenAllActiveTables = (token: ServingToken): number[] => {
@@ -1801,6 +1801,7 @@ export default function DineTableGrid({
             }
             setIsWalkInModalOpen(false);
             setWalkInTargetTableId(null);
+            setAssigningTargetTable(null);
             setWalkInError(null);
             onUpdate();
         } catch (err: unknown) {
@@ -1809,6 +1810,7 @@ export default function DineTableGrid({
                 onUpdate();
                 setIsWalkInModalOpen(false);
                 setWalkInTargetTableId(null);
+                setAssigningTargetTable(null);
                 setWalkInError(null);
                 toast.error(
                     seatedPrimary
@@ -1871,19 +1873,20 @@ export default function DineTableGrid({
                     }
                 }}
                 onSeatWalkIn={(tableId) => {
-                    setWalkInTargetTableId(tableId);
+                    const target = enhancedTables.find((item) => item.id === tableId) ?? tbl;
                     setWalkInError(null);
-                    setIsWalkInModalOpen(true);
+                    setAssignDrawerInitialTab("walkin");
+                    setAssigningTargetTable(target);
                 }}
                 onSeatParty={() => {
+                    setWalkInError(null);
+                    setAssignDrawerInitialTab("auto");
                     setAssigningTargetTable(tbl);
-                    setAssignModalSearch("");
-                    setAssignModalFilter("all");
                 }}
                 onAssignParty={() => {
+                    setWalkInError(null);
+                    setAssignDrawerInitialTab("auto");
                     setAssigningTargetTable(tbl);
-                    setAssignModalSearch("");
-                    setAssignModalFilter("all");
                 }}
                 onAdvanceStatus={handleAdvanceTableStatus}
                 onFreeTable={(tableId, tableName) => {
@@ -2026,14 +2029,20 @@ export default function DineTableGrid({
                     onFallback={() => selectView("2d")}
                     onAssignTable={(table) => {
                         const base = enhancedTables.find((item) => item.id === table.id) ?? table;
+                        setWalkInError(null);
+                        setAssignDrawerInitialTab("auto");
                         setAssigningTargetTable(base);
-                        setAssignModalSearch("");
-                        setAssignModalFilter("all");
                     }}
                     onWalkIn={(tableId) => {
-                        setWalkInTargetTableId(tableId);
+                        const base = enhancedTables.find((item) => item.id === tableId);
                         setWalkInError(null);
-                        setIsWalkInModalOpen(true);
+                        if (base) {
+                            setAssignDrawerInitialTab("walkin");
+                            setAssigningTargetTable(base);
+                        } else {
+                            setWalkInTargetTableId(tableId);
+                            setIsWalkInModalOpen(true);
+                        }
                     }}
                     tables={enhancedTables}
                     allServingTokens={allServingTokens}
@@ -2184,17 +2193,9 @@ export default function DineTableGrid({
                                                 </p>
                                             </div>
                                         ) : (
-                                            <>
-                                                {/* Desktop Card Grid (md and up) */}
-                                                <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-5 gap-2.5 items-stretch">
-                                                    {zoneTables.map(renderTableCard)}
-                                                </div>
-
-                                                {/* Mobile Card Grid (below md) */}
-                                                <div className="md:hidden flex flex-col gap-2">
-                                                    {zoneTables.map(renderTableCard)}
-                                                </div>
-                                            </>
+                                            <div className="grid items-start grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3">
+                                                {zoneTables.map(renderTableCard)}
+                                            </div>
                                         )}
                                     </div>
                                 );
@@ -4092,7 +4093,7 @@ export default function DineTableGrid({
             />
 
             {/* ========================================================================= */}
-            {/* ASSIGN WAITING CUSTOMER TO TABLE MODAL                                    */}
+            {/* UNIFIED SEAT TABLE SLIDE-OVER DRAWER (WAITLIST + WALK-IN)                 */}
             {/* ========================================================================= */}
             {assigningTargetTable && (() => {
                 const liveTargetTable = enhancedTables.find((t) => t.id === assigningTargetTable.id) ?? assigningTargetTable;
@@ -4114,330 +4115,66 @@ export default function DineTableGrid({
                           liveTargetTable.capacity,
                           targetPreJoinedGroup?.totalCapacity ?? 0
                       );
-                const exceedCount = waitingTokens.filter(t => getTokenPax(t) > effectiveCapacity).length;
-                const effectiveAssignFilter = assignModalFilter === "exceeds" && exceedCount === 0 ? "all" : assignModalFilter;
-                const floorFull = resolveFloorFullName(liveTargetTable.section, currentLayout?.floors ?? []);
-                const floorShort = getFloorAbbreviation(liveTargetTable.section, currentLayout?.floors ?? []);
+                const targetTableIds = isSharingTarget
+                    ? tableOcc.groupTableIds
+                    : targetPreJoinedGroup
+                        ? targetPreJoinedGroup.tableIds
+                        : [liveTargetTable.id];
+
                 return (
-                <ModalPortal>
-                    <div
-                        className="fixed inset-0 z-[99999] flex items-stretch justify-end p-2 sm:p-3 bg-[#151B35]/20 dark:bg-black/35 transition-all animate-in fade-in duration-150"
-                        onClick={() => {
+                    <SeatTableDrawer
+                        targetTable={liveTargetTable}
+                        initialTab={assignDrawerInitialTab}
+                        tables={enhancedTables}
+                        vacantTables={vacantTables}
+                        floors={currentLayout?.floors ?? []}
+                        waitingTokens={waitingTokens}
+                        prefix={prefix}
+                        isSharingTarget={isSharingTarget}
+                        isBenchFull={tableOcc.isBenchFull}
+                        canSeatTargetTable={canSeatTargetTable}
+                        targetStatusOverride={targetStatusOverride}
+                        targetTableIds={targetTableIds}
+                        targetPreJoinedGroup={targetPreJoinedGroup}
+                        effectiveCapacity={effectiveCapacity}
+                        tableShape={getTableShape(liveTargetTable.id)}
+                        isReadOnly={isReadOnly}
+                        isPaused={isPaused}
+                        seatingTokenId={seatingTokenId}
+                        isSubmittingWalkIn={isSubmittingWalkIn}
+                        walkInError={walkInError}
+                        onClearWalkInError={() => setWalkInError(null)}
+                        onClose={() => {
                             setAssigningTargetTable(null);
-                            setAssignModalSearch("");
+                            setWalkInError(null);
                         }}
-                    >
-                        <div
-                            className="bg-white dark:bg-slate-900 rounded-2xl border border-[#E6E4F8] dark:border-slate-700/80 max-w-[390px] w-full h-full max-h-[calc(100dvh-1.5rem)] p-0 shadow-[0_20px_50px_-12px_rgba(21,27,53,0.22)] flex flex-col animate-in slide-in-from-right duration-200 overflow-hidden"
-                            onClick={(e) => e.stopPropagation()}
-                        >
-                            {/* Minimal Header (Paper View style) */}
-                            <div className="flex items-center justify-between px-5 py-4 border-b border-[#ECEEF7] dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
-                                <h3 className="text-sm sm:text-base font-extrabold tracking-tight text-[#151B35] dark:text-white truncate">
-                                    {isSharingTarget
-                                        ? `Share ${liveTargetTable.name || `Table ${liveTargetTable.id}`}`
-                                        : `Assign Party to ${targetPreJoinedGroup
-                                            ? targetPreJoinedGroup.tableIds.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
-                                            : (liveTargetTable.name || `Table ${liveTargetTable.id}`)}`}
-                                </h3>
-                                <button
-                                    type="button"
-                                    aria-label="Close modal"
-                                    onClick={() => {
-                                        setAssigningTargetTable(null);
-                                        setAssignModalSearch("");
-                                    }}
-                                    className="flex size-8 items-center justify-center rounded-xl text-[#71809F] dark:text-slate-400 hover:bg-[#F0EEFF] dark:hover:bg-slate-800 hover:text-[#151B35] dark:hover:text-white transition-colors cursor-pointer shrink-0"
-                                >
-                                    <X size={16} />
-                                </button>
-                            </div>
-
-                            {/* Clean Search Bar (Paper View style) */}
-                            <div className="px-4 py-3 border-b border-[#ECEEF7] dark:border-slate-800 bg-[#F7F8FC] dark:bg-slate-950/60 shrink-0">
-                                <div className="relative">
-                                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8] pointer-events-none" />
-                                    <input
-                                        type="text"
-                                        value={assignModalSearch}
-                                        onChange={(e) => setAssignModalSearch(e.target.value)}
-                                        placeholder="Search token #, name, or phone..."
-                                        className="w-full pl-9 pr-8 py-2 rounded-xl text-xs font-medium bg-white dark:bg-slate-900 border border-[#E2E5F3] dark:border-slate-700 text-[#151B35] dark:text-white placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#513BFA]/15 focus:border-[#513BFA] transition-all"
-                                    />
-                                    {assignModalSearch && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setAssignModalSearch("")}
-                                            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-[#94A3B8] hover:text-[#151B35] dark:hover:text-white cursor-pointer"
-                                        >
-                                            <X size={13} />
-                                        </button>
-                                    )}
-                                </div>
-                            </div>
-
-                            {/* Scrollable Waiting Guest Cards (Paper View format, same best-fit sorting) */}
-                            <div className="flex-1 overflow-y-auto bg-[#F7F8FC] dark:bg-slate-950/40 p-3.5 space-y-2.5">
-                                {(() => {
-                                    const filtered = waitingTokens
-                                        .filter((token) => {
-                                            if (assignModalSearch.trim()) {
-                                                const query = assignModalSearch.trim().toLowerCase().replace(/^#/, "");
-                                                const nameMatch = token.customer_name?.toLowerCase().includes(query);
-                                                const phoneMatch = formatDisplayPhone(token.customer_phone)?.toLowerCase().includes(query);
-                                                const tokenMatch = `${prefix}${token.token_number}`.toLowerCase().includes(query) || String(token.token_number).includes(query);
-                                                if (!nameMatch && !phoneMatch && !tokenMatch) return false;
-                                            }
-                                            return true;
-                                        })
-                                        .sort((a, b) => {
-                                            const paxA = getTokenPax(a);
-                                            const paxB = getTokenPax(b);
-                                            const fitA = paxA <= effectiveCapacity;
-                                            const fitB = paxB <= effectiveCapacity;
-                                            if (fitA !== fitB) return fitA ? -1 : 1;
-                                            if (fitA && fitB) {
-                                                if (paxB !== paxA) return paxB - paxA;
-                                            } else {
-                                                if (paxA !== paxB) return paxA - paxB;
-                                            }
-                                            const tA = new Date(a.created_at || 0).getTime();
-                                            const tB = new Date(b.created_at || 0).getTime();
-                                            return (Number.isFinite(tA) ? tA : 0) - (Number.isFinite(tB) ? tB : 0);
-                                        });
-
-                                    if (filtered.length === 0) {
-                                        return (
-                                            <div className="rounded-2xl border border-dashed border-[#D8D4F8] dark:border-slate-700 bg-white dark:bg-slate-900/60 py-10 px-6 text-center flex flex-col items-center justify-center">
-                                                <div className="w-11 h-11 rounded-2xl bg-[#F0EEFF] dark:bg-[#513BFA]/20 text-[#513BFA] dark:text-[#A78BFA] flex items-center justify-center mb-3">
-                                                    <Users size={20} />
-                                                </div>
-                                                <h4 className="text-xs font-bold text-[#151B35] dark:text-slate-200">
-                                                    No Waiting Parties Found
-                                                </h4>
-                                                <p className="text-[11px] text-[#71809F] dark:text-slate-400 mt-1 max-w-xs">
-                                                    {assignModalSearch
-                                                        ? "No waiting guests match your search."
-                                                        : "There are currently no waiting parties."}
-                                                </p>
-                                                <button
-                                                    type="button"
-                                                    disabled={isReadOnly || isPaused || !canSeatTargetTable}
-                                                    onClick={() => {
-                                                        const tableId = liveTargetTable.id;
-                                                        setAssigningTargetTable(null);
-                                                        setWalkInTargetTableId(tableId);
-                                                        setWalkInError(null);
-                                                        setIsWalkInModalOpen(true);
-                                                    }}
-                                                    className="mt-4 px-4 py-2 rounded-xl bg-[#513BFA] hover:bg-[#432EE0] text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow-xs disabled:opacity-45 disabled:cursor-not-allowed"
-                                                >
-                                                    <UserPlus size={14} />
-                                                    <span>Seat Walk-in at {liveTargetTable.name || `Table ${liveTargetTable.id}`}</span>
-                                                </button>
-                                            </div>
-                                        );
-                                    }
-
-                                    return filtered.map((token) => {
-                                        const tokenPax = getTokenPax(token);
-                                        const targetCapacity = effectiveCapacity;
-                                        const isFit = tokenPax <= targetCapacity;
-                                        const overCount = Math.max(0, tokenPax - targetCapacity);
-                                        const waitInfo = formatPaperWaitDuration(token.created_at);
-                                        const isBeingSeated = seatingTokenId === token.id;
-                                        const cleanPhone = formatDisplayPhone(token.customer_phone);
-
-                                        return (
-                                            <div
-                                                key={token.id}
-                                                className="rounded-2xl border border-[#E6E8F5] dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-[0_2px_10px_rgba(21,27,53,0.04)] hover:border-[#C7BFFA] dark:hover:border-[#513BFA]/50 transition-all space-y-3"
-                                            >
-                                                {/* Top row: Token badge + Guest name + Meta */}
-                                                <div className="flex items-center gap-3 min-w-0">
-                                                    <span className="flex h-9 min-w-[52px] shrink-0 items-center justify-center rounded-xl bg-[#F0EEFF] dark:bg-[#513BFA]/20 px-2.5 font-mono text-xs font-extrabold text-[#513BFA] dark:text-[#C4B5FD]">
-                                                        #{prefix}{token.token_number}
-                                                    </span>
-                                                    <div className="min-w-0 flex-1">
-                                                        <p className="truncate text-sm font-bold text-[#151B35] dark:text-white">
-                                                            {token.customer_name || "Guest"}
-                                                        </p>
-                                                        <div className="mt-1 flex items-center gap-2 flex-wrap text-[11px] font-medium text-[#71809F] dark:text-slate-400">
-                                                            <span className="inline-flex items-center gap-1 rounded-full bg-[#F7F8FC] dark:bg-slate-800 border border-[#ECEEF7] dark:border-slate-700 px-2 py-0.5 font-bold text-[#151B35] dark:text-slate-200">
-                                                                <Users size={11} className="text-[#513BFA] dark:text-[#A78BFA]" />
-                                                                {tokenPax} Pax
-                                                            </span>
-                                                            {!isFit && (
-                                                                <span className="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
-                                                                    +{overCount} over
-                                                                </span>
-                                                            )}
-                                                            {cleanPhone && (
-                                                                <span className="font-mono">{cleanPhone}</span>
-                                                            )}
-                                                            <span className="inline-flex items-center gap-1">
-                                                                <Clock size={10} />
-                                                                {waitInfo.text}
-                                                            </span>
-                                                        </div>
-                                                    </div>
-                                                </div>
-
-                                                {/* Action Row */}
-                                                {(() => {
-                                                    if (!isFit && canSeatTargetTable && !tableOcc.isBenchFull) {
-                                                        const targetIsBooth = !targetPreJoinedGroup && getTableShape(liveTargetTable.id) === "booth";
-                                                        const targetIdsForConfirm = isSharingTarget
-                                                            ? tableOcc.groupTableIds
-                                                            : targetPreJoinedGroup
-                                                            ? targetPreJoinedGroup.tableIds
-                                                            : [liveTargetTable.id];
-                                                        const targetLabelForConfirm = targetIdsForConfirm.length > 1
-                                                            ? targetIdsForConfirm.map((id) => tables.find((t) => t.id === id)?.name || `T${id}`).join(" + ")
-                                                            : (liveTargetTable.name || `Table ${liveTargetTable.id}`);
-                                                        const hasOtherVacantTable = !isSharingTarget && vacantTables.some((vt) => !targetIdsForConfirm.includes(vt.id));
-
-                                                        return (
-                                                            <div className="flex items-center gap-2">
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => {
-                                                                        setExtraChairConfirm({
-                                                                            token,
-                                                                            tableIds: targetIdsForConfirm,
-                                                                            tableName: targetLabelForConfirm,
-                                                                            baseCapacity: effectiveCapacity,
-                                                                            partyPax: tokenPax,
-                                                                            isBooth: targetIsBooth,
-                                                                            preJoinedGroup: isSharingTarget
-                                                                                ? (tableOcc.groupTableIds.length > 1
-                                                                                    ? preJoinedGroups.find((g) => g.tableIds.includes(liveTargetTable.id)) ?? null
-                                                                                    : null)
-                                                                                : targetPreJoinedGroup,
-                                                                        });
-                                                                    }}
-                                                                    disabled={isBeingSeated || isReadOnly || isPaused}
-                                                                    className="flex-1 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white font-bold text-xs flex items-center justify-center shadow-[0_3px_10px_rgba(16,185,129,0.22)] transition-colors cursor-pointer disabled:opacity-45"
-                                                                >
-                                                                    {targetIsBooth
-                                                                        ? `+${overCount} Flex`
-                                                                        : `+${overCount} Chair${overCount === 1 ? "" : "s"}`}
-                                                                </button>
-                                                                {hasOtherVacantTable && (
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => {
-                                                                            setAssigningTargetTable(null);
-                                                                            setAssignModalSearch("");
-                                                                            setAssignTableToken(token);
-                                                                            setModalSelectedTableIds(targetIdsForConfirm);
-                                                                            setLockedBaseTableIds(targetIdsForConfirm);
-                                                                            setModalTableFilter("vacant");
-                                                                            setModalTableSearch("");
-                                                                        }}
-                                                                        disabled={isBeingSeated || isReadOnly || isPaused}
-                                                                        className="flex-1 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#513BFA] hover:bg-[#432EE0] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-[0_3px_10px_rgba(81,59,250,0.22)] transition-colors cursor-pointer disabled:opacity-45"
-                                                                    >
-                                                                        <Link2 size={13} />
-                                                                        <span>Join</span>
-                                                                    </button>
-                                                                )}
-                                                            </div>
-                                                        );
-                                                    }
-
-                                                    if (!isFit) {
-                                                        return (
-                                                            <button
-                                                                type="button"
-                                                                disabled
-                                                                className="w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 font-semibold text-xs flex items-center justify-center cursor-not-allowed"
-                                                            >
-                                                                Needs {tokenPax}p ({effectiveCapacity} {isSharingTarget ? "left" : "seats"})
-                                                            </button>
-                                                        );
-                                                    }
-
-                                                    return (
-                                                        <button
-                                                            type="button"
-                                                            onClick={async () => {
-                                                                const targetTableId = liveTargetTable.id;
-                                                                const seated = await handleSeatWaitingToken(token, targetTableId, targetPreJoinedGroup);
-                                                                if (seated) {
-                                                                    setAssigningTargetTable(null);
-                                                                    setAssignModalSearch("");
-                                                                }
-                                                            }}
-                                                            disabled={isBeingSeated || isReadOnly || isPaused || !canSeatTargetTable}
-                                                            className={`w-full min-h-[36px] px-3 py-1.5 rounded-xl active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                                                                isSharingTarget
-                                                                    ? "bg-teal-600 hover:bg-teal-700"
-                                                                    : "bg-[#10B981] hover:bg-[#059669]"
-                                                            }`}
-                                                        >
-                                                            {isBeingSeated ? (
-                                                                <>
-                                                                    <Loader2 size={13} className="animate-spin" />
-                                                                    <span>Seating...</span>
-                                                                </>
-                                                            ) : (
-                                                                <>
-                                                                    <Check size={14} strokeWidth={2.5} />
-                                                                    <span>
-                                                                        {targetPreJoinedGroup
-                                                                            ? `Seat at ${targetPreJoinedGroup.tableIds.map((id) => tables.find((t) => t.id === id)?.name?.replace(/^table\s+/i, "T") || `T${id}`).join("+")}`
-                                                                            : isSharingTarget
-                                                                                ? `Share ${liveTargetTable.name || `Table ${liveTargetTable.id}`}`
-                                                                                : `Seat at ${liveTargetTable.name || `Table ${liveTargetTable.id}`}`}
-                                                                    </span>
-                                                                </>
-                                                            )}
-                                                        </button>
-                                                    );
-                                                })()}
-                                            </div>
-                                        );
-                                    });
-                                })()}
-                            </div>
-
-                            {/* Minimal Footer */}
-                            <div className="px-4 py-3 border-t border-[#ECEEF7] dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between shrink-0">
-                                <span className="text-xs font-medium text-[#71809F] dark:text-slate-400">
-                                    {waitingTokens.length} waiting
-                                </span>
-                                <div className="flex items-center gap-2">
-                                    <button
-                                        type="button"
-                                        disabled={isReadOnly || isPaused || !canSeatTargetTable}
-                                        onClick={() => {
-                                            const tableId = liveTargetTable.id;
-                                            setAssigningTargetTable(null);
-                                            setWalkInTargetTableId(tableId);
-                                            setWalkInError(null);
-                                            setIsWalkInModalOpen(true);
-                                        }}
-                                        className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 text-[#151B35] dark:text-slate-200 border border-[#E2E5F3] dark:border-slate-700 hover:bg-[#F7F8FC] dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
-                                    >
-                                        <UserPlus size={13} />
-                                        <span>Walk-in</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setAssigningTargetTable(null);
-                                            setAssignModalSearch("");
-                                        }}
-                                        className="px-3 py-1.5 rounded-xl text-xs font-bold text-[#71809F] dark:text-slate-400 hover:bg-[#F0EEFF]/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                                    >
-                                        Cancel
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </ModalPortal>
+                        onSeatWaitingToken={handleSeatWaitingToken}
+                        onRequestExtraChairsForToken={({ token, tableIds, tableName, baseCapacity, partyPax, isBooth, preJoinedGroup }) => {
+                            setExtraChairConfirm({
+                                token,
+                                tableIds,
+                                tableName,
+                                baseCapacity,
+                                partyPax,
+                                isBooth,
+                                preJoinedGroup: isSharingTarget
+                                    ? (tableOcc.groupTableIds.length > 1
+                                        ? preJoinedGroups.find((g) => g.tableIds.includes(liveTargetTable.id)) ?? null
+                                        : null)
+                                    : preJoinedGroup,
+                            });
+                        }}
+                        onOpenJoinTablesForToken={(token, baseTableIds) => {
+                            setAssigningTargetTable(null);
+                            setWalkInError(null);
+                            setAssignTableToken(token);
+                            setModalSelectedTableIds(baseTableIds);
+                            setLockedBaseTableIds(baseTableIds);
+                            setModalTableFilter("vacant");
+                            setModalTableSearch("");
+                        }}
+                        onSubmitWalkIn={handleQuickWalkInSubmit}
+                    />
                 );
             })()}
             {/* ========================================================================= */}
@@ -4466,7 +4203,6 @@ export default function DineTableGrid({
                             if (ok) {
                                 setExtraChairConfirm(null);
                                 setAssigningTargetTable(null);
-                                setAssignModalSearch("");
                                 closeSelectTableModal();
                             }
                         }
