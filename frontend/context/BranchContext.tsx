@@ -17,6 +17,8 @@ interface BranchContextType {
     is3DViewEnabled: boolean;
     branchType: BranchType;
     isHospital: boolean;
+    isGeneral: boolean;
+    isCounterSystem: boolean;
     departments: HospitalDepartment[];
     floors: HospitalFloor[];
     hospitalSettings: HospitalSettings | null;
@@ -32,6 +34,8 @@ export const BranchContext = createContext<BranchContextType>({
     is3DViewEnabled: true,
     branchType: "standard",
     isHospital: false,
+    isGeneral: false,
+    isCounterSystem: false,
     departments: [],
     floors: [],
     hospitalSettings: null,
@@ -42,7 +46,15 @@ export const BranchContext = createContext<BranchContextType>({
 });
 
 function parseBranchType(raw?: string | null): BranchType | null {
-    if (raw === "dine" || raw === "standard" || raw === "hospital") return raw;
+    if (
+        raw === "dine" ||
+        raw === "standard" ||
+        raw === "hospital" ||
+        raw === "general" ||
+        raw === "counter_system"
+    ) {
+        return raw;
+    }
     return null;
 }
 
@@ -149,8 +161,10 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
     const branchType: BranchType =
         parseBranchType(settings?.branch_type) || cachedBranchType || "standard";
     const isHospital = branchType === "hospital";
+    const isGeneral = branchType === "general";
+    const isCounterSystem = branchType === "counter_system";
     const hasAppointmentFeature = isHospital || Boolean(settings?.appointment_feature_enabled);
-    const is3DViewEnabled = isHospital ? false : (settings?.dine_3d_view_enabled ?? true);
+    const is3DViewEnabled = (isHospital || isGeneral || isCounterSystem) ? false : (settings?.dine_3d_view_enabled ?? true);
     const timezone = settings?.timezone || "Asia/Kolkata";
 
     return (
@@ -161,6 +175,8 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
                 is3DViewEnabled,
                 branchType,
                 isHospital,
+                isGeneral,
+                isCounterSystem,
                 departments,
                 floors,
                 hospitalSettings,

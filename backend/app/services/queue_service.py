@@ -23,6 +23,53 @@ logger = logging.getLogger(__name__)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Lane Config Helper (Counter System)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _normalize_lane_config(
+    service_lines: int,
+    raw_lane_config: Optional[list[dict]],
+    existing_lane_config: Optional[list[dict]] = None,
+) -> list[dict]:
+    """Normalize lane_config to exact length `service_lines`, preserving existing `is_paused`."""
+    count = max(1, min(50, int(service_lines or 1)))
+    existing_by_line: dict[int, dict] = {}
+    if isinstance(existing_lane_config, list):
+        for item in existing_lane_config:
+            if isinstance(item, dict):
+                try:
+                    ln = int(item.get("line_number", 0))
+                    if ln >= 1:
+                        existing_by_line[ln] = item
+                except (ValueError, TypeError):
+                    continue
+    incoming_by_line: dict[int, dict] = {}
+    if isinstance(raw_lane_config, list):
+        for item in raw_lane_config:
+            if isinstance(item, dict):
+                try:
+                    ln = int(item.get("line_number", 0))
+                    if ln >= 1:
+                        incoming_by_line[ln] = item
+                except (ValueError, TypeError):
+                    continue
+
+    normalized: list[dict] = []
+    for ln in range(1, count + 1):
+        inc = incoming_by_line.get(ln, {})
+        prev = existing_by_line.get(ln, {})
+        raw_label = str(inc.get("label") or prev.get("label") or "").strip()
+        label = raw_label[:60] if raw_label else f"Counter {ln}"
+        is_paused = bool(inc["is_paused"]) if "is_paused" in inc else bool(prev.get("is_paused", False))
+        normalized.append({
+            "line_number": ln,
+            "label": label,
+            "is_paused": is_paused,
+        })
+    return normalized
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Queue CRUD
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -81,8 +128,11 @@ async def create_queue(
     if data.table_config and len(data.table_config) > 0:
         service_lines = len(data.table_config)
 
-    is_dine = bool((org and getattr(org, "branch_type", "standard") in ("dine", "hotel", "restaurant")) or (data.table_config and len(data.table_config) > 0))
-    is_hospital = bool(org and getattr(org, "branch_type", "standard") == "hospital")
+    branch_type = getattr(org, "branch_type", "standard") if org else "standard"
+    is_dine = bool((branch_type in ("dine", "hotel", "restaurant")) or (data.table_config and len(data.table_config) > 0))
+    is_hospital = branch_type == "hospital"
+    is_general = branch_type == "general"
+    is_counter_system = branch_type == "counter_system"
 
     if is_hospital:
         requested_type = (data.queue_type or "normal").lower()
@@ -91,6 +141,27 @@ async def create_queue(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Hospital branches support Normal Queues only (Service Lanes and Zone/Capacity are disabled).",
             )
+    elif is_general:
+        requested_type = (data.queue_type or "normal").lower()
+        if requested_type != "normal" or (data.service_lines or 0) > 0 or (data.max_capacity or 0) > 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="General branches support Normal Queues only (Service Lanes and Zone/Capacity are disabled).",
+            )
+    elif is_counter_system:
+        requested_type = (data.queue_type or "service_lines").lower()
+        if requested_type in ("normal", "zone"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Counter System branches support Service Lanes (counters) only.",
+            )
+        if (data.service_lines or 0) < 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Counter System queues require at least 1 counter / lane.",
+            )
+
+    if is_hospital:
         from app.models.hospital import HospitalDepartment, HospitalFloor
         if data.department_id:
             dept_ok = await db.scalar(
@@ -128,11 +199,19 @@ async def create_queue(
             pax_field["required"] = True
             fields.append(pax_field)
 
-    queue_type = "normal" if is_hospital else (data.queue_type or "normal")
-    if is_hospital:
+    if is_hospital or is_general:
+        queue_type = "normal"
         service_lines = 0
-    elif queue_type != "zone" and service_lines > 0:
+        eff_lane_config = None
+    elif is_counter_system:
         queue_type = "service_lines"
+        service_lines = max(1, min(50, int(data.service_lines or 1)))
+        eff_lane_config = _normalize_lane_config(service_lines, data.lane_config)
+    else:
+        queue_type = data.queue_type or "normal"
+        if queue_type != "zone" and service_lines > 0:
+            queue_type = "service_lines"
+        eff_lane_config = None
 
     raw_org_settings = getattr(org, "hospital_settings", None) if org else None
     has_saved_defaults = isinstance(raw_org_settings, dict) and isinstance(raw_org_settings.get("appointment_defaults"), dict)
@@ -165,8 +244,9 @@ async def create_queue(
         queue_type=queue_type,
         max_capacity=data.max_capacity if queue_type == "zone" else 0,
         zone_duration_mins=data.zone_duration_mins if queue_type == "zone" else None,
-        table_config=[] if is_hospital else (data.table_config or []),
-        floor_layout=None if is_hospital else (data.floor_layout.model_dump(mode="json", by_alias=True) if data.floor_layout else None),
+        table_config=[] if (is_hospital or is_general or is_counter_system) else (data.table_config or []),
+        floor_layout=None if (is_hospital or is_general or is_counter_system) else (data.floor_layout.model_dump(mode="json", by_alias=True) if data.floor_layout else None),
+        lane_config=eff_lane_config,
         custom_fields=fields if fields else None,
         open_time=data.open_time,
         close_time=data.close_time,
@@ -287,7 +367,8 @@ async def update_queue(
     queue = await get_queue_or_404(db, queue_id=queue_id, org_id=org_id)
     from app.models.organization import Organization
     org = await db.get(Organization, org_id)
-    if org and getattr(org, "branch_type", "standard") == "hospital":
+    b_type = getattr(org, "branch_type", "standard") if org else "standard"
+    if b_type == "hospital":
         if "queue_type" in kwargs and kwargs["queue_type"] and kwargs["queue_type"] != "normal":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -314,6 +395,49 @@ async def update_queue(
             )
             if not fl_ok:
                 raise HTTPException(status_code=400, detail="Selected floor does not belong to this branch.")
+    elif b_type == "general":
+        if ("queue_type" in kwargs and kwargs["queue_type"] and kwargs["queue_type"] != "normal") or (kwargs.get("service_lines") or 0) > 0 or (kwargs.get("max_capacity") or 0) > 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="General branches support Normal Queues only.",
+            )
+        kwargs["queue_type"] = "normal"
+        kwargs["service_lines"] = 0
+        kwargs["max_capacity"] = 0
+        kwargs["lane_config"] = None
+    elif b_type == "counter_system":
+        if "queue_type" in kwargs and kwargs["queue_type"] and kwargs["queue_type"] != "service_lines":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Counter System branches support Service Lanes (counters) only.",
+            )
+        next_lines = kwargs.get("service_lines") if kwargs.get("service_lines") is not None else queue.service_lines
+        if not next_lines or int(next_lines) < 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Counter System queues require at least 1 counter / lane.",
+            )
+        next_lines = max(1, min(50, int(next_lines)))
+        kwargs["queue_type"] = "service_lines"
+        kwargs["service_lines"] = next_lines
+        kwargs["max_capacity"] = 0
+        if "lane_config" in kwargs or next_lines != queue.service_lines or not queue.lane_config:
+            kwargs["lane_config"] = _normalize_lane_config(
+                next_lines,
+                kwargs.get("lane_config"),
+                existing_lane_config=queue.lane_config,
+            )
+        # Clean up any counter assignments beyond new line count
+        if next_lines < (queue.service_lines or 0):
+            from sqlalchemy import delete as sa_delete
+            from app.models.counter import CounterStaffAssignment
+            await db.execute(
+                sa_delete(CounterStaffAssignment).where(
+                    CounterStaffAssignment.org_id == org_id,
+                    CounterStaffAssignment.queue_id == queue_id,
+                    CounterStaffAssignment.line_number > next_lines,
+                )
+            )
 
     if "name" in kwargs and kwargs["name"]:
         target_name = str(kwargs["name"]).strip()
@@ -373,6 +497,11 @@ async def update_queue(
                 flag_modified(queue, "table_config")
                 if len(value) > 0:
                     queue.service_lines = len(value)
+            elif key == "lane_config":
+                from sqlalchemy.orm.attributes import flag_modified
+                setattr(queue, key, value)
+                flag_modified(queue, "lane_config")
+                continue
             setattr(queue, key, value)
     try:
         await db.commit()

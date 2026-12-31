@@ -50,6 +50,8 @@ export function EditOrgModal({ org, onClose, onSaved }: { org: OrgDetail; onClos
             if (org.branch_type === "hospital") {
                 payload.appointment_feature_enabled = true;
                 payload.dine_3d_view_enabled = false;
+            } else if (org.branch_type === "general" || org.branch_type === "counter_system") {
+                payload.dine_3d_view_enabled = false;
             }
             if (payload.admin_email === org.admin_email || payload.admin_email === "") {
                 delete payload.admin_email; // Don't send if unchanged or empty
@@ -131,18 +133,22 @@ export function EditOrgModal({ org, onClose, onSaved }: { org: OrgDetail; onClos
                         <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-950/40 border border-slate-800/80">
                             <div className="flex items-center gap-2.5">
                                 <span className="text-base select-none">
-                                    {org.branch_type === "dine" ? "🍽️" : org.branch_type === "hospital" ? "🏥" : "🎮"}
+                                    {org.branch_type === "dine" ? "🍽️" : org.branch_type === "hospital" ? "🏥" : org.branch_type === "general" ? "🏢" : org.branch_type === "counter_system" ? "🪟" : "🎮"}
                                 </span>
                                 <div>
                                     <span className="text-xs font-semibold text-slate-200 block">
-                                        {org.branch_type === "dine" ? "Hotel & Dine" : org.branch_type === "hospital" ? "Hospital & Clinic" : "Gaming & Arcades"}
+                                        {org.branch_type === "dine" ? "Hotel & Dine" : org.branch_type === "hospital" ? "Hospital & Clinic" : org.branch_type === "general" ? "General" : org.branch_type === "counter_system" ? "Counter System" : "Gaming & Arcades"}
                                     </span>
                                     <span className="text-[11px] text-slate-400">
                                         {org.branch_type === "dine"
                                             ? "Tables & Pax seating system"
                                             : org.branch_type === "hospital"
                                                 ? "Departments, floors, doctors & OPD queues"
-                                                : "Station & token queue system"}
+                                                : org.branch_type === "general"
+                                                    ? "Normal queues & centralized TV displays"
+                                                    : org.branch_type === "counter_system"
+                                                        ? "Centralized waitlist across dedicated counters"
+                                                        : "Station & token queue system"}
                                     </span>
                                 </div>
                             </div>
@@ -289,7 +295,7 @@ export function EditOrgModal({ org, onClose, onSaved }: { org: OrgDetail; onClos
                             </div>
 
                             {/* 3D Spatial Floor View (Hotel & Dine only) */}
-                            {org.branch_type !== "hospital" && (
+                            {org.branch_type !== "hospital" && org.branch_type !== "general" && org.branch_type !== "counter_system" && (
                                 <div className="flex items-center justify-between p-3 sm:px-3.5">
                                     <div>
                                         <div className="flex items-center gap-2">
@@ -544,7 +550,9 @@ export function CreateOrgModal({ onClose, onCreated }: { onClose: () => void; on
             const payload =
                 form.branch_type === "hospital"
                     ? { ...form, appointment_feature_enabled: true, dine_3d_view_enabled: false }
-                    : form;
+                    : form.branch_type === "general" || form.branch_type === "counter_system"
+                        ? { ...form, dine_3d_view_enabled: false }
+                        : form;
             await api.createOrganization(payload);
             onCreated();
         } catch (err) {
@@ -626,7 +634,7 @@ export function CreateOrgModal({ onClose, onCreated }: { onClose: () => void; on
                             </label>
                             <span className="text-[11px] text-slate-500">Fixed after creation</span>
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                             <button
                                 type="button"
                                 onClick={() => setForm(f => ({ ...f, branch_type: "standard" }))}
@@ -675,6 +683,44 @@ export function CreateOrgModal({ onClose, onCreated }: { onClose: () => void; on
                                     <span>🏥</span> Hospital
                                 </div>
                                 <p className="text-[11px] text-slate-400 mt-0.5">Depts, doctors & OPD</p>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setForm(f => ({
+                                    ...f,
+                                    branch_type: "general",
+                                    dine_3d_view_enabled: false,
+                                }))}
+                                className={`p-3 rounded-xl border text-left transition-all ${
+                                    form.branch_type === "general"
+                                        ? "bg-sky-500/15 border-sky-500 text-white shadow-sm ring-1 ring-sky-500/20"
+                                        : "bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-300"
+                                }`}
+                            >
+                                <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                                    <span>🏢</span> General
+                                </div>
+                                <p className="text-[11px] text-slate-400 mt-0.5">Normal queues & displays</p>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => setForm(f => ({
+                                    ...f,
+                                    branch_type: "counter_system",
+                                    dine_3d_view_enabled: false,
+                                }))}
+                                className={`p-3 rounded-xl border text-left transition-all ${
+                                    form.branch_type === "counter_system"
+                                        ? "bg-cyan-500/15 border-cyan-500 text-white shadow-sm ring-1 ring-cyan-500/20"
+                                        : "bg-slate-950/40 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-300"
+                                }`}
+                            >
+                                <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                                    <span>🪟</span> Counter System
+                                </div>
+                                <p className="text-[11px] text-slate-400 mt-0.5">Counters & central waitlist</p>
                             </button>
                         </div>
                     </div>
@@ -778,7 +824,7 @@ export function CreateOrgModal({ onClose, onCreated }: { onClose: () => void; on
                             </div>
 
                             {/* AI Queue Overview */}
-                            <div className={`flex items-center justify-between p-3 sm:px-3.5 ${form.branch_type !== "hospital" ? "border-b border-slate-800/60" : ""}`}>
+                            <div className={`flex items-center justify-between p-3 sm:px-3.5 ${form.branch_type !== "hospital" && form.branch_type !== "general" && form.branch_type !== "counter_system" ? "border-b border-slate-800/60" : ""}`}>
                                 <div>
                                     <span className="text-xs font-medium text-white block">AI Queue Intelligence</span>
                                     <p className="text-[11px] text-slate-400 mt-0.5">Predictive wait times and AI queue pacing insights</p>
@@ -796,7 +842,7 @@ export function CreateOrgModal({ onClose, onCreated }: { onClose: () => void; on
                             </div>
 
                             {/* 3D Spatial Floor View (Hotel & Dine) */}
-                            {form.branch_type !== "hospital" && (
+                            {form.branch_type !== "hospital" && form.branch_type !== "general" && form.branch_type !== "counter_system" && (
                                 <div className="flex items-center justify-between p-3 sm:px-3.5">
                                     <div>
                                         <div className="flex items-center gap-2">

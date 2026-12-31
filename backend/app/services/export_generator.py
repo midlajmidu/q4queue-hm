@@ -1111,6 +1111,7 @@ async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, f
             Queue.prefix.label("queue_prefix"),
             Queue.doctor_name.label("doctor_name"),
             Queue.room_number.label("room_number"),
+            Queue.lane_config.label("lane_config"),
             HospitalDepartment.name.label("department_name"),
             HospitalFloor.name.label("floor_name"),
             TokenFeedback.rating.label("feedback_rating"),
@@ -1317,6 +1318,19 @@ async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, f
             token_display = f"{getattr(r, 'queue_prefix', '') or ''}{r.token_number}"
             local_date = str(r.date) if r.date else fmt_local_date(r.created_at, zinfo)
 
+            service_line_display = ""
+            if r.assigned_line is not None:
+                lc_list = getattr(r, "lane_config", None)
+                matched_label = None
+                if isinstance(lc_list, list):
+                    for lc_item in lc_list:
+                        if isinstance(lc_item, dict) and lc_item.get("line_number") == r.assigned_line:
+                            raw_lbl = str(lc_item.get("label") or "").strip()
+                            if raw_lbl:
+                                matched_label = raw_lbl
+                            break
+                service_line_display = matched_label or r.assigned_line
+
             row_tuple = (
                 branch,
                 local_date,
@@ -1325,7 +1339,7 @@ async def _generate_customer_detailed_report(job: ExportJob, db: AsyncSession, f
                 getattr(r, "department_name", None) or "",
                 getattr(r, "floor_name", None) or "",
                 getattr(r, "room_number", None) or "",
-                r.assigned_line if r.assigned_line is not None else "",
+                service_line_display,
                 r.customer_name or "",
                 r.customer_phone or "",
                 getattr(r, "mr_number", None) or "",

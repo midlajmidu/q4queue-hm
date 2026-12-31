@@ -5,7 +5,7 @@ import { generateFloorId, getFloorAbbreviation, resolveFloorFullName } from "./d
 import ModalPortal from "./ui/ModalPortal";
 import React, { useState, useRef, useEffect } from "react";
 import { api, ApiError } from "@/lib/api";
-import type { QueueResponse, TableConfig } from "@/types/api";
+import type { CounterLaneConfig, QueueResponse, TableConfig } from "@/types/api";
 import { useBranch } from "@/context/BranchContext";
 import { Clock, AlertCircle, Utensils, Trash2, PlusCircle, X, Users, Building2, Check, ChevronDown, ArrowRightLeft, Stethoscope, Mail, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -19,7 +19,7 @@ interface Props {
 }
 
 export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Props) {
-    const { hasAppointmentFeature, isHospital, departments: hospitalDepartments, floors: hospitalFloors } = useBranch();
+    const { hasAppointmentFeature, isHospital, isGeneral, isCounterSystem, departments: hospitalDepartments, floors: hospitalFloors } = useBranch();
     const [name, setName] = useState("");
     const [prefix, setPrefix] = useState("A");
     const [startingSequence, setStartingSequence] = useState<number>(1);
@@ -29,6 +29,7 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
     const [maxCapacity, setMaxCapacity] = useState<number>(15);
     const [zoneDurationMins, setZoneDurationMins] = useState<number>(30);
     const [serviceLines, setServiceLines] = useState(2);
+    const [laneConfig, setLaneConfig] = useState<CounterLaneConfig[]>([]);
     const [appointmentEnabled, setAppointmentEnabled] = useState(false);
     const [tables, setTables] = useState<TableConfig[]>([]);
 
@@ -137,6 +138,21 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                 setTableCountInput(String(initialTables.length));
                 const firstCap = initialTables[0]?.capacity;
                 setDefaultCapacityInput(String(firstCap && firstCap >= 1 ? firstCap : 4));
+            } else if (isCounterSystem) {
+                const count = Math.max(1, queue.service_lines || queue.lane_config?.length || 1);
+                setQueueType("service_lines");
+                setServiceLines(count);
+                const existing = Array.isArray(queue.lane_config) ? queue.lane_config : [];
+                setLaneConfig(
+                    Array.from({ length: count }, (_, idx) => {
+                        const ln = idx + 1;
+                        const found = existing.find((l) => l.line_number === ln);
+                        return found ? { line_number: ln, label: found.label || `Counter ${ln}`, is_paused: Boolean(found.is_paused) } : { line_number: ln, label: `Counter ${ln}`, is_paused: false };
+                    })
+                );
+            } else if (isGeneral) {
+                setQueueType("normal");
+                setServiceLines(0);
             } else if (queue.queue_type === "zone" || (queue.max_capacity && queue.max_capacity > 0)) {
                 setQueueType("zone");
                 setMaxCapacity(queue.max_capacity || 15);
@@ -405,6 +421,26 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                 payload.session_token_cap = capParsed && capParsed > 0 ? capParsed : null;
                 payload.doctor_status = doctorStatus;
                 payload.industry_template = "hospital";
+            } else if (isGeneral) {
+                payload.queue_type = "normal";
+                payload.service_lines = 0;
+                payload.max_capacity = 0;
+                payload.zone_duration_mins = null;
+            } else if (isCounterSystem) {
+                const count = Math.max(1, Math.min(50, serviceLines || 1));
+                payload.queue_type = "service_lines";
+                payload.service_lines = count;
+                payload.max_capacity = 0;
+                payload.zone_duration_mins = null;
+                payload.lane_config = Array.from({ length: count }, (_, idx) => {
+                    const ln = idx + 1;
+                    const found = laneConfig.find((l) => l.line_number === ln);
+                    return {
+                        line_number: ln,
+                        label: found?.label?.trim() || `Counter ${ln}`,
+                        is_paused: Boolean(found?.is_paused),
+                    };
+                });
             } else {
                 payload.queue_type = queueType;
                 payload.service_lines = queueType === "service_lines" ? serviceLines : 0;
@@ -1161,6 +1197,70 @@ export default function EditQueueModal({ isOpen, onClose, onUpdated, queue }: Pr
                                         Last notified: {new Date(queue.last_notified_at).toLocaleString()}
                                     </p>
                                 )}
+                            </div>
+                        </div>
+                    ) : isGeneral ? (
+                        <div className="p-3.5 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/80 dark:border-sky-800/40 text-xs text-sky-900 dark:text-sky-200">
+                            <span className="font-bold">Normal Queue Mode</span> — General branches run single-line Normal Queues.
+                        </div>
+                    ) : isCounterSystem ? (
+                        <div className="space-y-3 pt-1">
+                            <div>
+                                <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Number of Counters / Lanes</label>
+                                <input
+                                    type="number"
+                                    min={1}
+                                    max={50}
+                                    value={serviceLines}
+                                    onChange={(e) => {
+                                        const count = Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 1));
+                                        setServiceLines(count);
+                                        setLaneConfig((prev) =>
+                                            Array.from({ length: count }, (_, idx) => {
+                                                const ln = idx + 1;
+                                                const found = prev.find((p) => p.line_number === ln);
+                                                return found || { line_number: ln, label: `Counter ${ln}`, is_paused: false };
+                                            })
+                                        );
+                                    }}
+                                    className="w-full rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm font-semibold text-slate-900 dark:text-white focus:border-cyan-500 focus:outline-none"
+                                    disabled={isLoading}
+                                />
+                            </div>
+                            <div className="space-y-2 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-slate-800/40 p-3">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Counter Labels</span>
+                                    <span className="text-[11px] text-slate-500">Preserves pause state per counter</span>
+                                </div>
+                                <div className="max-h-52 overflow-y-auto space-y-1.5 pr-1">
+                                    {Array.from({ length: Math.max(1, serviceLines) }, (_, idx) => {
+                                        const ln = idx + 1;
+                                        const item = laneConfig.find((l) => l.line_number === ln) || { line_number: ln, label: `Counter ${ln}`, is_paused: false };
+                                        return (
+                                            <div key={ln} className="flex items-center gap-2">
+                                                <span className="w-16 text-[11px] font-bold text-slate-500 dark:text-slate-400 shrink-0">Lane {ln}</span>
+                                                <input
+                                                    type="text"
+                                                    value={item.label}
+                                                    maxLength={60}
+                                                    onChange={(e) => {
+                                                        const val = e.target.value;
+                                                        setLaneConfig((prev) => {
+                                                            const copy = [...prev];
+                                                            const pos = copy.findIndex((p) => p.line_number === ln);
+                                                            if (pos >= 0) copy[pos] = { ...copy[pos], label: val };
+                                                            else copy.push({ line_number: ln, label: val, is_paused: false });
+                                                            return copy;
+                                                        });
+                                                    }}
+                                                    placeholder={`Counter ${ln}`}
+                                                    className="flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-900 dark:text-white focus:border-cyan-500 focus:outline-none"
+                                                    disabled={isLoading}
+                                                />
+                                            </div>
+                                        );
+                                    })}
+                                </div>
                             </div>
                         </div>
                     ) : (

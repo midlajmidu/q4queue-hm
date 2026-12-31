@@ -127,6 +127,10 @@ class Queue(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # ── Counter System Configuration ───────────────────────────────
+    # Optional list of { "line_number": int, "label": str, "is_paused": bool }
+    lane_config: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+
     # ── Relationships ──────────────────────────────────────────────
     tokens: Mapped[list["Token"]] = relationship(  # noqa: F821
         "Token", back_populates="queue", lazy="noload"

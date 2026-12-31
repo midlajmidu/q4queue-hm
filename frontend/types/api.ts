@@ -381,7 +381,7 @@ export interface BranchStatItem {
     slug: string;
     is_active: boolean;
     created_at: string;
-    branch_type?: "standard" | "dine" | "hospital";
+    branch_type?: "standard" | "dine" | "hospital" | "general" | "counter_system";
     appointment_feature_enabled?: boolean;
     dine_3d_view_enabled?: boolean;
 }
@@ -567,6 +567,7 @@ export interface QueueCreate {
     session_token_cap?: number | null;
     doctor_status?: DoctorStatus | string | null;
     industry_template?: string;
+    lane_config?: CounterLaneConfig[] | null;
 }
 
 export interface QueueResponse {
@@ -614,6 +615,8 @@ export interface QueueResponse {
     session_token_cap?: number | null;
     doctor_status?: DoctorStatus | string | null;
     last_notified_at?: string | null;
+    lane_config?: CounterLaneConfig[] | null;
+    assigned_counter_lines?: number[] | null;
     cap_used?: number | null;
     booked_appointments_today?: number | null;
     avg_rating?: number | null;
@@ -699,7 +702,7 @@ export interface QueuePublicStatus {
     has_session: boolean;
     within_operating_hours?: boolean;
     is_current_session?: boolean;
-    branch_type?: "standard" | "dine" | "hospital" | string;
+    branch_type?: "standard" | "dine" | "hospital" | "general" | "counter_system" | string;
     token_limit_reached?: boolean;
     tokens_used?: number;
     tokens_limit?: number | null;
@@ -711,6 +714,7 @@ export interface QueuePublicStatus {
     session_token_cap?: number | null;
     cap_used?: number | null;
     cap_reached?: boolean;
+    lane_config?: CounterLaneConfig[] | null;
 }
 
 export interface QueueQrConfigResponse {
@@ -887,7 +891,7 @@ export interface QueueSnapshot {
     zone_duration_mins?: number | null;
     table_config?: TableConfig[];
     floor_layout?: import("@/components/dine/hooks/useFloorLayout").RestaurantLayout | null;
-    branch_type?: "standard" | "dine" | "hospital";
+    branch_type?: "standard" | "dine" | "hospital" | "general" | "counter_system";
     open_time?: string;
     close_time?: string;
     current_serving: number;
@@ -928,6 +932,7 @@ export interface QueueSnapshot {
     floor_id?: string | null;
     floor_name?: string | null;
     hospital_settings?: HospitalSettings | null;
+    lane_config?: CounterLaneConfig[] | null;
 }
 
 export type QueueUpdate = QueueSnapshot;
@@ -1001,13 +1006,14 @@ export interface StaffMember {
     first_name?: string;
     last_name?: string;
     org_id: string;
-    role: "admin" | "branch_admin" | "head_staff" | "hospital_staff" | "staff" | "doctor";
+    role: "admin" | "branch_admin" | "head_staff" | "hospital_staff" | "staff" | "doctor" | "counter_staff";
     is_active: boolean;
     is_deleted?: boolean;
     deleted_at?: string | null;
     last_active_at?: string | null;
     created_at: string;
     assigned_queue_ids?: string[];
+    assigned_counters?: CounterAssignment[];
 }
 
 export interface StaffCreate {
@@ -1015,8 +1021,9 @@ export interface StaffCreate {
     first_name: string;
     last_name: string;
     password: string;
-    role?: "staff" | "head_staff" | "doctor" | "hospital_staff";
+    role?: "staff" | "head_staff" | "doctor" | "hospital_staff" | "counter_staff";
     assigned_queue_ids?: string[];
+    assigned_counters?: CounterAssignment[];
 }
 
 export interface StaffUpdate {
@@ -1026,6 +1033,7 @@ export interface StaffUpdate {
     is_active?: boolean;
     new_password?: string;
     assigned_queue_ids?: string[];
+    assigned_counters?: CounterAssignment[];
 }
 
 export interface PaginatedStaffResponse {
@@ -1056,7 +1064,7 @@ export interface OrgDetail {
     id: string;
     name: string;
     slug: string;
-    branch_type?: "standard" | "dine" | "hospital";
+    branch_type?: "standard" | "dine" | "hospital" | "general" | "counter_system";
     appointment_feature_enabled?: boolean;
     ai_overview_enabled?: boolean;
     dine_3d_view_enabled?: boolean;
@@ -1090,7 +1098,7 @@ export interface OrgUsageResponse {
 export interface OrgCreateRequest {
     org_name: string;
     org_slug: string;
-    branch_type?: "standard" | "dine" | "hospital";
+    branch_type?: "standard" | "dine" | "hospital" | "general" | "counter_system";
     appointment_feature_enabled?: boolean;
     ai_overview_enabled?: boolean;
     dine_3d_view_enabled?: boolean;
@@ -1105,7 +1113,7 @@ export interface OrgCreateRequest {
 export interface OrgUpdateRequest {
     org_name: string;
     org_slug: string;
-    branch_type?: "standard" | "dine" | "hospital";
+    branch_type?: "standard" | "dine" | "hospital" | "general" | "counter_system";
     appointment_feature_enabled?: boolean;
     ai_overview_enabled?: boolean;
     dine_3d_view_enabled?: boolean;
@@ -1284,7 +1292,7 @@ export interface ParentOrgSummary {
 export interface OrganizationSettingsResponse {
     name: string;
     slug: string;
-    branch_type?: "standard" | "dine" | "hospital";
+    branch_type?: "standard" | "dine" | "hospital" | "general" | "counter_system";
     appointment_feature_enabled?: boolean;
     dine_3d_view_enabled?: boolean;
     enable_shared_tokens?: boolean;
@@ -1621,7 +1629,7 @@ export interface TrackingResponse {
     served_at?: string | null;
     completed_at?: string | null;
     removed_by?: string | null;
-    branch_type?: "standard" | "dine" | "hospital";
+    branch_type?: "standard" | "dine" | "hospital" | "general" | "counter_system";
     ai_overview_enabled?: boolean;
     table_config?: TableConfig[];
     floor_layout?: import("@/components/dine/hooks/useFloorLayout").RestaurantLayout | null;
@@ -1660,17 +1668,19 @@ export interface OrgUserCreate {
     email: string;
     first_name: string;
     last_name: string;
-    role: "admin" | "staff" | "head_staff" | "doctor" | "hospital_staff";
+    role: "admin" | "staff" | "head_staff" | "doctor" | "hospital_staff" | "counter_staff";
     password: string;
+    assigned_counters?: CounterAssignment[];
 }
 
 export interface OrgUserUpdate {
     email?: string;
     first_name?: string;
     last_name?: string;
-    role?: "admin" | "staff" | "head_staff" | "doctor" | "hospital_staff";
+    role?: "admin" | "staff" | "head_staff" | "doctor" | "hospital_staff" | "counter_staff";
     is_active?: boolean;
     new_password?: string;
+    assigned_counters?: CounterAssignment[];
 }
 
 export interface PaginatedOrgUsersResponse {
@@ -1954,7 +1964,16 @@ export interface BranchDirectoryResponse {
 }
 
 // ── Hospital Operating Mode ───────────────────────────────────────
-export type BranchType = "standard" | "dine" | "hospital";
+export type BranchType = "standard" | "dine" | "hospital" | "general" | "counter_system";
+export interface CounterLaneConfig {
+    line_number: number;
+    label: string;
+    is_paused?: boolean;
+}
+export interface CounterAssignment {
+    queue_id: string;
+    line_number: number;
+}
 export type DoctorStatus = "available" | "in_consultation" | "on_break" | "emergency_away" | "ended";
 
 export interface HospitalDepartment {

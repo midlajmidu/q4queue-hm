@@ -33,7 +33,13 @@ from app.db.deps import get_db
 from app.models.user import User
 from app.core.security import hash_password
 from app.audit.service import record_event
-from app.schemas.user import StaffCreate, StaffUpdate, StaffResponse, PaginatedStaffResponse
+from app.schemas.user import (
+    CounterAssignmentItem,
+    PaginatedStaffResponse,
+    StaffCreate,
+    StaffResponse,
+    StaffUpdate,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -146,6 +152,99 @@ async def _sync_staff_queues(
     return unique_ids
 
 
+async def _sync_counter_assignments(
+    db: AsyncSession,
+    org_id: _uuid.UUID,
+    user_id: _uuid.UUID,
+    items: list[CounterAssignmentItem],
+) -> list[CounterAssignmentItem]:
+    """Replace a counter_staff member's (queue_id, line_number) assignments after validation."""
+    from app.models.counter import CounterStaffAssignment
+    from app.models.queue import Queue
+
+    deduped: list[tuple[_uuid.UUID, int]] = []
+    seen: set[tuple[_uuid.UUID, int]] = set()
+    for it in items:
+        key = (it.queue_id, int(it.line_number))
+        if key not in seen:
+            seen.add(key)
+            deduped.append(key)
+
+    if deduped:
+        q_ids = list({qid for qid, _ in deduped})
+        q_res = await db.execute(
+            select(Queue.id, Queue.service_lines).where(
+                Queue.id.in_(q_ids),
+                Queue.org_id == org_id,
+                Queue.is_deleted == False,
+            )
+        )
+        valid_queues = {qid: int(lines or 0) for qid, lines in q_res.all()}
+        for qid, ln in deduped:
+            if qid not in valid_queues:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid or unauthorized queue ID: {qid}",
+                )
+            max_lines = valid_queues[qid]
+            if ln < 1 or ln > max_lines:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Counter lane {ln} is out of range (1..{max_lines}) for the selected queue.",
+                )
+
+    existing_res = await db.execute(
+        select(CounterStaffAssignment).where(
+            CounterStaffAssignment.org_id == org_id,
+            CounterStaffAssignment.user_id == user_id,
+        )
+    )
+    for row in existing_res.scalars().all():
+        await db.delete(row)
+    await db.flush()
+
+    for qid, ln in deduped:
+        db.add(
+            CounterStaffAssignment(
+                org_id=org_id,
+                user_id=user_id,
+                queue_id=qid,
+                line_number=ln,
+            )
+        )
+    await db.flush()
+    return [CounterAssignmentItem(queue_id=qid, line_number=ln) for qid, ln in deduped]
+
+
+async def _load_counter_assignments_map(
+    db: AsyncSession,
+    org_id: _uuid.UUID,
+    user_ids: list[_uuid.UUID],
+) -> dict[_uuid.UUID, list[CounterAssignmentItem]]:
+    if not user_ids:
+        return {}
+    from app.models.counter import CounterStaffAssignment
+
+    res = await db.execute(
+        select(
+            CounterStaffAssignment.user_id,
+            CounterStaffAssignment.queue_id,
+            CounterStaffAssignment.line_number,
+        )
+        .where(
+            CounterStaffAssignment.org_id == org_id,
+            CounterStaffAssignment.user_id.in_(user_ids),
+        )
+        .order_by(CounterStaffAssignment.line_number.asc())
+    )
+    mapping: dict[_uuid.UUID, list[CounterAssignmentItem]] = {}
+    for uid, qid, ln in res.all():
+        mapping.setdefault(uid, []).append(
+            CounterAssignmentItem(queue_id=qid, line_number=int(ln))
+        )
+    return mapping
+
+
 async def _load_staff_assignments_map(
     db: AsyncSession,
     org_id: _uuid.UUID,
@@ -213,13 +312,14 @@ async def list_staff(
             .offset(offset)
         )
         members = result.scalars().all()
-        assign_map = await _load_staff_assignments_map(
-            db, current_user.org_id, [m.id for m in members]
-        )
+        member_ids = [m.id for m in members]
+        assign_map = await _load_staff_assignments_map(db, current_user.org_id, member_ids)
+        counter_map = await _load_counter_assignments_map(db, current_user.org_id, member_ids)
         items = []
         for m in members:
             resp = StaffResponse.model_validate(m)
             resp.assigned_queue_ids = assign_map.get(m.id, [])
+            resp.assigned_counters = counter_map.get(m.id, [])
             items.append(resp)
 
         return PaginatedStaffResponse(
@@ -249,18 +349,34 @@ async def create_staff(
     """Admin or Tier-2 Manager: create a team member scoped to the current branch."""
     from app.models.organization import Organization
     org = await db.scalar(select(Organization).where(Organization.id == current_admin.org_id))
-    is_hospital = bool(org and org.branch_type == "hospital")
+    branch_type = getattr(org, "branch_type", "standard") if org else "standard"
+    is_hospital = branch_type == "hospital"
+    is_counter_system = branch_type == "counter_system"
 
     if is_hospital:
+        if body.role == "counter_staff":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Counter Staff is only available for Counter System branches.",
+            )
         if body.role in ("hospital_staff", "head_staff"):
             requested_role = "hospital_staff"
         else:
             requested_role = "doctor"
+    elif is_counter_system:
+        if body.role in ("head_staff", "hospital_staff", "doctor", "staff"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Counter System branches support Counter Staff accounts only.",
+            )
+        requested_role = "counter_staff"
     else:
-        if body.role in ("head_staff", "hospital_staff"):
-            requested_role = "head_staff"
-        else:
-            requested_role = "staff"
+        if body.role in ("head_staff", "hospital_staff", "doctor", "counter_staff"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Role '{body.role}' is not available for this branch type. Create a Staff account instead.",
+            )
+        requested_role = "staff"
 
     if requested_role in TIER2_MANAGER_ROLES and current_admin.role in TIER2_MANAGER_ROLES:
         raise HTTPException(
@@ -312,7 +428,12 @@ async def create_staff(
     db.add(member)
     await db.flush()
     assigned_ids: list[_uuid.UUID] = []
-    if requested_role in RESTRICTED_BRANCH_ROLES and body.assigned_queue_ids is not None:
+    assigned_counters: list[CounterAssignmentItem] = []
+    if requested_role == "counter_staff" and body.assigned_counters is not None:
+        assigned_counters = await _sync_counter_assignments(
+            db, current_admin.org_id, member.id, body.assigned_counters
+        )
+    elif requested_role in RESTRICTED_BRANCH_ROLES and body.assigned_queue_ids is not None:
         assigned_ids = await _sync_staff_queues(
             db, current_admin.org_id, member.id, body.assigned_queue_ids
         )
@@ -326,12 +447,18 @@ async def create_staff(
         user_id=current_admin.id,
         resource_type="user",
         resource_id=str(member.id),
-        details={"email": member.email, "role": requested_role, "assigned_queue_ids": [str(q) for q in assigned_ids]}
+        details={
+            "email": member.email,
+            "role": requested_role,
+            "assigned_queue_ids": [str(q) for q in assigned_ids],
+            "assigned_counters": [{"queue_id": str(c.queue_id), "line_number": c.line_number} for c in assigned_counters],
+        }
     )
 
     logger.info("Admin created staff | admin=%s new_user=%s org=%s", current_admin.id, member.id, current_admin.org_id)
     resp = StaffResponse.model_validate(member)
     resp.assigned_queue_ids = assigned_ids
+    resp.assigned_counters = assigned_counters
     return resp
 
 
@@ -378,7 +505,17 @@ async def update_staff(
     if body.new_password is not None:
         member.password_hash = hash_password(body.new_password)
 
-    if member.role in RESTRICTED_BRANCH_ROLES and body.assigned_queue_ids is not None:
+    assigned_counters: list[CounterAssignmentItem] = []
+    if member.role == "counter_staff":
+        assigned_ids = []
+        if body.assigned_counters is not None:
+            assigned_counters = await _sync_counter_assignments(
+                db, current_admin.org_id, member.id, body.assigned_counters
+            )
+        else:
+            cmap = await _load_counter_assignments_map(db, current_admin.org_id, [member.id])
+            assigned_counters = cmap.get(member.id, [])
+    elif member.role in RESTRICTED_BRANCH_ROLES and body.assigned_queue_ids is not None:
         assigned_ids = await _sync_staff_queues(
             db, current_admin.org_id, member.id, body.assigned_queue_ids
         )
@@ -398,12 +535,18 @@ async def update_staff(
         user_id=current_admin.id,
         resource_type="user",
         resource_id=str(member.id),
-        details={"email": member.email, "is_active": member.is_active, "assigned_queue_ids": [str(q) for q in assigned_ids]}
+        details={
+            "email": member.email,
+            "is_active": member.is_active,
+            "assigned_queue_ids": [str(q) for q in assigned_ids],
+            "assigned_counters": [{"queue_id": str(c.queue_id), "line_number": c.line_number} for c in assigned_counters],
+        }
     )
 
     logger.info("Admin updated staff | admin=%s staff=%s org=%s", current_admin.id, member.id, current_admin.org_id)
     resp = StaffResponse.model_validate(member)
     resp.assigned_queue_ids = assigned_ids
+    resp.assigned_counters = assigned_counters
     return resp
 
 

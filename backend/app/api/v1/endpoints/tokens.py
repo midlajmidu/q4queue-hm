@@ -20,7 +20,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_token_for_org, require_branch_admin_or_staff
+from app.core.deps import ensure_staff_can_access_counter_line, get_token_for_org, require_branch_admin_or_staff
 from app.db.deps import get_db
 from app.models.token import Token
 from app.models.user import User
@@ -169,6 +169,8 @@ async def skip_token(
     SECURITY: get_token_for_org dependency validates org ownership before mutation.
     Also sends WhatsApp notification: queue.cancelled (skipped = admin cancelled)
     """
+    if token.status.value == "serving" and token.assigned_line is not None:
+        await ensure_staff_can_access_counter_line(db, current_user, token.queue_id, token.assigned_line)
     try:
         from sqlalchemy import select
         from app.models.queue import Queue
@@ -245,6 +247,8 @@ async def complete_token(
     SECURITY: get_token_for_org dependency validates org ownership before mutation.
     Also sends WhatsApp notification: queue.completed
     """
+    if token.status.value == "serving" and token.assigned_line is not None:
+        await ensure_staff_can_access_counter_line(db, current_user, token.queue_id, token.assigned_line)
     try:
         from sqlalchemy import select
         from app.models.queue import Queue
@@ -321,6 +325,8 @@ async def remove_token(
     SECURITY: get_token_for_org dependency validates org ownership before mutation.
     Also sends WhatsApp notification: queue.removed (staff removed customer)
     """
+    if token.status.value == "serving" and token.assigned_line is not None:
+        await ensure_staff_can_access_counter_line(db, current_user, token.queue_id, token.assigned_line)
     try:
         from sqlalchemy import select
         from app.models.queue import Queue

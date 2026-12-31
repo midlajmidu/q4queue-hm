@@ -102,6 +102,36 @@ export const queueApi = {
         });
     },
 
+    toggleLanePaused(queueId: string, lineNumber: number, isPaused: boolean): Promise<QueueResponse> {
+        return request<QueueResponse>(`/queues/${queueId}/lanes/${lineNumber}/paused?is_paused=${isPaused}`, {
+            method: "PATCH",
+        });
+    },
+
+    getBranchDisplayOverview(branchSlug: string): Promise<{
+        branch_slug: string;
+        branch_name: string;
+        branch_type: string;
+        logo_url?: string | null;
+        total_waiting: number;
+        queues: Array<{
+            queue_id: string;
+            queue_name: string;
+            prefix: string;
+            queue_type: string;
+            service_lines: number;
+            lane_config?: Array<{ line_number: number; label: string; is_paused?: boolean }> | null;
+            is_active: boolean;
+            is_paused: boolean;
+            serving_tokens: Array<{ token_number: number; assigned_line: number | null; served_at: string | null }>;
+            waiting_count: number;
+            waiting_preview: number[];
+        }>;
+        updated_at: string;
+    }> {
+        return request(`/queues/display/overview/${encodeURIComponent(branchSlug)}`);
+    },
+
 
     // ── Token operations ─────────────────────────────────────────,
 };

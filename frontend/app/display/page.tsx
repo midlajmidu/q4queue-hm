@@ -105,12 +105,27 @@ export default function SmartTVPairingPage() {
                             setTimeout(() => {
                                 router.push(`/display/hospital/${data.branch_slug}${qs}`);
                             }, 1500);
-                        } else if (data.queue_id) {
+                        } else if (data.display_type === "general_overall" && data.branch_slug) {
                             isPaired = true;
                             setStatus("paired");
                             ws.close();
                             setTimeout(() => {
-                                router.push(`/display/${data.queue_id}`);
+                                router.push(`/display/general/${data.branch_slug}`);
+                            }, 1500);
+                        } else if (data.display_type === "counter_overall" && data.branch_slug) {
+                            isPaired = true;
+                            setStatus("paired");
+                            ws.close();
+                            setTimeout(() => {
+                                router.push(`/display/counter/${data.branch_slug}`);
+                            }, 1500);
+                        } else if (data.queue_id) {
+                            isPaired = true;
+                            setStatus("paired");
+                            ws.close();
+                            const qs = data.line_number ? `?line=${encodeURIComponent(data.line_number)}` : "";
+                            setTimeout(() => {
+                                router.push(`/display/${data.queue_id}${qs}`);
                             }, 1500); // 1.5s success delay
                         }
                     }

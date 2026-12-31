@@ -11,7 +11,7 @@ import QueueCard from "@/components/QueueCard";
 import { Calendar, Plus, ChevronLeft, ChevronRight, ChevronDown, Check, Clock, CalendarDays, CalendarOff, CheckCircle2, AlertCircle, Utensils, Coffee, Users, Trash2, PlusCircle, X, Building2, Layers, ArrowRightLeft, Search, UserCheck, Tv, QrCode, Tablet, Stethoscope, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { Bookmark } from "lucide-react";
-import type { QueueTemplate, TableConfig } from "@/types/api";
+import type { BranchType, CounterLaneConfig, QueueTemplate, TableConfig } from "@/types/api";
 import { computeAutoLayout } from "@/components/dine/hooks/useFloorLayout";
 import { generateFloorId, getFloorAbbreviation } from "@/components/dine/floorLabels";
 import { useBranchTimezone } from "@/context/BranchTimezoneContext";
@@ -109,22 +109,24 @@ export default function QueuesPage({ params }: PageProps) {
     const datePickerRef = useRef<HTMLInputElement>(null);
 
     // Create queue modal state
-    const [branchType, setBranchType] = useState<"standard" | "dine" | "hospital">(() => {
+    const [branchType, setBranchType] = useState<BranchType>(() => {
         if (typeof window !== "undefined" && orgSlug) {
             try {
                 const cached = sessionStorage.getItem(`org_branch_type_${orgSlug}`);
-                if (cached === "dine" || cached === "standard" || cached === "hospital") return cached;
+                if (cached === "dine" || cached === "standard" || cached === "hospital" || cached === "general" || cached === "counter_system") return cached;
                 const cachedSettings = sessionStorage.getItem(`org_settings_${orgSlug}`);
                 if (cachedSettings) {
                     const parsed = JSON.parse(cachedSettings);
-                    if (parsed.branch_type === "dine" || parsed.branch_type === "standard" || parsed.branch_type === "hospital") return parsed.branch_type;
+                    if (parsed.branch_type === "dine" || parsed.branch_type === "standard" || parsed.branch_type === "hospital" || parsed.branch_type === "general" || parsed.branch_type === "counter_system") return parsed.branch_type;
                 }
             } catch { }
         }
         return "standard";
     });
     const isHospital = ctxIsHospital || branchType === "hospital";
-    const canManageQueues = !isGlobalOrOrgAdmin && !isReadOnly && !(isHospital && isStaff);
+    const isGeneral = branchType === "general";
+    const isCounterSystem = branchType === "counter_system";
+    const canManageQueues = !isGlobalOrOrgAdmin && !isReadOnly && !((isHospital || isCounterSystem) && isStaff);
     // Hospital metadata & grouping state
     const [selectedHospitalFloorId, setSelectedHospitalFloorId] = useState<string>("all");
     const [newDepartmentId, setNewDepartmentId] = useState("");
@@ -142,6 +144,10 @@ export default function QueuesPage({ params }: PageProps) {
     const [newMaxCapacity, setNewMaxCapacity] = useState<number>(15);
     const [newZoneDurationMins, setNewZoneDurationMins] = useState<number>(30);
     const [newServiceLines, setNewServiceLines] = useState<number>(2);
+    const [newLaneConfig, setNewLaneConfig] = useState<CounterLaneConfig[]>([
+        { line_number: 1, label: "Counter 1", is_paused: false },
+        { line_number: 2, label: "Counter 2", is_paused: false },
+    ]);
     const [newTables, setNewTables] = useState<TableConfig[]>(() => generateDefaultTables(10));
     const [newOpenTime, setNewOpenTime] = useState("");
     const [newCloseTime, setNewCloseTime] = useState("");
@@ -501,21 +507,42 @@ export default function QueuesPage({ params }: PageProps) {
                 setNewDoctorEmail("");
                 setNewSessionTokenCap("");
                 setSendDoctorEmailOnCreate(false);
+            } else if (isGeneral) {
+                setNewName("");
+                setNewPrefix(getAvailablePrefix("A", queues));
+                setNewAppointmentEnabled(false);
+                setNewQueueType("normal");
+                setNewServiceLines(0);
+            } else if (isCounterSystem) {
+                setNewName("");
+                setNewPrefix(getAvailablePrefix("C", queues));
+                setNewAppointmentEnabled(false);
+                setNewQueueType("service_lines");
+                setNewServiceLines(3);
+                setNewLaneConfig([
+                    { line_number: 1, label: "Counter 1", is_paused: false },
+                    { line_number: 2, label: "Counter 2", is_paused: false },
+                    { line_number: 3, label: "Counter 3", is_paused: false },
+                ]);
             } else {
                 setNewName("");
                 setNewPrefix(getAvailablePrefix("A", queues));
                 setNewAppointmentEnabled(false);
+                setNewQueueType("normal");
+                setNewServiceLines(2);
             }
             setNewStartingSequence(1);
-            setNewQueueType("normal");
-            setNewServiceLines(2);
+            if (!isCounterSystem) {
+                setNewQueueType("normal");
+                if (!isGeneral) setNewServiceLines(2);
+            }
             setNewOpenTime("");
             setNewCloseTime("");
             setCreateError(null);
             setSelectedTemplateId("");
             setTimeout(() => nameRef.current?.focus(), 100);
         }
-    }, [showCreate, branchType, isHospital]);
+    }, [showCreate, branchType, isHospital, isGeneral, isCounterSystem]);
 
     useEffect(() => {
         function onKey(e: KeyboardEvent) {
@@ -624,6 +651,43 @@ export default function QueuesPage({ params }: PageProps) {
                         toast.warning(mailErr instanceof ApiError ? mailErr.detail : "Queue created, but email notification failed.");
                     }
                 }
+            } else if (isGeneral) {
+                await api.createQueue({
+                    name: newName.trim(),
+                    prefix: newPrefix.trim() || "A",
+                    starting_sequence: newStartingSequence || 1,
+                    queue_type: "normal",
+                    service_lines: 0,
+                    max_capacity: 0,
+                    open_time: newOpenTime || undefined,
+                    close_time: newCloseTime || undefined,
+                    appointment_enabled: hasAppointmentFeature ? newAppointmentEnabled : false,
+                    industry_template: "general",
+                });
+            } else if (isCounterSystem) {
+                const count = Math.max(1, Math.min(50, newServiceLines || 1));
+                const lanePayload: CounterLaneConfig[] = Array.from({ length: count }, (_, idx) => {
+                    const ln = idx + 1;
+                    const existing = newLaneConfig.find((l) => l.line_number === ln);
+                    return {
+                        line_number: ln,
+                        label: existing?.label?.trim() || `Counter ${ln}`,
+                        is_paused: false,
+                    };
+                });
+                await api.createQueue({
+                    name: newName.trim(),
+                    prefix: newPrefix.trim() || "C",
+                    starting_sequence: newStartingSequence || 1,
+                    queue_type: "service_lines",
+                    service_lines: count,
+                    max_capacity: 0,
+                    lane_config: lanePayload,
+                    open_time: newOpenTime || undefined,
+                    close_time: newCloseTime || undefined,
+                    appointment_enabled: hasAppointmentFeature ? newAppointmentEnabled : false,
+                    industry_template: "counter_system",
+                });
             } else {
                 await api.createQueue({
                     name: newName.trim(),
@@ -1624,6 +1688,79 @@ export default function QueuesPage({ params }: PageProps) {
                                                     </span>
                                                 </label>
                                             )}
+                                        </div>
+                                    ) : isGeneral ? (
+                                        <div className="p-3.5 rounded-2xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/80 dark:border-sky-800/40 flex items-start gap-2.5">
+                                            <Layers className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                                            <div className="text-xs text-sky-900 dark:text-sky-200">
+                                                <span className="font-bold">Normal Queue Mode</span> — single waiting line with QR check-in, TV display, and optional appointments.
+                                            </div>
+                                        </div>
+                                    ) : isCounterSystem ? (
+                                        <div className="space-y-3.5 pt-1">
+                                            <div className="p-3.5 rounded-2xl bg-cyan-50/70 dark:bg-cyan-950/30 border border-cyan-200/80 dark:border-cyan-800/40 flex items-start gap-2.5">
+                                                <Building2 className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0 mt-0.5" />
+                                                <div className="text-xs text-cyan-900 dark:text-cyan-200">
+                                                    <span className="font-bold">Multi-Counter Queue</span> — one centralized waiting list feeding multiple counters. Assign Counter Staff to each counter under Staff management.
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Number of Counters / Lanes</label>
+                                                <input
+                                                    type="number"
+                                                    min={1}
+                                                    max={50}
+                                                    value={newServiceLines}
+                                                    onChange={(e) => {
+                                                        const count = Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 1));
+                                                        setNewServiceLines(count);
+                                                        setNewLaneConfig((prev) =>
+                                                            Array.from({ length: count }, (_, idx) => {
+                                                                const ln = idx + 1;
+                                                                const found = prev.find((p) => p.line_number === ln);
+                                                                return found || { line_number: ln, label: `Counter ${ln}`, is_paused: false };
+                                                            })
+                                                        );
+                                                    }}
+                                                    className="w-full rounded-xl border border-slate-200 dark:border-white/10 shadow-xs bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-900 dark:text-white focus:border-cyan-500 focus:ring-4 focus:ring-cyan-500/20 focus:outline-none"
+                                                    required
+                                                    disabled={createLoading}
+                                                />
+                                            </div>
+                                            <div className="space-y-2 rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-slate-800/40 p-3">
+                                                <div className="flex items-center justify-between">
+                                                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Counter Labels</span>
+                                                    <span className="text-[11px] text-slate-500">{newServiceLines} {newServiceLines === 1 ? "counter" : "counters"}</span>
+                                                </div>
+                                                <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                                                    {Array.from({ length: Math.max(1, newServiceLines) }, (_, idx) => {
+                                                        const ln = idx + 1;
+                                                        const item = newLaneConfig.find((l) => l.line_number === ln) || { line_number: ln, label: `Counter ${ln}`, is_paused: false };
+                                                        return (
+                                                            <div key={ln} className="flex items-center gap-2">
+                                                                <span className="w-16 text-[11px] font-bold text-slate-500 dark:text-slate-400 shrink-0">Lane {ln}</span>
+                                                                <input
+                                                                    type="text"
+                                                                    value={item.label}
+                                                                    maxLength={60}
+                                                                    onChange={(e) => {
+                                                                        const val = e.target.value;
+                                                                        setNewLaneConfig((prev) => {
+                                                                            const copy = [...prev];
+                                                                            const pos = copy.findIndex((p) => p.line_number === ln);
+                                                                            if (pos >= 0) copy[pos] = { ...copy[pos], label: val };
+                                                                            else copy.push({ line_number: ln, label: val, is_paused: false });
+                                                                            return copy;
+                                                                        });
+                                                                    }}
+                                                                    placeholder={`Counter ${ln}`}
+                                                                    className="flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-900 dark:text-white focus:border-cyan-500 focus:outline-none"
+                                                                />
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
                                         </div>
                                     ) : (
                                         <>

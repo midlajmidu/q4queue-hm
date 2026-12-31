@@ -1,6 +1,7 @@
 "use client";
 
 import React, { use, useState, useEffect, useCallback, useRef } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQueueSocket } from "@/hooks/useQueueSocket";
 import { NowServingHero } from "@/components/display/NowServingHero";
 import { WaitingCountCard } from "@/components/display/WaitingCountCard";
@@ -26,6 +27,10 @@ interface PageProps {
 export default function DisplayQueuePage({ params }: PageProps) {
     const rawQueueId = use(params).queueId;
     const queueId = rawQueueId.length >= 36 ? rawQueueId.slice(-36) : rawQueueId;
+    const searchParams = useSearchParams();
+    const rawLine = searchParams.get("line");
+    const counterLineNum = rawLine ? parseInt(rawLine, 10) : NaN;
+    const isSingleCounterMode = Number.isInteger(counterLineNum) && counterLineNum >= 1;
     const [verifiedWsToken, setVerifiedWsToken] = useState<string | undefined>(undefined);
     const [accessDeniedMsg, setAccessDeniedMsg] = useState<string | null>(null);
     const [queueFloorLayout, setQueueFloorLayout] = useState<RestaurantLayout | null>(null);
@@ -199,6 +204,55 @@ export default function DisplayQueuePage({ params }: PageProps) {
                     <h1 className={`text-xl font-bold ${isDark ? "text-white" : "text-[#111827]"}`}>Display Screen Locked</h1>
                     <p className={`text-sm ${isDark ? "text-slate-400" : "text-[#6b7280]"}`}>{accessDeniedMsg}</p>
                 </div>
+            </div>
+        );
+    }
+
+    if (isSingleCounterMode && state) {
+        const laneConfig = (state as { lane_config?: Array<{ line_number: number; label: string; is_paused?: boolean }> | null }).lane_config;
+        const laneMeta = laneConfig?.find((l) => l.line_number === counterLineNum);
+        const counterLabel = laneMeta?.label?.trim() || `Counter ${counterLineNum}`;
+        const counterPaused = Boolean(laneMeta?.is_paused || state.is_paused);
+        const laneToken = allServingTokens.find((t: any) => t.assigned_line === counterLineNum || t.shared_lines?.includes(counterLineNum));
+
+        return (
+            <div className="min-h-screen bg-[#f4f8ff] text-slate-900 flex flex-col">
+                <header className="px-6 sm:px-10 py-5 bg-white border-b border-blue-100 flex items-center justify-between gap-4 shadow-xs">
+                    <div className="flex items-center gap-4 min-w-0">
+                        <Logo size="md" className="shrink-0" />
+                        <div className="h-7 w-px bg-slate-200 hidden sm:block" />
+                        <div className="min-w-0">
+                            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 truncate">{counterLabel}</h1>
+                            <p className="text-xs font-semibold text-blue-600 uppercase tracking-wider truncate">{state.queue_name}</p>
+                        </div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                        <span className={`px-3 py-1 rounded-full text-xs font-bold ${counterPaused ? "bg-amber-100 text-amber-800" : isConnected && state.is_active ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-500"}`}>
+                            {counterPaused ? "On Break" : state.is_active ? "Live" : "Closed"}
+                        </span>
+                        <span className="font-mono text-sm font-semibold text-slate-600">{timeString}</span>
+                    </div>
+                </header>
+                <main className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+                    <div className="w-full max-w-2xl rounded-[2rem] bg-white border border-blue-100 shadow-lg p-12 sm:p-16 space-y-6">
+                        <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-sm font-bold uppercase tracking-widest">
+                            {counterPaused ? `${counterLabel} · On Break` : "Now Serving"}
+                        </div>
+                        <div className="text-[8rem] sm:text-[10rem] font-black leading-none tracking-tight text-slate-900 tabular-nums">
+                            {laneToken && state.is_active ? `${state.prefix || ""}${laneToken.token_number}` : "—"}
+                        </div>
+                        <p className="text-base font-semibold text-slate-500">
+                            {laneToken && state.is_active
+                                ? `Please proceed to ${counterLabel}`
+                                : counterPaused
+                                ? "This counter is temporarily on break"
+                                : "Ready for the next token"}
+                        </p>
+                        <div className="pt-4 border-t border-slate-100 text-sm font-bold text-slate-500">
+                            Centralized Waiting: <span className="text-blue-600">{state.waiting_count ?? 0}</span>
+                        </div>
+                    </div>
+                </main>
             </div>
         );
     }
@@ -606,7 +660,7 @@ function MobileNowServing({ serving, prefix, assignedLine, customerName, service
     tableConfig?: TableConfig[];
     floorLayout?: RestaurantLayout | null;
     servingPax?: number | null;
-    branchType?: "standard" | "dine" | "hospital";
+    branchType?: "standard" | "dine" | "hospital" | "general" | "counter_system";
     recentTokens?: any[];
 }) {
     const isDineMode = Boolean((tableConfig && tableConfig.length > 0) || branchType === "dine");

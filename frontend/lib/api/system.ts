@@ -29,7 +29,8 @@ export const systemApi = {
     connectPairingCode(data: {
         pair_code: string;
         queue_id?: string;
-        display_type?: "queue" | "hospital_overall" | "hospital_department" | "hospital_floor";
+        line_number?: number;
+        display_type?: "queue" | "hospital_overall" | "hospital_department" | "hospital_floor" | "general_overall" | "counter_overall";
         branch_slug?: string;
         department_id?: string;
         floor_id?: string;

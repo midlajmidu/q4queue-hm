@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { api, ApiError } from "@/lib/api";
-import type { StaffMember, StaffCreate, StaffUpdate, QueueResponse } from "@/types/api";
+import type { CounterAssignment, StaffMember, StaffCreate, StaffUpdate, QueueResponse } from "@/types/api";
 import { useBranchTimezone } from "@/context/BranchTimezoneContext";
 import { useBranch } from "@/context/BranchContext";
 import { fmtDate } from "@/lib/tzformat";
@@ -122,12 +122,15 @@ function StatusBadge({ active }: { active: boolean; presence?: PresenceState }) 
 function RoleBadge({ role, isHospital = false }: { role: string; isHospital?: boolean }) {
   const isAdmin = role === "admin" || role === "branch_admin";
   const isHead = isHeadStaff(role);
+  const isCounter = role === "counter_staff";
   return (
     <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
       isAdmin
         ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-900/40"
         : isHead
         ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900/40"
+        : isCounter
+        ? "bg-cyan-50 dark:bg-cyan-950/60 text-cyan-700 dark:text-cyan-300 border-cyan-200 dark:border-cyan-900/40"
         : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700"
     }`}>
       {getRoleBadgeLabel(role, isHospital)}
@@ -170,28 +173,36 @@ function StatCard({ label, value, color }: { label: string; value: number | stri
 
 // ─── Staff Modal ──────────────────────────────────────────────────────────────
 
-function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospitalQueues = [], departments = [], callerRole }: {
+function StaffModal({ mode, member, onClose, onSaved, isHospital = false, isCounterSystem = false, hospitalQueues = [], departments = [], callerRole }: {
   mode: "create" | "edit";
   member?: StaffMember;
   onClose: () => void;
   onSaved: (m: StaffMember) => void;
   isHospital?: boolean;
+  isCounterSystem?: boolean;
   hospitalQueues?: QueueResponse[];
   departments?: Array<{ id: string; name: string }>;
   callerRole?: string | null;
 }) {
   const isEdit = mode === "edit";
-  const allowHeadStaffChoice = canManageHeadStaff(callerRole);
+  const allowHeadStaffChoice = isHospital && canManageHeadStaff(callerRole);
   const tier2Role: "hospital_staff" | "head_staff" = isHospital ? "hospital_staff" : "head_staff";
-  const tier3Role: "doctor" | "staff" = isHospital ? "doctor" : "staff";
+  const tier3Role: "doctor" | "staff" | "counter_staff" = isHospital ? "doctor" : isCounterSystem ? "counter_staff" : "staff";
   const [firstName, setFirstName] = useState(member?.first_name ?? "");
   const [lastName, setLastName] = useState(member?.last_name ?? "");
   const [email, setEmail] = useState(member?.email ?? "");
-  const [selectedRole, setSelectedRole] = useState<"staff" | "head_staff" | "doctor" | "hospital_staff">(
-    member ? (isHeadStaff(member.role) ? tier2Role : tier3Role) : tier3Role
+  const [selectedRole, setSelectedRole] = useState<"staff" | "head_staff" | "doctor" | "hospital_staff" | "counter_staff">(
+    member ? (isCounterSystem ? "counter_staff" : isHeadStaff(member.role) ? tier2Role : tier3Role) : tier3Role
   );
   const [isActive, setIsActive] = useState(member?.is_active ?? true);
   const [assignedQueueIds, setAssignedQueueIds] = useState<string[]>(member?.assigned_queue_ids ?? []);
+  const [assignedCounters, setAssignedCounters] = useState<CounterAssignment[]>(member?.assigned_counters ?? []);
+  const [counterPickQueueId, setCounterPickQueueId] = useState<string>(
+    member?.assigned_counters?.[0]?.queue_id ?? hospitalQueues[0]?.id ?? ""
+  );
+  const [counterPickLine, setCounterPickLine] = useState<number>(
+    member?.assigned_counters?.[0]?.line_number ?? 1
+  );
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -236,9 +247,10 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
         if (isActive !== member.is_active) update.is_active = isActive;
         if (newPassword) update.new_password = newPassword;
         if (isHospital && isRestrictedStaff(selectedRole)) update.assigned_queue_ids = assignedQueueIds;
+        if (isCounterSystem) update.assigned_counters = assignedCounters;
         result = await api.updateStaff(member.id, update);
       } else {
-        const effectiveRole: "staff" | "head_staff" | "doctor" | "hospital_staff" = allowHeadStaffChoice ? selectedRole : tier3Role;
+        const effectiveRole: "staff" | "head_staff" | "doctor" | "hospital_staff" | "counter_staff" = allowHeadStaffChoice ? selectedRole : tier3Role;
         result = await api.createStaff({
           email,
           first_name: firstName,
@@ -246,6 +258,7 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
           password,
           role: effectiveRole,
           ...(isHospital && isRestrictedStaff(effectiveRole) ? { assigned_queue_ids: assignedQueueIds } : {}),
+          ...(isCounterSystem ? { assigned_counters: assignedCounters } : {}),
         });
       }
       onSaved(result);
@@ -270,15 +283,25 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
               {isEdit
                 ? isHospital
                   ? `Edit ${isHeadStaff(member?.role) ? "staff" : "doctor"}`
+                  : isCounterSystem
+                  ? "Edit counter staff"
                   : "Edit staff member"
                 : isHospital
                 ? allowHeadStaffChoice
                   ? "Add team member"
                   : "Add doctor"
+                : isCounterSystem
+                ? "Add counter staff"
                 : "Add staff member"}
             </h2>
             <p className="text-[13px] text-slate-400 dark:text-slate-400 mt-0.5">
-              {isEdit ? `Editing ${member?.email}` : isHospital ? "Create a new Staff or Doctor account" : "Create a new team account"}
+              {isEdit
+                ? `Editing ${member?.email}`
+                : isHospital
+                ? "Create a new Staff or Doctor account"
+                : isCounterSystem
+                ? "Create a Counter Staff account and assign a counter"
+                : "Create a new team account"}
             </p>
           </div>
           <button onClick={onClose} className="w-8 h-8 rounded-lg border border-slate-200 dark:border-white/10 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
@@ -451,6 +474,99 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
             </div>
           )}
 
+          {/* Counter System Assigned Counter(s) — Cascading Queue -> Counter */}
+          {isCounterSystem && (
+            <div className="pt-1 space-y-2.5">
+              <label className={labelCls}>Assigned Counter (Queue → Counter)</label>
+              {hospitalQueues.length === 0 ? (
+                <p className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-white/10 rounded-xl px-3 py-2.5">
+                  No queues created yet. Create a counter queue first, then assign Counter Staff here.
+                </p>
+              ) : (
+                <div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200 dark:border-white/10 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={counterPickQueueId}
+                      onChange={(e) => {
+                        setCounterPickQueueId(e.target.value);
+                        setCounterPickLine(1);
+                      }}
+                      disabled={isSaving}
+                      className="h-9 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 px-2.5 text-xs font-medium text-slate-900 dark:text-white"
+                    >
+                      <option value="">Select queue…</option>
+                      {hospitalQueues.map((q) => (
+                        <option key={q.id} value={q.id}>{q.name}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={counterPickLine}
+                      onChange={(e) => setCounterPickLine(parseInt(e.target.value, 10) || 1)}
+                      disabled={isSaving || !counterPickQueueId}
+                      className="h-9 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 px-2.5 text-xs font-medium text-slate-900 dark:text-white"
+                    >
+                      {(() => {
+                        const q = hospitalQueues.find((x) => x.id === counterPickQueueId);
+                        const cnt = Math.max(1, q?.service_lines || 1);
+                        return Array.from({ length: cnt }, (_, idx) => {
+                          const ln = idx + 1;
+                          const label = q?.lane_config?.find((l) => l.line_number === ln)?.label || `Counter ${ln}`;
+                          return <option key={ln} value={ln}>{label}</option>;
+                        });
+                      })()}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isSaving || !counterPickQueueId}
+                    onClick={() => {
+                      if (!counterPickQueueId) return;
+                      setAssignedCounters((prev) =>
+                        prev.some((c) => c.queue_id === counterPickQueueId && c.line_number === counterPickLine)
+                          ? prev
+                          : [...prev, { queue_id: counterPickQueueId, line_number: counterPickLine }]
+                      );
+                    }}
+                    className="w-full h-8 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    + Assign Counter
+                  </button>
+                  {assignedCounters.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {assignedCounters.map((c) => {
+                        const q = hospitalQueues.find((x) => x.id === c.queue_id);
+                        const lLabel = q?.lane_config?.find((l) => l.line_number === c.line_number)?.label || `Counter ${c.line_number}`;
+                        return (
+                          <span
+                            key={`${c.queue_id}:${c.line_number}`}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-cyan-50 dark:bg-cyan-950/50 text-cyan-800 dark:text-cyan-200 border border-cyan-200 dark:border-cyan-800/60"
+                          >
+                            {q?.name || "Queue"} · {lLabel}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAssignedCounters((prev) =>
+                                  prev.filter((x) => !(x.queue_id === c.queue_id && x.line_number === c.line_number))
+                                )
+                              }
+                              className="text-cyan-600 hover:text-rose-600 cursor-pointer leading-none"
+                              aria-label="Remove counter assignment"
+                            >
+                              ×
+                            </button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+              <p className="text-[11px] text-slate-500">
+                Counter Staff land directly inside their assigned counter and can only call, skip, complete, or pause that counter.
+              </p>
+            </div>
+          )}
+
           {/* Actions */}
           <div className="flex gap-2.5 pt-2">
             <button type="button" onClick={onClose} disabled={isSaving} className="flex-1 h-10 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 text-[13.5px] font-semibold transition-colors">Cancel</button>
@@ -463,6 +579,8 @@ function StaffModal({ mode, member, onClose, onSaved, isHospital = false, hospit
                 ? isHeadStaff(allowHeadStaffChoice ? selectedRole : tier3Role)
                   ? "Create staff"
                   : "Create doctor"
+                : isCounterSystem
+                ? "Create counter staff"
                 : "Create staff"}
             </button>
           </div>
@@ -702,12 +820,12 @@ export default function StaffPage() {
   }, [deleteMember, toast]);
 
   const tz = useBranchTimezone();
-  const { isHospital, departments } = useBranch();
+  const { isHospital, isCounterSystem, departments } = useBranch();
   const [hospitalQueues, setHospitalQueues] = useState<QueueResponse[]>([]);
   useEffect(() => {
-    if (!isHospital) return;
+    if (!isHospital && !isCounterSystem) return;
     api.listQueues().then((list) => setHospitalQueues(list.filter((q) => !q.is_deleted))).catch(() => setHospitalQueues([]));
-  }, [isHospital]);
+  }, [isHospital, isCounterSystem]);
   const queueLabelMap = new Map(hospitalQueues.map((q) => [q.id, q.doctor_name || q.name]));
   const fmt = (iso: string) => fmtDate(iso, tz);
 
@@ -765,8 +883,8 @@ export default function StaffPage() {
       <style>{FONT_IMPORT}</style>
 
       <Toast toasts={toasts} onDismiss={dismissToast} />
-      {showCreate && <StaffModal mode="create" onClose={() => setShowCreate(false)} onSaved={handleSaved} isHospital={isHospital} hospitalQueues={hospitalQueues} departments={departments} callerRole={user?.role} />}
-      {editMember && <StaffModal mode="edit" member={editMember} onClose={() => setEditMember(null)} onSaved={handleSaved} isHospital={isHospital} hospitalQueues={hospitalQueues} departments={departments} callerRole={user?.role} />}
+      {showCreate && <StaffModal mode="create" onClose={() => setShowCreate(false)} onSaved={handleSaved} isHospital={isHospital} isCounterSystem={isCounterSystem} hospitalQueues={hospitalQueues} departments={departments} callerRole={user?.role} />}
+      {editMember && <StaffModal mode="edit" member={editMember} onClose={() => setEditMember(null)} onSaved={handleSaved} isHospital={isHospital} isCounterSystem={isCounterSystem} hospitalQueues={hospitalQueues} departments={departments} callerRole={user?.role} />}
       {deactivateMember && <ConfirmDeactivateModal member={deactivateMember} onClose={() => setDeactivateMember(null)} onConfirm={handleDeactivate} isLoading={isDeactivating} />}
       {deleteMember && <ConfirmDeleteModal member={deleteMember} onClose={() => setDeleteMember(null)} onConfirm={handleDelete} isLoading={isDeleting} />}
 
@@ -776,10 +894,10 @@ export default function StaffPage() {
         <StandardPageHeader
           breadcrumbs={[
             { label: "Organization", href: dashBase },
-            { label: isHospital ? "Staff & Doctors" : "Staff" }
+            { label: isHospital ? "Staff & Doctors" : isCounterSystem ? "Counter Staff" : "Staff" }
           ]}
-          title={isHospital ? "Staff & Doctors" : "Staff Management"}
-          subtitle={isHospital ? "Add and manage Staff and Doctor accounts for your hospital branch." : "Add and manage team members who can access the dashboard."}
+          title={isHospital ? "Staff & Doctors" : isCounterSystem ? "Counter Staff" : "Staff Management"}
+          subtitle={isHospital ? "Add and manage Staff and Doctor accounts for your hospital branch." : isCounterSystem ? "Create Counter Staff accounts and assign each one to a dedicated counter." : "Add and manage team members who can access the dashboard."}
           action={
             canEdit ? (
               <button
@@ -871,6 +989,7 @@ export default function StaffPage() {
                   <th style={thStyle}>Member</th>
                   <th style={thStyle}>Role</th>
                   {isHospital && <th style={thStyle}>Assigned Doctor Queue(s)</th>}
+                  {isCounterSystem && <th style={thStyle}>Assigned Counter(s)</th>}
                   <th style={thStyle}>Status</th>
                   <th style={thStyle}>Joined</th>
                   {canEdit && <th style={{ ...thStyle, textAlign: "right" }}>Actions</th>}
@@ -882,7 +1001,7 @@ export default function StaffPage() {
                   : members.length === 0
                     ? (
                       <tr>
-                        <td colSpan={(canEdit ? 5 : 4) + (isHospital ? 1 : 0)} style={{ padding: "64px 24px", textAlign: "center" }}>
+                        <td colSpan={(canEdit ? 5 : 4) + (isHospital || isCounterSystem ? 1 : 0)} style={{ padding: "64px 24px", textAlign: "center" }}>
                           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14 }}>
                             <div style={{ width: 52, height: 52, borderRadius: "50%", background: "var(--q-slate-bg)", display: "flex", alignItems: "center", justifyContent: "center" }}>
                               <svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="var(--q-text-muted)" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
@@ -941,6 +1060,26 @@ export default function StaffPage() {
                                     {queueLabelMap.get(qid) || "Assigned"}
                                   </span>
                                 ))}
+                              </div>
+                            ) : (
+                              <span className="text-[11px] font-medium text-amber-600">Unassigned</span>
+                            )}
+                          </td>
+                        )}
+
+                        {isCounterSystem && (
+                          <td style={tdStyle}>
+                            {(m.assigned_counters && m.assigned_counters.length > 0) ? (
+                              <div className="flex flex-wrap gap-1 max-w-[280px]">
+                                {m.assigned_counters.map((c) => {
+                                  const q = hospitalQueues.find((x) => x.id === c.queue_id);
+                                  const lLabel = q?.lane_config?.find((l) => l.line_number === c.line_number)?.label || `Counter ${c.line_number}`;
+                                  return (
+                                    <span key={`${c.queue_id}:${c.line_number}`} className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-50 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-300 border border-cyan-200/80 dark:border-cyan-800/40">
+                                      {q?.name || "Queue"} · {lLabel}
+                                    </span>
+                                  );
+                                })}
                               </div>
                             ) : (
                               <span className="text-[11px] font-medium text-amber-600">Unassigned</span>

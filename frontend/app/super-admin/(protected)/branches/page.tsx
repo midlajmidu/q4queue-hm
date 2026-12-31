@@ -403,6 +403,14 @@ export default function BranchesPage() {
                                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/20 whitespace-nowrap">
                                                         <span>🏥</span> Hospital
                                                     </span>
+                                                ) : o.branch_type === "general" ? (
+                                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-500/15 text-sky-400 border border-sky-500/20 whitespace-nowrap">
+                                                        <span>🏢</span> General
+                                                    </span>
+                                                ) : o.branch_type === "counter_system" ? (
+                                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-cyan-500/15 text-cyan-400 border border-cyan-500/20 whitespace-nowrap">
+                                                        <span>🪟</span> Counter System
+                                                    </span>
                                                 ) : (
                                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-violet-500/15 text-violet-400 border border-violet-500/20 whitespace-nowrap">
                                                         <span>🎮</span> Gaming & Arcade

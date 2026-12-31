@@ -500,6 +500,7 @@ async def build_queue_snapshot(
         "is_current_session": session_is_current,
         "within_operating_hours": within_hours,
         "service_lines": queue.service_lines,
+        "lane_config": getattr(queue, "lane_config", None),
         "queue_type": getattr(queue, "queue_type", "normal") or "normal",
         "max_capacity": getattr(queue, "max_capacity", 0) or 0,
         "zone_duration_mins": getattr(queue, "zone_duration_mins", None),
@@ -640,6 +641,8 @@ async def build_queue_snapshots_dual(
     }
     if isinstance(admin_snapshot.get("table_config"), list):
         public_snapshot["table_config"] = list(admin_snapshot["table_config"])
+    if isinstance(admin_snapshot.get("lane_config"), list):
+        public_snapshot["lane_config"] = [dict(x) if isinstance(x, dict) else x for x in admin_snapshot["lane_config"]]
     if isinstance(admin_snapshot.get("custom_fields"), list):
         public_snapshot["custom_fields"] = list(admin_snapshot["custom_fields"])
     elif isinstance(admin_snapshot.get("custom_fields"), dict):

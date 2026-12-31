@@ -85,7 +85,7 @@ async def create_branch(
         slug=request.slug,
         branch_type=branch_type,
         appointment_feature_enabled=True if branch_type == "hospital" else request.appointment_feature_enabled,
-        dine_3d_view_enabled=False if branch_type == "hospital" else request.dine_3d_view_enabled,
+        dine_3d_view_enabled=False if branch_type in ("hospital", "general", "counter_system") else request.dine_3d_view_enabled,
         address=request.address,
         phone_number=request.phone_number,
         timezone=request.timezone,
@@ -257,7 +257,7 @@ async def update_branch(
                 detail="Appointment System is required and cannot be disabled for Hospital branches.",
             )
         branch.appointment_feature_enabled = request.appointment_feature_enabled
-    if request.dine_3d_view_enabled is not None and branch.branch_type != "hospital":
+    if request.dine_3d_view_enabled is not None and branch.branch_type not in ("hospital", "general", "counter_system"):
         branch.dine_3d_view_enabled = request.dine_3d_view_enabled
 
     await db.commit()

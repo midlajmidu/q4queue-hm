@@ -6,6 +6,7 @@ import type { OrganizationSettingsResponse, User } from "@/types/api";
 import { Lock, CheckCircle, AlertCircle, Eye, EyeOff, Building2, Shield, Zap, Globe, Stethoscope, CalendarDays, Tv } from "lucide-react";
 import { HospitalSetupTab } from "@/components/hospital/HospitalSetupTab";
 import { DisplaySettingsTab } from "@/components/hospital/DisplaySettingsTab";
+import { BranchDisplaySettingsTab } from "@/components/display/BranchDisplaySettingsTab";
 import { AppointmentsSettingsTab } from "@/components/settings/AppointmentsSettingsTab";
 import { isBranchManager, isRestrictedStaff } from "@/lib/roles";
 import { PageWrapper } from "@/components/PageWrapper";
@@ -499,7 +500,7 @@ export default function SettingsPage() {
                             >
                                 <Shield size={18} /> Security
                             </button>
-                            {settings?.branch_type === "hospital" && (
+                            {(settings?.branch_type === "hospital" || settings?.branch_type === "general" || settings?.branch_type === "counter_system") && (
                                 <button
                                     onClick={() => handleTabChange('display')}
                                     className={`tab-btn ${activeTab === 'display' ? 'active' : ''}`}
@@ -539,6 +540,8 @@ export default function SettingsPage() {
                                                     ? "Manage organization details that are publicly visible to your customers across all queues."
                                                     : settings?.branch_type === "hospital"
                                                     ? "Update your personal doctor credentials. These details are private and not visible to the public."
+                                                    : settings?.branch_type === "counter_system"
+                                                    ? "Update your personal counter staff credentials. These details are private and not visible to the public."
                                                     : "Update your personal staff credentials. These details are private and not visible to the public."}
                                             </p>
                                         </div>
@@ -949,6 +952,9 @@ export default function SettingsPage() {
 
                             {activeTab === 'display' && settings?.branch_type === "hospital" && (
                                 <DisplaySettingsTab orgSlug={orgSlug} isDoctor={isHospitalDoctor} />
+                            )}
+                            {activeTab === 'display' && (settings?.branch_type === "general" || settings?.branch_type === "counter_system") && (
+                                <BranchDisplaySettingsTab orgSlug={orgSlug} branchType={settings.branch_type} />
                             )}
 
                             {activeTab === 'appointments' && settings?.appointment_feature_enabled && (isAdmin || isGlobalOrOrgAdmin) && (

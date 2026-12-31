@@ -128,6 +128,11 @@ async def toggle_session_active(
     current_user: User = Depends(require_branch_admin_or_staff()),
 ) -> SessionResponse:
     """Activate or deactivate a specific session."""
+    if current_user.role == "counter_staff":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Counter staff cannot activate or end the entire queue session.",
+        )
     try:
         existing_session = await session_service.get_session_or_404(
             db, session_id=session_id, user=current_user
@@ -171,6 +176,11 @@ async def toggle_session_paused(
     current_user: User = Depends(require_branch_admin_or_staff()),
 ) -> SessionResponse:
     """Pause or resume a specific session."""
+    if current_user.role == "counter_staff":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Counter staff can only pause their own assigned counter.",
+        )
     try:
         existing_session = await session_service.get_session_or_404(
             db, session_id=session_id, user=current_user

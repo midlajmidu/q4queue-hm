@@ -38,7 +38,7 @@ export default function CreateBranchModal({ isOpen, onClose, onCreated }: Create
     const [formData, setFormData] = useState({
         name: "",
         slug: "",
-        branch_type: "standard" as "standard" | "dine" | "hospital",
+        branch_type: "standard" as "standard" | "dine" | "hospital" | "general" | "counter_system",
         address: "",
         phone_number: "",
         assignAdmin: false,
@@ -121,7 +121,9 @@ export default function CreateBranchModal({ isOpen, onClose, onCreated }: Create
                 branch_type: formData.branch_type || "standard",
                 ...(formData.branch_type === "hospital"
                     ? { appointment_feature_enabled: true, dine_3d_view_enabled: false }
-                    : {}),
+                    : formData.branch_type === "general" || formData.branch_type === "counter_system"
+                        ? { dine_3d_view_enabled: false }
+                        : {}),
                 address: formData.address || null,
                 phone_number: formData.phone_number ? `${countryCode}${formData.phone_number}` : null,
                 timezone: "Asia/Kolkata", // Hardcoded default for now
@@ -240,7 +242,7 @@ export default function CreateBranchModal({ isOpen, onClose, onCreated }: Create
 
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-1.5">Branch Operating Mode</label>
-                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                                         <button
                                             type="button"
                                             onClick={() => setFormData(prev => ({ ...prev, branch_type: "standard" }))}
@@ -284,6 +286,36 @@ export default function CreateBranchModal({ isOpen, onClose, onCreated }: Create
                                                 <span>🏥</span> Hospital
                                             </div>
                                             <p className="text-[11px] text-gray-500 mt-0.5">Depts & OPD</p>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => setFormData(prev => ({ ...prev, branch_type: "general" }))}
+                                            className={`p-3 rounded-lg border text-left transition-all ${
+                                                formData.branch_type === "general"
+                                                    ? "bg-sky-50/70 border-sky-500 text-sky-950 ring-1 ring-sky-500"
+                                                    : "bg-white border-gray-200 text-gray-500 hover:border-gray-300"
+                                            }`}
+                                        >
+                                            <div className="text-xs font-semibold text-gray-900 flex items-center gap-1.5">
+                                                <span>🏢</span> General
+                                            </div>
+                                            <p className="text-[11px] text-gray-500 mt-0.5">Normal queues</p>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => setFormData(prev => ({ ...prev, branch_type: "counter_system" }))}
+                                            className={`p-3 rounded-lg border text-left transition-all ${
+                                                formData.branch_type === "counter_system"
+                                                    ? "bg-cyan-50/70 border-cyan-500 text-cyan-950 ring-1 ring-cyan-500"
+                                                    : "bg-white border-gray-200 text-gray-500 hover:border-gray-300"
+                                            }`}
+                                        >
+                                            <div className="text-xs font-semibold text-gray-900 flex items-center gap-1.5">
+                                                <span>🪟</span> Counter System
+                                            </div>
+                                            <p className="text-[11px] text-gray-500 mt-0.5">Counters & waitlist</p>
                                         </button>
                                     </div>
                                     {formData.branch_type === "hospital" && (

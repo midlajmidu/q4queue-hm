@@ -16,10 +16,11 @@ import ConfirmModal from "@/components/ConfirmModal";
 import QueueQRCode from "@/components/QueueQRCode";
 import TokenDetailModal from "@/components/TokenDetailModal";
 import type { TokenDetailData } from "@/components/TokenDetailModal";
-import type { RecentToken, WaitingToken, QueueResponse, TokenHistoryItem, ServingToken, TableConfig } from "@/types/api";
+import type { BranchType, RecentToken, WaitingToken, QueueResponse, TokenHistoryItem, ServingToken, TableConfig } from "@/types/api";
 import { Pause, Play, Square, Clock, QrCode, UserPlus, RefreshCw, Menu, MoreVertical, X, Users, List, Phone, PhoneCall, CheckCircle2, MinusCircle, Hourglass, Send, User, Filter, Tv, ArrowRight, ShieldCheck, Settings2, Calendar, Utensils, Printer, Sparkles, Copy, Check } from "lucide-react";
 import { toast as sonnerToast } from "sonner";
 import ServiceLinesGrid from "@/components/ServiceLinesGrid";
+import CounterDeskView from "@/components/CounterDeskView";
 import DineTableGrid from "@/components/dine/DineTableGrid";
 import ZoneArenaGrid from "@/components/zone/ZoneArenaGrid";
 import WebRTCCallModal from "@/components/organization-admin/WebRTCCallModal";
@@ -438,8 +439,10 @@ export default function QueueDetailPage({ params }: PageProps) {
     const isGlobalOrOrgAdmin = user?.role === "super_admin" || user?.role === "organization_admin";
     const canManageQueue = !isGlobalOrOrgAdmin && !isReadOnly;
     const isDoctor = user?.role === "doctor";
+    const isCounterStaff = user?.role === "counter_staff";
     const canConfigureQueue = canManageQueue && !isStaff;
     const canControlSession = canManageQueue && (!isStaff || isDoctor);
+    const [activeCounterLine, setActiveCounterLine] = useState<number>(1);
     const { toast } = useToast();
     const tz = useBranchTimezone();
     const { branchType: ctxBranchType, loading: ctxBranchLoading } = useBranch();
@@ -512,15 +515,15 @@ export default function QueueDetailPage({ params }: PageProps) {
     });
     const [sessionInfo, setSessionInfo] = useState<{ session_date: string; title: string; is_active?: boolean; is_paused?: boolean } | null>(null);
     const [todaySessionId, setTodaySessionId] = useState<string | null>(null);
-    const [branchType, setBranchType] = useState<"standard" | "dine" | "hospital">(() => {
+    const [branchType, setBranchType] = useState<BranchType>(() => {
         if (typeof window !== "undefined" && orgSlug) {
             try {
                 const cached = sessionStorage.getItem(`org_branch_type_${orgSlug}`);
-                if (cached === "dine" || cached === "standard" || cached === "hospital") return cached;
+                if (cached === "dine" || cached === "standard" || cached === "hospital" || cached === "general" || cached === "counter_system") return cached;
                 const cachedSettings = sessionStorage.getItem(`org_settings_${orgSlug}`);
                 if (cachedSettings) {
                     const parsed = JSON.parse(cachedSettings);
-                    if (parsed.branch_type === "dine" || parsed.branch_type === "standard" || parsed.branch_type === "hospital") return parsed.branch_type;
+                    if (parsed.branch_type === "dine" || parsed.branch_type === "standard" || parsed.branch_type === "hospital" || parsed.branch_type === "general" || parsed.branch_type === "counter_system") return parsed.branch_type;
                 }
             } catch { }
         }
@@ -558,6 +561,9 @@ export default function QueueDetailPage({ params }: PageProps) {
     useEffect(() => {
         api.getQueue(queueId).then(q => {
             setInitialQueue(q);
+            if (Array.isArray(q.assigned_counter_lines) && q.assigned_counter_lines.length > 0) {
+                setActiveCounterLine(prev => q.assigned_counter_lines!.includes(prev) ? prev : q.assigned_counter_lines![0]);
+            }
             if (typeof window !== "undefined") {
                 try {
                     sessionStorage.setItem(`queue_cache_${queueId}`, JSON.stringify(q));
@@ -1680,12 +1686,16 @@ export default function QueueDetailPage({ params }: PageProps) {
         if (!token) { toast("Token not found", "error"); return; }
 
         if ((state?.service_lines || 0) > 0) {
+            if (isCounterStaff) {
+                executeInviteWithNumber(num, activeCounterLine);
+                return;
+            }
             setShowInviteLineModal(true);
             return;
         }
 
         executeInviteWithNumber(num, undefined);
-    }, [inviteNumber, state?.service_lines, state?.waiting_tokens, executeInviteWithNumber, toast]);
+    }, [inviteNumber, state?.service_lines, state?.waiting_tokens, executeInviteWithNumber, toast, isCounterStaff, activeCounterLine]);
 
     const handleOpenDineTablePicker = useCallback((token: WaitingToken) => {
         setSelectedToken(null);
@@ -1717,11 +1727,15 @@ export default function QueueDetailPage({ params }: PageProps) {
         }
         setInviteNumber(tokenNum.toString());
         if ((state?.service_lines || 0) > 0) {
+            if (isCounterStaff) {
+                executeInviteWithNumber(tokenNum, activeCounterLine);
+                return;
+            }
             setShowInviteLineModal(true);
         } else {
             executeInviteWithNumber(tokenNum, undefined);
         }
-    }, [isDineMode, effectiveSkippedTokens, effectiveWaitingTokens, handleOpenDineTablePicker, state?.service_lines, executeInviteWithNumber]);
+    }, [isDineMode, effectiveSkippedTokens, effectiveWaitingTokens, handleOpenDineTablePicker, state?.service_lines, executeInviteWithNumber, isCounterStaff, activeCounterLine]);
 
     const handleRemoveByNumber = useCallback((e: React.FormEvent) => {
         e.preventDefault();
@@ -2289,6 +2303,30 @@ export default function QueueDetailPage({ params }: PageProps) {
                                             }
 
                                             if (numLines > 0) {
+                                                const resolvedLaneConfig = (state as { lane_config?: import("@/types/api").CounterLaneConfig[] | null } | null)?.lane_config ?? initialQueue?.lane_config ?? null;
+                                                if (isCounterStaff) {
+                                                    const assigned = initialQueue?.assigned_counter_lines ?? [];
+                                                    const safeLine = assigned.includes(activeCounterLine) ? activeCounterLine : (assigned[0] ?? 1);
+                                                    return (
+                                                        <CounterDeskView
+                                                            queueId={queueId}
+                                                            prefix={state?.prefix ?? initialQueue?.prefix ?? ""}
+                                                            assignedLines={assigned}
+                                                            activeLine={safeLine}
+                                                            onSelectLine={setActiveCounterLine}
+                                                            laneConfig={resolvedLaneConfig}
+                                                            allServingTokens={(state?.all_serving_tokens ?? []) as ServingToken[]}
+                                                            totalIssued={state?.total_issued ?? 0}
+                                                            waitingCount={effectiveWaitingTokens.length > 0 ? effectiveWaitingTokens.length : (state?.waiting_count ?? 0)}
+                                                            doneCount={state?.done_count ?? 0}
+                                                            skippedCount={effectiveSkippedTokens.length > 0 ? effectiveSkippedTokens.length : (state?.skipped_count ?? 0)}
+                                                            isSessionPaused={(state?.is_paused ?? initialQueue?.is_paused) === true}
+                                                            isSessionActive={isActive && isTodaySession}
+                                                            isReadOnly={isReadOnly || isGlobalOrOrgAdmin}
+                                                            onUpdate={refresh}
+                                                        />
+                                                    );
+                                                }
                                                 return (
                                                     <ServiceLinesGrid
                                                         queueId={queueId}
@@ -2300,6 +2338,7 @@ export default function QueueDetailPage({ params }: PageProps) {
                                                         isPaused={(state?.is_paused ?? initialQueue?.is_paused) === true}
                                                         isReadOnly={isReadOnly}
                                                         enableSharedTokens={state?.enable_shared_tokens ?? false}
+                                                        laneConfig={resolvedLaneConfig}
                                                     />
                                                 );
                                             }

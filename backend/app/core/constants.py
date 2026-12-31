@@ -3,16 +3,17 @@ app/core/constants.py
 Shared domain constants across endpoints and services.
 """
 
-BRANCH_TYPES: tuple[str, ...] = ("standard", "dine", "hospital")
+BRANCH_TYPES: tuple[str, ...] = ("standard", "dine", "hospital", "general", "counter_system")
 
 # Branch role constants (DB users.role values).
 # Hospital branches use: admin -> hospital_staff (UI: "Staff") -> doctor (UI: "Doctor").
-# Standard / Dine branches keep: admin -> head_staff (UI: "Head Staff") -> staff (UI: "Staff").
+# Counter System branches use: admin -> counter_staff (UI: "Counter Staff").
+# Standard / Dine / General branches use: admin -> staff (UI: "Staff").
 BRANCH_ADMIN_ROLES: tuple[str, ...] = ("admin", "branch_admin")
 TIER2_MANAGER_ROLES: tuple[str, ...] = ("head_staff", "hospital_staff")
 BRANCH_MANAGER_ROLES: tuple[str, ...] = ("admin", "branch_admin", "head_staff", "hospital_staff")
-RESTRICTED_BRANCH_ROLES: tuple[str, ...] = ("staff", "doctor")
-BRANCH_STAFF_ROLES: tuple[str, ...] = ("staff", "head_staff", "hospital_staff", "doctor")
+RESTRICTED_BRANCH_ROLES: tuple[str, ...] = ("staff", "doctor", "counter_staff")
+BRANCH_STAFF_ROLES: tuple[str, ...] = ("staff", "head_staff", "hospital_staff", "doctor", "counter_staff")
 BRANCH_MEMBER_ROLES: tuple[str, ...] = (
     "admin",
     "branch_admin",
@@ -20,17 +21,20 @@ BRANCH_MEMBER_ROLES: tuple[str, ...] = (
     "hospital_staff",
     "staff",
     "doctor",
+    "counter_staff",
 )
 
 
 def format_role_label(role: str | None, *, is_hospital: bool = False) -> str:
-    """Human-readable role label respecting Hospital terminology."""
+    """Human-readable role label respecting Hospital & Counter System terminology."""
     if role in ("admin", "branch_admin"):
         return "Admin"
     if role == "hospital_staff":
         return "Staff"
     if role == "doctor":
         return "Doctor"
+    if role == "counter_staff":
+        return "Counter Staff"
     if role == "head_staff":
         return "Staff" if is_hospital else "Head Staff"
     if role == "staff":

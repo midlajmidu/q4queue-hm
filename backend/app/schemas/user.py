@@ -64,14 +64,20 @@ class OrganizationResponse(BaseModel):
 
 # ── Staff Management Schemas ───────────────────────────────────────────────────
 
+class CounterAssignmentItem(BaseModel):
+    queue_id: uuid.UUID
+    line_number: int = Field(..., ge=1, le=50)
+
+
 class StaffCreate(BaseModel):
-    """Payload for creating a new branch team member (doctor/hospital_staff on hospital; staff/head_staff otherwise)."""
+    """Payload for creating a new branch team member (doctor/hospital_staff on hospital; counter_staff on counter_system; staff otherwise)."""
     email: EmailStr
     first_name: str
     last_name: str
     password: str = Field(..., min_length=8, description="Minimum 8 characters")
-    role: Literal["staff", "head_staff", "doctor", "hospital_staff"] = "staff"
+    role: Literal["staff", "head_staff", "doctor", "hospital_staff", "counter_staff"] = "staff"
     assigned_queue_ids: Optional[list[uuid.UUID]] = None
+    assigned_counters: Optional[list[CounterAssignmentItem]] = None
 
 
 class StaffUpdate(BaseModel):
@@ -82,6 +88,7 @@ class StaffUpdate(BaseModel):
     is_active: Optional[bool] = None
     new_password: Optional[str] = Field(default=None, min_length=8)
     assigned_queue_ids: Optional[list[uuid.UUID]] = None
+    assigned_counters: Optional[list[CounterAssignmentItem]] = None
 
 
 class StaffResponse(BaseModel):
@@ -99,6 +106,7 @@ class StaffResponse(BaseModel):
     last_active_at: datetime | None = None
     created_at: datetime
     assigned_queue_ids: list[uuid.UUID] = []
+    assigned_counters: list[CounterAssignmentItem] = []
 
     model_config = {"from_attributes": True}
 

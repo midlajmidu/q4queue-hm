@@ -24,7 +24,8 @@ router = APIRouter()
 class ConnectPairingRequest(BaseModel):
     pair_code: str
     queue_id: uuid.UUID | None = None
-    display_type: str = "queue"  # "queue" | "hospital_overall" | "hospital_department" | "hospital_floor"
+    line_number: int | None = None
+    display_type: str = "queue"  # "queue" | "hospital_overall" | "hospital_department" | "hospital_floor" | "general_overall" | "counter_overall"
     branch_slug: str | None = None
     department_id: uuid.UUID | None = None
     floor_id: uuid.UUID | None = None
@@ -66,7 +67,7 @@ async def connect_pairing_code(
     """
     Called by the Dashboard to connect a pairing code to a queue, overall, department, or floor display board.
     """
-    from app.core.deps import ensure_staff_can_access_queue, get_allowed_queue_ids
+    from app.core.deps import ensure_staff_can_access_counter_line, ensure_staff_can_access_queue, get_allowed_queue_ids
     from app.models.organization import Organization
     from app.models.hospital import HospitalDepartment, HospitalFloor
 
@@ -74,11 +75,29 @@ async def connect_pairing_code(
         raise HTTPException(status_code=400, detail="Branch context is required to pair a display.")
 
     display_type = (req.display_type or "queue").strip().lower()
-    if display_type not in ("queue", "hospital_overall", "hospital_department", "hospital_floor"):
+    if display_type not in (
+        "queue",
+        "hospital_overall",
+        "hospital_department",
+        "hospital_floor",
+        "general_overall",
+        "counter_overall",
+    ):
         raise HTTPException(status_code=400, detail="Invalid display_type.")
 
     redirect_payload: Dict[str, Any]
-    if display_type in ("hospital_overall", "hospital_department", "hospital_floor"):
+    if display_type in ("general_overall", "counter_overall"):
+        org = await db.get(Organization, current_user.org_id)
+        expected_bt = "general" if display_type == "general_overall" else "counter_system"
+        if not org or org.branch_type != expected_bt:
+            label = "General" if expected_bt == "general" else "Counter System"
+            raise HTTPException(status_code=400, detail=f"This display pairing requires a {label} branch.")
+        redirect_payload = {
+            "action": "redirect",
+            "display_type": display_type,
+            "branch_slug": org.slug,
+        }
+    elif display_type in ("hospital_overall", "hospital_department", "hospital_floor"):
         org = await db.get(Organization, current_user.org_id)
         if not org or org.branch_type != "hospital":
             raise HTTPException(status_code=400, detail="Hospital display pairing requires a Hospital branch.")
@@ -173,6 +192,12 @@ async def connect_pairing_code(
             "display_type": "queue",
             "queue_id": str(req.queue_id),
         }
+        if req.line_number is not None:
+            max_lines = int(queue.service_lines or 0)
+            if req.line_number < 1 or req.line_number > max_lines:
+                raise HTTPException(status_code=400, detail=f"line_number must be between 1 and {max_lines}.")
+            await ensure_staff_can_access_counter_line(db, current_user, queue.id, req.line_number)
+            redirect_payload["line_number"] = int(req.line_number)
 
     redis = get_redis()
     code = req.pair_code.strip().upper()

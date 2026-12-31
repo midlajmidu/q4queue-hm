@@ -2,11 +2,9 @@
  * Shared role hierarchy helpers for branch-scoped permissions.
  *
  * DB users.role hierarchy:
- * - Hospital branches:        admin / branch_admin -> hospital_staff (UI: "Staff") -> doctor (UI: "Doctor")
- * - Standard / Dine branches: admin / branch_admin -> head_staff (UI: "Head Staff") -> staff (UI: "Staff")
- *
- * Tier-2 managers (hospital_staff / head_staff) have full branch access equal to admin
- * EXCEPT creating, editing, deactivating, deleting, or restoring other Tier-2 manager accounts.
+ * - Hospital branches:               admin / branch_admin -> hospital_staff (UI: "Staff") -> doctor (UI: "Doctor")
+ * - Counter System branches:         admin / branch_admin -> counter_staff (UI: "Counter Staff")
+ * - Standard / Dine / General:       admin / branch_admin -> staff (UI: "Staff")
  */
 
 export type BranchRole =
@@ -16,6 +14,7 @@ export type BranchRole =
     | "hospital_staff"
     | "staff"
     | "doctor"
+    | "counter_staff"
     | "organization_admin"
     | "super_admin";
 
@@ -23,7 +22,7 @@ export function isBranchAdmin(role?: string | null): boolean {
     return role === "admin" || role === "branch_admin";
 }
 
-/** True for Tier-2 managers (hospital_staff on Hospital, head_staff on Standard/Dine). */
+/** True for Tier-2 managers (hospital_staff on Hospital; legacy head_staff). */
 export function isHeadStaff(role?: string | null): boolean {
     return role === "head_staff" || role === "hospital_staff";
 }
@@ -38,7 +37,7 @@ export function isBranchManager(role?: string | null): boolean {
     );
 }
 
-/** True for any branch-scoped member (admin, Tier-2 manager, staff, or doctor). */
+/** True for any branch-scoped member (admin, Tier-2 manager, staff, doctor, or counter_staff). */
 export function isBranchMember(role?: string | null): boolean {
     return (
         role === "admin" ||
@@ -46,7 +45,8 @@ export function isBranchMember(role?: string | null): boolean {
         role === "head_staff" ||
         role === "hospital_staff" ||
         role === "staff" ||
-        role === "doctor"
+        role === "doctor" ||
+        role === "counter_staff"
     );
 }
 
@@ -60,15 +60,16 @@ export function canManageHeadStaff(role?: string | null): boolean {
     );
 }
 
-/** True for restricted Tier-3 users (doctor on Hospital, staff on Standard/Dine). */
+/** True for restricted Tier-3 users (doctor on Hospital, counter_staff on Counter System, staff otherwise). */
 export function isRestrictedStaff(role?: string | null): boolean {
-    return role === "staff" || role === "doctor";
+    return role === "staff" || role === "doctor" || role === "counter_staff";
 }
 
 export function getRoleBadgeLabel(role?: string | null, isHospital = false): string {
     if (role === "admin" || role === "branch_admin") return "Admin";
     if (role === "hospital_staff") return "Staff";
     if (role === "doctor") return "Doctor";
+    if (role === "counter_staff") return "Counter Staff";
     if (role === "head_staff") return isHospital ? "Staff" : "Head Staff";
     if (role === "staff") return isHospital ? "Doctor" : "Staff";
     if (role === "organization_admin") return "Org Admin";

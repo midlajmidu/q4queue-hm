@@ -172,14 +172,14 @@ class OrgUserCreate(BaseModel):
     email: EmailStr
     first_name: str
     last_name: str
-    role: Literal["admin", "staff", "head_staff", "doctor", "hospital_staff"]
+    role: Literal["admin", "staff", "head_staff", "doctor", "hospital_staff", "counter_staff"]
     password: str = Field(..., min_length=8)
 
 class OrgUserUpdate(BaseModel):
     email: Optional[EmailStr] = None
     first_name: Optional[str] = None
     last_name: Optional[str] = None
-    role: Optional[Literal["admin", "staff", "head_staff", "doctor", "hospital_staff"]] = None
+    role: Optional[Literal["admin", "staff", "head_staff", "doctor", "hospital_staff", "counter_staff"]] = None
     is_active: Optional[bool] = None
     new_password: Optional[str] = Field(default=None, min_length=8)
 
@@ -1125,7 +1125,7 @@ async def create_organization(
         branch_type=resolved_branch_type,
         appointment_feature_enabled=resolved_appt_enabled,
         ai_overview_enabled=body.ai_overview_enabled,
-        dine_3d_view_enabled=(False if resolved_branch_type == "hospital" else (body.dine_3d_view_enabled if body.dine_3d_view_enabled is not None else True)),
+        dine_3d_view_enabled=(False if resolved_branch_type in ("hospital", "general", "counter_system") else (body.dine_3d_view_enabled if body.dine_3d_view_enabled is not None else True)),
         max_sessions=body.max_sessions if body.max_sessions is not None else IN_MEMORY_SETTINGS.get("default_session_limit", 10),
         max_queues_per_session=body.max_queues_per_session if body.max_queues_per_session is not None else IN_MEMORY_SETTINGS.get("default_queue_limit", 20),
         max_staff=body.max_staff if body.max_staff is not None else 5,
@@ -1363,7 +1363,7 @@ async def update_organization(
         org.appointment_feature_enabled = body.appointment_feature_enabled
     if body.ai_overview_enabled is not None:
         org.ai_overview_enabled = body.ai_overview_enabled
-    if body.dine_3d_view_enabled is not None and org.branch_type != "hospital":
+    if body.dine_3d_view_enabled is not None and org.branch_type not in ("hospital", "general", "counter_system"):
         org.dine_3d_view_enabled = body.dine_3d_view_enabled
 
     # Handle admin email update
@@ -1590,6 +1590,24 @@ async def create_org_user(
     if email_clash:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered.")
 
+    if org.branch_type == "counter_system":
+        if body.role not in ("admin", "counter_staff"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Role '{body.role}' is not available for Counter System branches. Use 'counter_staff' or 'admin'.",
+            )
+    elif org.branch_type != "hospital":
+        if body.role in ("head_staff", "hospital_staff", "doctor", "counter_staff"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Role '{body.role}' is not available for this branch type.",
+            )
+    elif body.role == "counter_staff":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Role 'counter_staff' is only available for Counter System branches.",
+        )
+
     from app.core.constants import BRANCH_STAFF_ROLES
     if body.role in BRANCH_STAFF_ROLES:
         current_staff_count = await db.scalar(
@@ -1647,6 +1665,25 @@ async def update_org_user(
     if body.last_name is not None:
         user.last_name = body.last_name
     if body.role is not None:
+        org_obj = await db.get(Organization, org_uuid)
+        if org_obj:
+            if org_obj.branch_type == "counter_system":
+                if body.role not in ("admin", "counter_staff"):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Role '{body.role}' is not available for Counter System branches. Use 'counter_staff' or 'admin'.",
+                    )
+            elif org_obj.branch_type != "hospital":
+                if body.role in ("head_staff", "hospital_staff", "doctor", "counter_staff"):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Role '{body.role}' is not available for this branch type.",
+                    )
+            elif body.role == "counter_staff":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Role 'counter_staff' is only available for Counter System branches.",
+                )
         user.role = body.role
     if body.is_active is not None:
         user.is_active = body.is_active

@@ -2,8 +2,8 @@
 
 import React from "react";
 import { api } from "@/lib/api";
-import { ServingToken } from "@/types/api";
-import { CheckCircle, PhoneCall, FastForward, UserPlus, Check, ChevronDown, LayoutGrid, List, Users, Plus } from "lucide-react";
+import { CounterLaneConfig, ServingToken } from "@/types/api";
+import { CheckCircle, PhoneCall, FastForward, UserPlus, Check, ChevronDown, LayoutGrid, List, Users, Plus, Pause } from "lucide-react";
 import { toast } from "sonner";
 import { createPortal } from "react-dom";
 
@@ -17,6 +17,7 @@ interface Props {
     isPaused?: boolean;
     isReadOnly?: boolean;
     enableSharedTokens?: boolean;
+    laneConfig?: CounterLaneConfig[] | null;
 }
 
 export default function ServiceLinesGrid({
@@ -29,6 +30,7 @@ export default function ServiceLinesGrid({
     isPaused = false,
     isReadOnly = false,
     enableSharedTokens = false,
+    laneConfig = null,
 }: Props) {
     const [loadingLine, setLoadingLine] = React.useState<number | null>(null);
     const [expandedLine, setExpandedLine] = React.useState<number | null>(null);
@@ -138,6 +140,9 @@ export default function ServiceLinesGrid({
                     const isOccupied = !!token;
                     const isLoading = loadingLine === lineNum;
                     const isShared = token != null && token.assigned_line !== lineNum;
+                    const laneMeta = laneConfig?.find((l) => l.line_number === lineNum);
+                    const laneLabel = laneMeta?.label?.trim() || `Lane ${lineNum}`;
+                    const lanePaused = Boolean(laneMeta?.is_paused);
 
                     return (
                         <div
@@ -156,18 +161,20 @@ export default function ServiceLinesGrid({
                         >
                             {/* Header: Line Number & Status Pill */}
                             <div className="flex items-center justify-between mb-2 relative z-10">
-                                <div className="flex items-center gap-2">
-                                    <span className={`text-[10px] font-black uppercase tracking-[0.1em] ${isOccupied ? (isShared ? "text-indigo-600 dark:text-indigo-400" : "text-emerald-600 dark:text-emerald-400") : "text-slate-400 dark:text-slate-500"}`}>
-                                        Lane {lineNum}
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <span className={`text-[10px] font-black uppercase tracking-[0.08em] truncate ${isOccupied ? (isShared ? "text-indigo-600 dark:text-indigo-400" : "text-emerald-600 dark:text-emerald-400") : "text-slate-400 dark:text-slate-500"}`}>
+                                        {laneLabel}
                                     </span>
                                 </div>
-                                <span className={`text-[9.5px] font-bold px-2 py-0.5 rounded-md border ${isOccupied
+                                <span className={`text-[9.5px] font-bold px-2 py-0.5 rounded-md border shrink-0 ${lanePaused
+                                    ? "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/50"
+                                    : isOccupied
                                     ? isShared
                                         ? "bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-500/20"
                                         : "bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/20"
                                     : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-transparent"
                                     }`}>
-                                    {isOccupied ? (isShared ? "Shared" : "Serving") : "Available"}
+                                    {lanePaused ? "On Break" : isOccupied ? (isShared ? "Shared" : "Serving") : "Available"}
                                 </span>
                             </div>
 

@@ -28,6 +28,7 @@ from app.models.hospital import (
     StaffQueueAssignment,
     TokenFeedback,
 )
+from app.models.counter import CounterStaffAssignment
 
 __all__ = [
     "ParentOrganization", "Organization", "User", "Queue", "Session", "Token", "Message", "MessageReceipt",
@@ -38,4 +39,5 @@ __all__ = [
     "AuditLog", "CallLog",
     "Appointment", "AppointmentStatus",
     "HospitalDepartment", "HospitalFloor", "StaffQueueAssignment", "TokenFeedback",
+    "CounterStaffAssignment",
 ]

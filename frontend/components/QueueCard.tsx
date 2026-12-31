@@ -7,7 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { isRestrictedStaff } from "@/lib/roles";
 import { api, ApiError } from "@/lib/api";
 import { useDashBase } from "@/hooks/useDashBase";
-import type { QueueResponse } from "@/types/api";
+import type { BranchType, QueueResponse } from "@/types/api";
 import { useBranchTimezone } from "@/context/BranchTimezoneContext";
 import { useBranch } from "@/context/BranchContext";
 import { fmtTime, nowInTz } from "@/lib/tzformat";
@@ -31,7 +31,7 @@ import {
 interface Props {
     queue: QueueResponse;
     onToggled: () => void;
-    branchType?: "standard" | "dine" | "hospital";
+    branchType?: BranchType;
 }
 
 const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBranchType }: Props) {
@@ -227,6 +227,10 @@ const QueueCard = memo(function QueueCard({ queue, onToggled, branchType: propBr
         }
         if (isBranchClinic) {
             return "Consultation Room";
+        }
+        if (effectiveBranchType === "counter_system" || settings?.branch_type === "counter_system") {
+            const count = queue.service_lines || queue.lane_config?.length || 1;
+            return `Counters · ${count} ${count === 1 ? "Counter" : "Counters"}`;
         }
         if (queue.queue_type === "service_lines" || queue.service_lines > 1) {
             return `Service Lanes · ${queue.service_lines || 1} Lanes`;

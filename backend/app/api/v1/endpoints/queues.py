@@ -43,7 +43,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import (
+    ensure_staff_can_access_counter_line,
     ensure_staff_can_access_queue,
+    get_allowed_counter_lines,
     get_allowed_queue_ids,
     get_current_active_user,
     require_branch_admin_or_staff,
@@ -139,6 +141,21 @@ async def list_queues(
             db, org_id=current_user.org_id, allowed_queue_ids=allowed
         )
         responses = [QueueResponse.model_validate(q) for q in queues]
+        if queues and current_user.role == "counter_staff":
+            from app.models.counter import CounterStaffAssignment
+            cs_res = await db.execute(
+                select(CounterStaffAssignment.queue_id, CounterStaffAssignment.line_number)
+                .where(
+                    CounterStaffAssignment.org_id == current_user.org_id,
+                    CounterStaffAssignment.user_id == current_user.id,
+                )
+                .order_by(CounterStaffAssignment.line_number.asc())
+            )
+            cs_map: dict[uuid.UUID, list[int]] = {}
+            for qid, ln in cs_res.all():
+                cs_map.setdefault(qid, []).append(int(ln))
+            for resp in responses:
+                resp.assigned_counter_lines = cs_map.get(resp.id, [])
         if queues:
             from app.models.organization import Organization
             org_bt = await db.scalar(
@@ -343,19 +360,144 @@ async def list_queue_sessions(
 
 
 @router.get(
+    "/display/overview/{branch_slug}",
+    summary="Public Branch Overview Display (General / Counter System)",
+)
+async def get_branch_display_overview(
+    branch_slug: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Public read-only TV snapshot across all active queues in a branch (no customer PII)."""
+    from app.models.organization import Organization
+    from app.models.session import Session as SessionModel
+    from app.models.token import Token as TokM
+
+    org = await db.scalar(
+        select(Organization).where(
+            func.lower(Organization.slug) == branch_slug.strip().lower(),
+            Organization.is_active == True,
+        )
+    )
+    if not org:
+        raise HTTPException(status_code=404, detail="Branch not found")
+
+    q_res = await db.execute(
+        select(Queue)
+        .where(Queue.org_id == org.id, Queue.is_deleted == False)
+        .order_by(Queue.created_at.asc())
+    )
+    queues = list(q_res.scalars().all())
+    session_ids = [q.token_session_id for q in queues if q.token_session_id]
+    sessions_map: dict[uuid.UUID, SessionModel] = {}
+    if session_ids:
+        s_res = await db.execute(select(SessionModel).where(SessionModel.id.in_(session_ids)))
+        for s in s_res.scalars().all():
+            sessions_map[s.id] = s
+
+    serving_by_queue: dict[uuid.UUID, list[dict]] = {}
+    waiting_count_by_queue: dict[uuid.UUID, int] = {}
+    waiting_preview_by_queue: dict[uuid.UUID, list[int]] = {}
+
+    if session_ids:
+        t_serv = await db.execute(
+            select(TokM.queue_id, TokM.session_id, TokM.token_number, TokM.assigned_line, TokM.served_at)
+            .where(
+                TokM.org_id == org.id,
+                TokM.session_id.in_(session_ids),
+                TokM.status == TokenStatus.serving,
+            )
+            .order_by(TokM.assigned_line.asc().nullsfirst(), TokM.token_number.asc())
+        )
+        q_sess_lookup = {q.id: q.token_session_id for q in queues if q.token_session_id}
+        for qid, sid, num, line, served_at in t_serv.all():
+            if q_sess_lookup.get(qid) == sid:
+                serving_by_queue.setdefault(qid, []).append({
+                    "token_number": num,
+                    "assigned_line": line,
+                    "served_at": served_at.isoformat() if served_at else None,
+                })
+
+        t_wait_cnt = await db.execute(
+            select(TokM.queue_id, TokM.session_id, func.count(TokM.id))
+            .where(
+                TokM.org_id == org.id,
+                TokM.session_id.in_(session_ids),
+                TokM.status == TokenStatus.waiting,
+            )
+            .group_by(TokM.queue_id, TokM.session_id)
+        )
+        for qid, sid, cnt in t_wait_cnt.all():
+            if q_sess_lookup.get(qid) == sid:
+                waiting_count_by_queue[qid] = int(cnt)
+
+        t_wait_prev = await db.execute(
+            select(TokM.queue_id, TokM.session_id, TokM.token_number)
+            .where(
+                TokM.org_id == org.id,
+                TokM.session_id.in_(session_ids),
+                TokM.status == TokenStatus.waiting,
+            )
+            .order_by(TokM.token_number.asc())
+            .limit(200)
+        )
+        for qid, sid, num in t_wait_prev.all():
+            if q_sess_lookup.get(qid) == sid:
+                lst = waiting_preview_by_queue.setdefault(qid, [])
+                if len(lst) < 8:
+                    lst.append(num)
+
+    rows = []
+    total_waiting = 0
+    for q in queues:
+        sess = sessions_map.get(q.token_session_id) if q.token_session_id else None
+        is_open = bool(q.is_active and sess and sess.is_active)
+        is_paused = bool(q.is_paused or (sess and sess.is_paused))
+        w_count = waiting_count_by_queue.get(q.id, 0)
+        total_waiting += w_count
+        rows.append({
+            "queue_id": str(q.id),
+            "queue_name": q.name,
+            "prefix": q.prefix,
+            "queue_type": q.queue_type or "normal",
+            "service_lines": int(q.service_lines or 0),
+            "lane_config": q.lane_config,
+            "is_active": is_open,
+            "is_paused": is_paused,
+            "serving_tokens": serving_by_queue.get(q.id, []) if is_open else [],
+            "waiting_count": w_count,
+            "waiting_preview": waiting_preview_by_queue.get(q.id, []),
+        })
+
+    return {
+        "branch_slug": org.slug,
+        "branch_name": org.name,
+        "branch_type": getattr(org, "branch_type", "standard") or "standard",
+        "logo_url": getattr(org, "logo_url", None),
+        "total_waiting": total_waiting,
+        "queues": rows,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.get(
     "/{queue_id}",
     response_model=QueueResponse,
     summary="Get Queue",
 )
 async def get_queue(
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
     queue: Queue = Depends(get_queue_for_org),
 ) -> QueueResponse:
     """
     Get a specific queue (tenant-scoped) with operating hours evaluation.
     SECURITY: queue ownership is verified by get_queue_for_org dependency.
     """
-    return QueueResponse.model_validate(queue)
+    resp = QueueResponse.model_validate(queue)
+    if current_user.role == "counter_staff":
+        lines = await get_allowed_counter_lines(db, current_user, queue.id)
+        resp.assigned_counter_lines = sorted(lines) if lines else []
+    return resp
 
 
 @router.get(
@@ -459,12 +601,18 @@ async def toggle_queue_paused(
     is_paused: bool,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_branch_admin_or_staff()),
     queue: Queue = Depends(get_admin_or_staff_queue_for_org),
 ) -> QueueResponse:
     """
     Pause or resume a queue.
-    SECURITY: queue ownership verified by dependency.
+    SECURITY: queue ownership verified by dependency. Counter staff pause only their own lane.
     """
+    if current_user.role == "counter_staff":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Counter staff can only pause their own assigned counter.",
+        )
     try:
         updated = await queue_service.set_queue_paused(
             db, queue_id=queue.id, org_id=queue.org_id, is_paused=is_paused
@@ -478,6 +626,50 @@ async def toggle_queue_paused(
     except ValueError as exc:
         _raise_404(exc)
     return QueueResponse.model_validate(updated)
+
+
+@router.patch(
+    "/{queue_id}/lanes/{line_number}/paused",
+    response_model=QueueResponse,
+    summary="Toggle Counter / Lane Paused State",
+)
+async def toggle_lane_paused(
+    line_number: int,
+    is_paused: bool,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_branch_admin_or_staff()),
+    queue: Queue = Depends(get_admin_or_staff_queue_for_org),
+) -> QueueResponse:
+    """Pause or resume a single counter inside a Counter System / multi-lane queue."""
+    await ensure_staff_can_access_counter_line(db, current_user, queue.id, line_number)
+    max_lines = int(queue.service_lines or 0)
+    if line_number < 1 or line_number > max_lines:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Counter lane {line_number} is out of range (1..{max_lines}).",
+        )
+    updated_lanes = queue_service._normalize_lane_config(
+        max_lines,
+        [{"line_number": line_number, "is_paused": bool(is_paused)}],
+        existing_lane_config=queue.lane_config,
+    )
+    updated = await queue_service.update_queue(
+        db,
+        queue_id=queue.id,
+        org_id=queue.org_id,
+        lane_config=updated_lanes,
+    )
+    background_tasks.add_task(
+        token_service.notify_queue_update,
+        queue_id=queue.id,
+        org_id=queue.org_id,
+    )
+    resp = QueueResponse.model_validate(updated)
+    if current_user.role == "counter_staff":
+        lines = await get_allowed_counter_lines(db, current_user, queue.id)
+        resp.assigned_counter_lines = sorted(lines) if lines else []
+    return resp
 
 
 @router.patch(
@@ -694,6 +886,7 @@ async def get_queue_public_status(
         "has_session": queue.token_session_id is not None,
         "within_operating_hours": True,
         "branch_type": branch_type_val or "standard",
+        "lane_config": getattr(queue, "lane_config", None),
         "token_limit_reached": is_limit_reached or cap_reached,
         "tokens_used": used_tokens,
         "tokens_limit": token_limit,
@@ -1048,6 +1241,12 @@ async def serve_specific_token(
     Admin invites a specific token number.
     SECURITY: get_queue_for_org verifies org ownership before locking.
     """
+    if current_user.role == "counter_staff":
+        allowed_lines = await get_allowed_counter_lines(db, current_user, queue.id)
+        if line_number is None and allowed_lines and len(allowed_lines) == 1:
+            line_number = next(iter(allowed_lines))
+        await ensure_staff_can_access_counter_line(db, current_user, queue.id, line_number)
+
     try:
         # Pre-check: determine if this is a recall (token was previously skipped)
         from sqlalchemy import select as sa_select
@@ -1174,6 +1373,20 @@ async def call_next(
     Admin endpoint — move to the next waiting token.
     Pass line_number for multi-lane queues to call next on a specific service line.
     """
+    if current_user.role == "counter_staff":
+        allowed_lines = await get_allowed_counter_lines(db, current_user, queue.id)
+        if line_number is None and allowed_lines and len(allowed_lines) == 1:
+            line_number = next(iter(allowed_lines))
+        await ensure_staff_can_access_counter_line(db, current_user, queue.id, line_number)
+    if line_number is not None and isinstance(queue.lane_config, list):
+        for lc in queue.lane_config:
+            if isinstance(lc, dict) and int(lc.get("line_number", 0)) == line_number and lc.get("is_paused"):
+                label = lc.get("label") or f"Counter {line_number}"
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"{label} is currently on break. Resume this counter before calling the next token.",
+                )
+
     try:
         result = await token_service.call_next(
             db,
@@ -1250,6 +1463,7 @@ async def clear_line(
     Mark the token on a specific service line as done without calling the next customer.
     Used in multi-lane mode when a lane finishes and staff wants to manually clear it.
     """
+    await ensure_staff_can_access_counter_line(db, current_user, queue.id, line_number)
     try:
         cleared_tokens = await token_service.clear_line(
             db,
@@ -1297,6 +1511,7 @@ async def share_token(
     current_user: User = Depends(require_branch_admin_or_staff()),
     queue: Queue = Depends(get_queue_for_org),
 ) -> TokenResponse:
+    await ensure_staff_can_access_counter_line(db, current_user, queue.id, line_number)
     try:
         token = await token_service.share_token(
             db,
@@ -1329,6 +1544,7 @@ async def remove_shared_token(
     current_user: User = Depends(require_branch_admin_or_staff()),
     queue: Queue = Depends(get_queue_for_org),
 ) -> None:
+    await ensure_staff_can_access_counter_line(db, current_user, queue.id, line_number)
     try:
         await token_service.remove_shared_token(
             db,

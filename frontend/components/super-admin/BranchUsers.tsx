@@ -3,11 +3,12 @@ import { api, ApiError } from "@/lib/api";
 import type { User } from "@/types/api";
 import { getRoleBadgeLabel, isHeadStaff } from "@/lib/roles";
 
-type BranchUserRole = "admin" | "staff" | "head_staff" | "doctor" | "hospital_staff";
+type BranchUserRole = "admin" | "staff" | "head_staff" | "doctor" | "hospital_staff" | "counter_staff";
 
 export function BranchUsers({ orgId, branchType }: { orgId: string; branchType?: string | null }) {
     const isHospital = branchType === "hospital";
-    const defaultMemberRole: BranchUserRole = isHospital ? "doctor" : "staff";
+    const isCounterSystem = branchType === "counter_system";
+    const defaultMemberRole: BranchUserRole = isHospital ? "doctor" : isCounterSystem ? "counter_staff" : "staff";
 
     const [users, setUsers] = useState<User[]>([]);
     const [loading, setLoading] = useState(true);
@@ -31,9 +32,13 @@ export function BranchUsers({ orgId, branchType }: { orgId: string; branchType?:
               { value: "hospital_staff", label: "Staff" },
               { value: "doctor", label: "Doctor" },
           ]
+        : isCounterSystem
+        ? [
+              { value: "admin", label: "Admin" },
+              { value: "counter_staff", label: "Counter Staff" },
+          ]
         : [
               { value: "admin", label: "Admin" },
-              { value: "head_staff", label: "Head Staff" },
               { value: "staff", label: "Staff" },
           ];
 
@@ -121,7 +126,7 @@ export function BranchUsers({ orgId, branchType }: { orgId: string; branchType?:
         setEmail(u.email);
         setFirstName(u.first_name || "");
         setLastName(u.last_name || "");
-        const allowed: BranchUserRole[] = ["admin", "staff", "head_staff", "doctor", "hospital_staff"];
+        const allowed: BranchUserRole[] = ["admin", "staff", "head_staff", "doctor", "hospital_staff", "counter_staff"];
         setRole(allowed.includes(u.role as BranchUserRole) ? (u.role as BranchUserRole) : defaultMemberRole);
         setIsActive(u.is_active);
         setPassword("");
@@ -136,7 +141,7 @@ export function BranchUsers({ orgId, branchType }: { orgId: string; branchType?:
             <div className="flex items-center justify-between mb-6">
                 <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-2">
                     <svg className="w-4 h-4 text-violet-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" /></svg>
-                    {isHospital ? "Branch Admins, Staff & Doctors" : "Branch Admins & Staff"}
+                    {isHospital ? "Branch Admins, Staff & Doctors" : isCounterSystem ? "Branch Admins & Counter Staff" : "Branch Admins & Staff"}
                 </h2>
                 <button onClick={openCreate} className="px-3 py-1.5 bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold rounded-lg shadow-md transition-colors">
                     + Add User

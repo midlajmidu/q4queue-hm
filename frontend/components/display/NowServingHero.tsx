@@ -23,7 +23,7 @@ interface NowServingHeroProps {
     queueType?: string;
     maxCapacity?: number;
     zoneDurationMins?: number | null;
-    branchType?: "standard" | "dine" | "hospital";
+    branchType?: "standard" | "dine" | "hospital" | "general" | "counter_system";
     recentTokens?: any[];
 }
 

@@ -433,30 +433,75 @@ async def get_allowed_queue_ids(
     db: AsyncSession,
     user: User,
 ) -> set[uuid.UUID] | None:
-    """Return allowed queue UUIDs for hospital staff, or None for unrestricted branch access.
+    """Return allowed queue UUIDs for restricted branch roles, or None for unrestricted access.
 
-    - admin / organization_admin / super_admin: always None (all queues in scope).
-    - staff in non-hospital branches (standard / dine): None (existing behavior unchanged).
-    - staff in hospital branches: exact set of assigned queue UUIDs (empty set = no access).
+    - admin / branch_admin / organization_admin / super_admin: always None (all queues in scope).
+    - staff in non-hospital branches (standard / dine / general): None (existing behavior unchanged).
+    - doctor / staff in hospital branches: exact set from StaffQueueAssignment.
+    - counter_staff in counter_system branches: exact set of queue_ids from CounterStaffAssignment.
     """
-    if user.role not in ("doctor", "staff") or not user.org_id:
+    if user.role not in ("doctor", "staff", "counter_staff") or not user.org_id:
         return None
     from app.models.organization import Organization
-    from app.models.hospital import StaffQueueAssignment
 
     branch_type = await db.scalar(
         select(Organization.branch_type).where(Organization.id == user.org_id)
     )
-    if branch_type != "hospital":
-        return None
+    if branch_type == "hospital" and user.role in ("doctor", "staff"):
+        from app.models.hospital import StaffQueueAssignment
+        res = await db.execute(
+            select(StaffQueueAssignment.queue_id).where(
+                StaffQueueAssignment.org_id == user.org_id,
+                StaffQueueAssignment.user_id == user.id,
+            )
+        )
+        return set(res.scalars().all())
+    if branch_type == "counter_system" and user.role == "counter_staff":
+        from app.models.counter import CounterStaffAssignment
+        res = await db.execute(
+            select(CounterStaffAssignment.queue_id).where(
+                CounterStaffAssignment.org_id == user.org_id,
+                CounterStaffAssignment.user_id == user.id,
+            )
+        )
+        return set(res.scalars().all())
+    return None
 
+
+async def get_allowed_counter_lines(
+    db: AsyncSession,
+    user: User,
+    queue_id: uuid.UUID,
+) -> set[int] | None:
+    """Return allowed lane numbers for counter_staff on queue_id, or None for unrestricted callers."""
+    if user.role != "counter_staff" or not user.org_id:
+        return None
+    from app.models.counter import CounterStaffAssignment
     res = await db.execute(
-        select(StaffQueueAssignment.queue_id).where(
-            StaffQueueAssignment.org_id == user.org_id,
-            StaffQueueAssignment.user_id == user.id,
+        select(CounterStaffAssignment.line_number).where(
+            CounterStaffAssignment.org_id == user.org_id,
+            CounterStaffAssignment.user_id == user.id,
+            CounterStaffAssignment.queue_id == queue_id,
         )
     )
     return set(res.scalars().all())
+
+
+async def ensure_staff_can_access_counter_line(
+    db: AsyncSession,
+    user: User,
+    queue_id: uuid.UUID,
+    line_number: int | None,
+) -> None:
+    """Raise 403 if a counter_staff member tries to operate on an unassigned counter."""
+    allowed_lines = await get_allowed_counter_lines(db, user, queue_id)
+    if allowed_lines is None:
+        return
+    if line_number is None or line_number not in allowed_lines:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not assigned to this counter.",
+        )
 
 
 async def ensure_staff_can_access_queue(

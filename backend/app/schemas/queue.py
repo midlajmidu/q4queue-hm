@@ -228,6 +228,7 @@ class QueueCreate(BaseModel):
     doctor_photo_url: Optional[str] = Field(None, max_length=500)
     session_token_cap: Optional[int] = Field(None, ge=1, le=5000)
     doctor_status: Optional[str] = Field(None, max_length=24)
+    lane_config: Optional[list[dict]] = None
 
     @field_validator("approval_mode", mode="before")
     @classmethod
@@ -281,6 +282,7 @@ class QueueUpdate(BaseModel):
     doctor_photo_url: Optional[str] = Field(None, max_length=500)
     session_token_cap: Optional[int] = Field(None, ge=1, le=5000)
     doctor_status: Optional[str] = Field(None, max_length=24)
+    lane_config: Optional[list[dict]] = None
 
     @field_validator("approval_mode", mode="before")
     @classmethod
@@ -346,6 +348,8 @@ class QueueResponse(BaseModel):
     session_token_cap: Optional[int] = None
     doctor_status: Optional[str] = "available"
     last_notified_at: Optional[datetime] = None
+    lane_config: Optional[list[dict]] = None
+    assigned_counter_lines: Optional[list[int]] = None
     cap_used: Optional[int] = None
     booked_appointments_today: Optional[int] = None
     avg_rating: Optional[float] = None
