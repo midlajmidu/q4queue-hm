@@ -307,20 +307,28 @@ export function TopBar({ onOpenMobileMenu }: { onOpenMobileMenu?: () => void }) 
     // Simple breadcrumb logic based on pathname segments
     const segments = pathname.split("/").filter(Boolean);
     const dashIndex = segments.indexOf("dashboard");
+    const dashBase = dashIndex !== -1 ? `/${segments.slice(0, dashIndex + 1).join("/")}` : "";
     let breadcrumbSegments: string[] = [];
     if (dashIndex !== -1) {
         breadcrumbSegments = segments.slice(dashIndex + 1);
     } else {
         breadcrumbSegments = segments.length > 2 ? segments.slice(2) : segments.slice(1);
     }
-    
+
     const formatSegment = (seg: string) => {
         if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg)) {
             return "Details";
         }
         return seg;
     };
-    
+
+    const firstSegment = breadcrumbSegments[0];
+    const hasChild = breadcrumbSegments.length > 1;
+    const secondSegment = breadcrumbSegments[1];
+    const hasThird = breadcrumbSegments.length > 2;
+    const firstHref = dashBase && firstSegment ? `${dashBase}/${firstSegment}` : "";
+    const secondHref = dashBase && firstSegment && secondSegment ? `${dashBase}/${firstSegment}/${secondSegment}` : "";
+
     return (
         <header className="sticky top-0 z-20 w-full h-16 bg-white dark:bg-[#0b1121] border-b border-gray-200 dark:border-white/5 flex items-center justify-between px-4 sm:px-6 lg:px-8">
             {/* Left: Hamburger (Mobile) + Breadcrumbs (Desktop) */}
@@ -332,17 +340,44 @@ export function TopBar({ onOpenMobileMenu }: { onOpenMobileMenu?: () => void }) 
                 >
                     <Icons.Menu size={20} />
                 </button>
-                <div className="hidden sm:flex items-center gap-2 text-sm font-medium text-gray-500 dark:text-gray-400">
-                    <span className="text-gray-900 dark:text-white capitalize">
-                        {breadcrumbSegments[0] || "Overview"}
-                    </span>
-                    {breadcrumbSegments.length > 1 && (
+                <nav
+                    aria-label="Breadcrumb"
+                    className="hidden sm:flex items-center gap-2 text-sm font-medium text-gray-500 dark:text-gray-400"
+                >
+                    {!firstSegment ? (
+                        <span aria-current="page" className="text-gray-900 dark:text-white capitalize">
+                            Overview
+                        </span>
+                    ) : hasChild && firstHref ? (
+                        <Link
+                            href={firstHref}
+                            className="capitalize text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white transition-colors focus-visible:outline-none focus-visible:underline rounded"
+                        >
+                            {firstSegment}
+                        </Link>
+                    ) : (
+                        <span aria-current="page" className="text-gray-900 dark:text-white capitalize">
+                            {firstSegment}
+                        </span>
+                    )}
+                    {hasChild && secondSegment && (
                         <>
-                            <Icons.ChevronRight size={14} className="text-gray-400 dark:text-gray-600" />
-                            <span className="capitalize">{formatSegment(breadcrumbSegments[1])}</span>
+                            <Icons.ChevronRight size={14} className="text-gray-400 dark:text-gray-600" aria-hidden="true" />
+                            {hasThird && secondHref ? (
+                                <Link
+                                    href={secondHref}
+                                    className="capitalize text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white transition-colors focus-visible:outline-none focus-visible:underline rounded"
+                                >
+                                    {formatSegment(secondSegment)}
+                                </Link>
+                            ) : (
+                                <span aria-current="page" className="capitalize text-gray-900 dark:text-white">
+                                    {formatSegment(secondSegment)}
+                                </span>
+                            )}
                         </>
                     )}
-                </div>
+                </nav>
             </div>
 
             {/* Right: Clock, Theme, Notifs */}

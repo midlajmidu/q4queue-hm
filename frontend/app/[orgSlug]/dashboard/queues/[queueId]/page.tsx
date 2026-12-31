@@ -614,18 +614,52 @@ export default function QueueSessionListPage({ params }: PageProps) {
         const isBusy = sessionActionLoading[session.id] !== undefined;
 
         return (
-            <div className="relative" data-session-menu={session.id}>
+            <div className="relative" data-session-menu={session.id}
+                onBlur={onFeaturedSurface ? (event) => {
+                    if (isOpen && !event.currentTarget.contains(event.relatedTarget)) setOpenMenuId(null);
+                } : undefined}
+                onKeyDown={onFeaturedSurface ? (event) => {
+                    const menu = event.currentTarget;
+                    if (event.key === "Escape" && isOpen) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        menu.querySelector<HTMLButtonElement>("button")?.focus();
+                        setOpenMenuId(null);
+                        return;
+                    }
+                    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+                    if (!isOpen && (event.key === "Home" || event.key === "End")) return;
+                    event.preventDefault();
+                    const key = event.key;
+                    if (!isOpen) setOpenMenuId(session.id);
+                    const focusItem = () => {
+                        const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+                        const index = items.indexOf(document.activeElement as HTMLButtonElement);
+                        if (key === "Home") items[0]?.focus();
+                        else if (key === "End") items.at(-1)?.focus();
+                        else if (key === "ArrowDown") items[(index + 1) % items.length]?.focus();
+                        else items[index <= 0 ? items.length - 1 : index - 1]?.focus();
+                    };
+                    if (isOpen) focusItem();
+                    else requestAnimationFrame(focusItem);
+                } : undefined}>
                 <button
                     type="button"
                     aria-label="More session actions"
                     aria-expanded={isOpen}
                     aria-haspopup="menu"
                     disabled={isBusy}
-                    onClick={() => setOpenMenuId(prev => (prev === session.id ? null : session.id))}
-                    className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 ${isOpen
+                    onClick={(event) => {
+                        const menu = event.currentTarget.parentElement;
+                        setOpenMenuId(isOpen ? null : session.id);
+                        if (onFeaturedSurface && !isOpen) requestAnimationFrame(() => menu?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus());
+                    }}
+                    className={`inline-flex items-center justify-center rounded-lg border transition-colors cursor-pointer disabled:opacity-40 ${onFeaturedSurface
+                        ? "size-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500"
+                        : "size-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"} ${isOpen
                         ? "border-slate-300 bg-white text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
                         : onFeaturedSurface
-                            ? "border-transparent text-slate-400 hover:border-slate-200/80 hover:bg-white/85 hover:text-slate-700 dark:hover:border-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                            ? "border-transparent text-slate-600 hover:bg-indigo-100/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-indigo-400/15 dark:hover:text-white"
                             : "border-transparent text-slate-400 hover:border-slate-200 hover:bg-slate-100 hover:text-slate-700 dark:hover:border-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                         }`}
                 >
@@ -641,6 +675,7 @@ export default function QueueSessionListPage({ params }: PageProps) {
                         <button
                             type="button"
                             role="menuitem"
+                            tabIndex={onFeaturedSurface ? -1 : undefined}
                             onClick={() => handleStartEdit(session)}
                             className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] font-medium text-slate-700 transition-colors hover:bg-slate-100 cursor-pointer dark:text-slate-200 dark:hover:bg-slate-800"
                         >
@@ -654,6 +689,7 @@ export default function QueueSessionListPage({ params }: PageProps) {
                             <button
                                 type="button"
                                 role="menuitem"
+                                tabIndex={onFeaturedSurface ? -1 : undefined}
                                 onClick={() => handleToggleSessionActive(session)}
                                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] font-medium text-rose-600 transition-colors hover:bg-rose-50 cursor-pointer dark:text-rose-400 dark:hover:bg-rose-950/50"
                             >
@@ -664,6 +700,7 @@ export default function QueueSessionListPage({ params }: PageProps) {
                             <button
                                 type="button"
                                 role="menuitem"
+                                tabIndex={onFeaturedSurface ? -1 : undefined}
                                 onClick={() => handleToggleSessionActive(session)}
                                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] font-medium text-emerald-700 transition-colors hover:bg-emerald-50 cursor-pointer dark:text-emerald-400 dark:hover:bg-emerald-950/50"
                             >
@@ -693,7 +730,7 @@ export default function QueueSessionListPage({ params }: PageProps) {
                 className={
                     featured
                         ? "h-9 w-56 min-w-0 max-w-full rounded-lg border border-indigo-500 bg-white px-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:bg-slate-950 dark:text-white"
-                        : "h-8 w-44 rounded-md border border-indigo-500 bg-white px-2.5 text-[13px] font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:bg-slate-950 dark:text-white"
+                        : "h-8 w-44 min-w-0 max-w-full rounded-md border border-indigo-500 bg-white px-2.5 text-[13px] font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:bg-slate-950 dark:text-white"
                 }
             />
             <button
@@ -728,258 +765,181 @@ export default function QueueSessionListPage({ params }: PageProps) {
     const renderFeaturedActiveSession = (session: SessionResponse) => {
         const isPaused = session.is_paused === true;
         const isBusy = sessionActionLoading[session.id] !== undefined;
-        const hasCustomTitle = Boolean(session.title && session.title !== session.session_date);
+        const isToday = isSameDay(session.session_date, tz);
+        const title = session.title?.trim();
+        const defaultTitle = queue?.name
+            ? `${queue.name.trim()} - ${session.session_date}`
+            : undefined;
+        const hasCustomTitle = Boolean(title && title !== session.session_date && title !== defaultTitle);
+        const dateLabel = formatFullSessionDate(session.session_date);
+        const sessionDate = new Date(`${session.session_date}T12:00:00`);
+        const monthAndYear = sessionDate.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+        const weekday = formatWeekday(session.session_date, "long");
         const sessionHref = `${dashBase}/queues/${queueId}/sessions/${session.id}`;
-        const todayFlag = isSameDay(session.session_date, tz);
-        const waveUid = session.id.replace(/[^a-zA-Z0-9_-]/g, "");
+        const statusLabel = isPaused ? "Paused" : isToday ? "Live today" : "Active session";
+        const statusStyle = isPaused
+            ? "border-amber-200/30 bg-amber-200/10 text-amber-100"
+            : isToday
+                ? "border-emerald-200/30 bg-emerald-200/10 text-emerald-100"
+                : "border-indigo-200/30 bg-indigo-200/10 text-indigo-50";
+        const isEditing = editingSessionId === session.id;
+        const headingId = `active-session-${session.id}`;
 
         return (
             <article
                 key={session.id}
-                className="relative flex flex-col justify-between rounded-[12px] border border-slate-200/90 bg-white p-5 sm:px-6 sm:py-5 text-slate-950 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_8px_24px_-10px_rgba(81,59,250,0.07)] dark:border-slate-800 dark:bg-slate-900 dark:text-white dark:shadow-none"
+                aria-labelledby={isEditing ? undefined : headingId}
+                className="@container/session min-w-0 rounded-2xl border border-border bg-card text-card-foreground shadow-[0_6px_24px_-14px_rgba(30,27,75,0.25)] dark:shadow-none"
             >
-                {/* Minimal low-opacity atmospheric mesh & folded-light silk gradient (static) */}
-                <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 select-none overflow-hidden rounded-[12px]"
-                >
-                    {/* Subtle top-right specular hairline accent */}
-                    <div className="absolute inset-x-0 top-0 h-px bg-[linear-gradient(90deg,transparent_0%,transparent_38%,rgba(99,102,241,0.18)_72%,rgba(59,130,246,0.2)_92%,transparent_100%)] dark:opacity-70" />
-
-                    {/* Ultra-light CSS ambient mesh wash (~4-7% opacity, anchored right, pure white left) */}
-                    <div className="absolute inset-0 bg-[radial-gradient(ellipse_56%_95%_at_96%_100%,rgba(81,59,250,0.075),transparent_70%),radial-gradient(ellipse_48%_85%_at_86%_0%,rgba(59,130,246,0.055),transparent_68%),linear-gradient(112deg,rgba(255,255,255,0)_0%,rgba(255,255,255,0)_50%,rgba(238,242,255,0.55)_82%,rgba(224,231,255,0.45)_100%)] dark:bg-[radial-gradient(ellipse_56%_95%_at_96%_100%,rgba(99,102,241,0.14),transparent_70%),radial-gradient(ellipse_48%_85%_at_86%_0%,rgba(56,189,248,0.08),transparent_68%)]" />
-
-                    {/* Minimalist folded-silk contour curves on the right third */}
-                    <svg
-                        viewBox="0 0 1200 240"
-                        preserveAspectRatio="xMaxYMid slice"
-                        className="relative h-full w-full dark:opacity-90"
-                    >
-                        <defs>
-                            <linearGradient id={`q4q-fold-a-${waveUid}`} x1="48%" y1="10%" x2="100%" y2="95%">
-                                <stop offset="0%" stopColor="#6366F1" stopOpacity="0" />
-                                <stop offset="55%" stopColor="#6366F1" stopOpacity="0.028" />
-                                <stop offset="100%" stopColor="#513BFA" stopOpacity="0.06" />
-                            </linearGradient>
-                            <linearGradient id={`q4q-fold-b-${waveUid}`} x1="60%" y1="30%" x2="100%" y2="100%">
-                                <stop offset="0%" stopColor="#3B82F6" stopOpacity="0" />
-                                <stop offset="50%" stopColor="#3B82F6" stopOpacity="0.025" />
-                                <stop offset="100%" stopColor="#6366F1" stopOpacity="0.055" />
-                            </linearGradient>
-                            <linearGradient id={`q4q-edge-a-${waveUid}`} x1="46%" y1="85%" x2="100%" y2="12%">
-                                <stop offset="0%" stopColor="#6366F1" stopOpacity="0" />
-                                <stop offset="55%" stopColor="#6366F1" stopOpacity="0.055" />
-                                <stop offset="100%" stopColor="#3B82F6" stopOpacity="0.11" />
-                            </linearGradient>
-                            <linearGradient id={`q4q-edge-b-${waveUid}`} x1="58%" y1="95%" x2="100%" y2="45%">
-                                <stop offset="0%" stopColor="#513BFA" stopOpacity="0" />
-                                <stop offset="100%" stopColor="#513BFA" stopOpacity="0.08" />
-                            </linearGradient>
-                        </defs>
-
-                        <path
-                            d="M 540 240 C 695 228, 805 132, 965 104 C 1068 86, 1144 42, 1200 4 L 1200 240 Z"
-                            fill={`url(#q4q-fold-a-${waveUid})`}
-                        />
-                        <path
-                            d="M 690 240 C 820 226, 916 174, 1052 156 C 1126 146, 1168 122, 1200 98 L 1200 240 Z"
-                            fill={`url(#q4q-fold-b-${waveUid})`}
-                        />
-
-                        <path
-                            d="M 540 240 C 695 228, 805 132, 965 104 C 1068 86, 1144 42, 1200 4"
-                            fill="none"
-                            stroke={`url(#q4q-edge-a-${waveUid})`}
-                            strokeWidth="1"
-                        />
-                        <path
-                            d="M 690 240 C 820 226, 916 174, 1052 156 C 1126 146, 1168 122, 1200 98"
-                            fill="none"
-                            stroke={`url(#q4q-edge-b-${waveUid})`}
-                            strokeWidth="1"
-                        />
-                    </svg>
-                </div>
-
-                {/* Top: Minimal Status Pill & Secondary Overflow Menu */}
-                <div className="relative z-10 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                        <span
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${isPaused
-                                ? "border-amber-500/25 bg-amber-500/[0.07] text-amber-700 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-300"
-                                : "border-emerald-500/20 bg-emerald-500/[0.06] text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-400"
-                                }`}
-                        >
-                            <span
-                                aria-hidden="true"
-                                className={`h-1.5 w-1.5 rounded-full ${isPaused ? "bg-amber-500 dark:bg-amber-400" : "bg-emerald-500 dark:bg-emerald-400"
-                                    }`}
-                            />
-                            {isPaused ? "Paused" : "Live"}
-                        </span>
-                        {todayFlag && (
-                            <span className="text-xs font-medium text-slate-400 dark:text-slate-500">
-                                · Today
+                <div className="grid h-full @min-[40rem]/session:grid-cols-[minmax(14rem,36%)_minmax(0,1fr)]">
+                    <div className="relative flex min-w-0 flex-col justify-center gap-2 rounded-t-2xl bg-indigo-950 bg-linear-to-br from-[color-mix(in_oklab,var(--color-indigo-950)_60%,var(--color-indigo-800))] via-[color-mix(in_oklab,var(--color-indigo-950)_44%,var(--color-indigo-800))] to-indigo-800 px-5 py-3 text-white @min-[40rem]/session:gap-3 @min-[40rem]/session:rounded-l-2xl @min-[40rem]/session:rounded-tr-none @min-[40rem]/session:px-6 @min-[40rem]/session:py-4 dark:from-indigo-950 dark:via-indigo-950 dark:to-indigo-900">
+                        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]">
+                            <span className="absolute -right-4 bottom-[-3.75rem] h-44 w-28 -rotate-[24deg] rounded-2xl border border-indigo-200/20" />
+                            <span className="absolute -right-8 bottom-[-2.875rem] h-44 w-28 -rotate-[24deg] rounded-2xl border border-indigo-200/15" />
+                            <span className="absolute -right-8 bottom-12 w-28 -rotate-[24deg] border-t border-dashed border-indigo-200/25" />
+                        </div>
+                        <div className="relative flex">
+                            <span role="status" className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs leading-5 font-semibold ${statusStyle}`}>
+                                {isPaused ? <Pause aria-hidden="true" className="size-3" /> : (
+                                    <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
+                                )}
+                                {statusLabel}
                             </span>
-                        )}
-                    </div>
-
-                    {renderOverflowMenu(session, true)}
-                </div>
-
-                {/* Middle: Asymmetrical Date & Prominent Tabular Metrics */}
-                <div
-                    className={`relative z-10 my-5 flex flex-col gap-5 ${isMultiActive ? "sm:flex-row sm:items-end sm:justify-between" : "md:flex-row md:items-end md:justify-between"
-                        }`}
-                >
-                    <div className="min-w-0 flex-1 space-y-1">
-                        {editingSessionId === session.id ? (
-                            renderInlineEditor(session, true)
-                        ) : (
-                            <>
-                                <h3
-                                    className={`font-semibold tracking-[-0.02em] text-slate-950 leading-tight dark:text-white ${isMultiActive ? "text-[22px]" : "text-[24px] sm:text-[27px]"
-                                        }`}
-                                >
-                                    {formatFullSessionDate(session.session_date)}
+                        </div>
+                        {isEditing ? (
+                            <div className="relative min-w-0">{renderInlineEditor(session, true)}</div>
+                        ) : hasCustomTitle ? (
+                            <div className="relative min-w-0">
+                                <h3 id={headingId} className="text-xl leading-tight font-semibold tracking-tight [overflow-wrap:anywhere] @min-[40rem]/session:text-2xl">
+                                    {title}
                                 </h3>
-                                {hasCustomTitle && (
-                                    <p className="truncate text-sm text-slate-500 dark:text-slate-400">
-                                        {session.title}
-                                    </p>
-                                )}
-                            </>
+                                <time dateTime={session.session_date} className="mt-1.5 block text-[13px] text-indigo-100">{dateLabel}</time>
+                            </div>
+                        ) : (
+                            <h3 id={headingId} className="relative min-w-0">
+                                <time dateTime={session.session_date}>
+                                    <span className="sr-only">{dateLabel}</span>
+                                    <span aria-hidden="true" className="flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1.5">
+                                        <span className="text-[46px] leading-none font-semibold tracking-tight tabular-nums @min-[40rem]/session:text-[54px]">
+                                            {session.session_date.slice(8, 10)}
+                                        </span>
+                                        <span className="flex min-w-0 flex-col gap-0.5 border-l border-indigo-200/30 pl-3.5">
+                                            <span className="text-base leading-tight font-semibold [overflow-wrap:anywhere]">{monthAndYear}</span>
+                                            <span className="text-xs leading-5 font-medium text-indigo-200">{weekday}</span>
+                                        </span>
+                                    </span>
+                                </time>
+                            </h3>
                         )}
                     </div>
 
-                    <div className="flex shrink-0 items-end gap-6 sm:gap-8">
-                        <div className="flex flex-col gap-1">
-                            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Issued</span>
-                            <span className="text-[28px] sm:text-[30px] font-semibold leading-none tracking-tight tabular-nums text-slate-950 dark:text-white">
-                                {session.total_issued}
-                            </span>
-                        </div>
-
-                        <div aria-hidden="true" className="h-9 w-px bg-slate-200/85 dark:bg-slate-800" />
-
-                        <div className="flex flex-col gap-1">
-                            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Served</span>
-                            <span className="text-[28px] sm:text-[30px] font-semibold leading-none tracking-tight tabular-nums text-slate-950 dark:text-white">
-                                {session.total_served}
-                            </span>
+                    <div className="flex min-w-0 flex-col justify-between gap-2 px-4 pt-3 pb-2.5 @min-[40rem]/session:gap-3 @min-[40rem]/session:pt-4 @min-[40rem]/session:pl-5">
+                        <dl className="grid min-w-0 grid-cols-2 divide-x divide-border">
+                            {[
+                                { label: "Issued", value: session.total_issued },
+                                { label: "Served", value: session.total_served },
+                            ].map(({ label, value }) => (
+                                <div key={label} className="flex min-w-0 flex-col gap-1.5 pr-3 last:pl-4">
+                                    <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+                                    <dd className="text-[26px] leading-none font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] @min-[40rem]/session:text-[30px]">
+                                        {value.toLocaleString()}
+                                    </dd>
+                                </div>
+                            ))}
+                        </dl>
+                        <div className="grid min-w-0 gap-1.5 border-t border-border/80 pt-2 @min-[28rem]/session:flex @min-[28rem]/session:flex-wrap @min-[28rem]/session:items-center @min-[28rem]/session:justify-between">
+                            {!isGlobalOrOrgAdmin && (
+                                <div className="flex items-center justify-between gap-1 @min-[28rem]/session:justify-start">
+                                    <button type="button" onClick={() => handleToggleSessionPaused(session)} disabled={isBusy}
+                                        className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:cursor-default disabled:opacity-40 dark:text-slate-200 dark:hover:bg-slate-800">
+                                        {sessionActionLoading[session.id] === "paused" ? (
+                                            <Loader2 className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+                                        ) : isPaused ? <Play className="size-3.5 shrink-0" aria-hidden="true" /> : <Pause className="size-3.5 shrink-0" aria-hidden="true" />}
+                                        {isPaused ? "Resume session" : "Pause session"}
+                                    </button>
+                                    {renderOverflowMenu(session, true)}
+                                </div>
+                            )}
+                            <Link href={sessionHref}
+                                className="group inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 text-[13px] font-semibold text-white transition-colors hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 @min-[28rem]/session:ml-auto dark:bg-indigo-500 dark:hover:bg-indigo-600">
+                                Continue session
+                                <ArrowRight aria-hidden="true" className="size-4 shrink-0 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" />
+                            </Link>
                         </div>
                     </div>
-                </div>
-
-                {/* Bottom: Contextual Pause/Resume & Primary Brand Continue CTA */}
-                <div className="relative z-10 flex flex-col-reverse gap-2.5 border-t border-slate-200/70 pt-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
-                    <div>
-                        {!isGlobalOrOrgAdmin && (
-                            <button
-                                type="button"
-                                onClick={() => handleToggleSessionPaused(session)}
-                                disabled={isBusy}
-                                className={`inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border px-4 text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-40 sm:w-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 ${isPaused
-                                    ? "border-amber-200 bg-amber-50/80 text-amber-800 hover:bg-amber-100/70 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300 dark:hover:bg-amber-900/50"
-                                    : "border-slate-200/90 bg-white/85 text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 dark:border-slate-700 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
-                                    }`}
-                            >
-                                {sessionActionLoading[session.id] === "paused" ? (
-                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : isPaused ? (
-                                    <Play className="h-3.5 w-3.5" />
-                                ) : (
-                                    <Pause className="h-3.5 w-3.5" />
-                                )}
-                                <span>{isPaused ? "Resume session" : "Pause session"}</span>
-                            </button>
-                        )}
-                    </div>
-
-                    <Link
-                        href={sessionHref}
-                        className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 text-[13px] font-semibold text-white transition-colors hover:bg-indigo-700 sm:w-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
-                    >
-                        <span>Continue session</span>
-                        <ArrowRight className="h-4 w-4" />
-                    </Link>
                 </div>
             </article>
         );
     };
 
     const renderHistoryCard = (session: SessionResponse) => {
-        const hasCustomTitle = Boolean(session.title && session.title !== session.session_date);
+        const title = session.title?.trim();
+        const defaultTitle = queue?.name ? `${queue.name.trim()} - ${session.session_date}` : undefined;
+        const customTitle = title && title !== session.session_date && title !== defaultTitle ? title : undefined;
         const sessionHref = `${dashBase}/queues/${queueId}/sessions/${session.id}`;
-        const weekday = formatWeekday(session.session_date, "short");
+        const weekday = formatWeekday(session.session_date, "long");
+        const dateLabel = formatFullSessionDate(session.session_date);
+        const month = new Date(`${session.session_date}T12:00:00`).toLocaleDateString("en-US", { month: "short" });
 
         return (
             <article
                 key={session.id}
-                className="flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-5 transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
+                className="@container/history-card grid min-h-32 min-w-0 grid-cols-[4.25rem_minmax(0,1fr)] rounded-xl border border-border bg-card transition-[border-color,box-shadow] focus-within:border-indigo-300 hover:border-indigo-300 hover:shadow-sm dark:focus-within:border-indigo-400/50 dark:hover:border-indigo-400/50"
             >
-                <div>
-                    {/* Top row: Date & overflow menu */}
-                    <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                            {editingSessionId === session.id ? (
-                                renderInlineEditor(session)
-                            ) : (
+                <time dateTime={session.session_date} className="flex flex-col items-center justify-center gap-1.5 rounded-l-xl border-r border-dashed border-indigo-200/75 bg-linear-to-br from-indigo-50 to-indigo-100/45 px-1 py-3 text-indigo-900 dark:border-indigo-400/25 dark:from-indigo-400/[0.07] dark:to-indigo-400/[0.12] dark:text-indigo-100">
+                    <span className="sr-only">{dateLabel}</span>
+                    <span aria-hidden="true" className="text-[30px] leading-none font-semibold tracking-tight tabular-nums">
+                        {session.session_date.slice(8, 10)}
+                    </span>
+                    <span aria-hidden="true" className="text-[11px] leading-tight font-semibold tracking-[0.08em] text-indigo-800 uppercase dark:text-indigo-200">
+                        {month}
+                    </span>
+                </time>
+                <div className="flex min-w-0 flex-col gap-2.5 px-3 pt-3 pb-1.5">
+                    <div className="flex min-w-0 items-start gap-1">
+                        <div className="min-w-0 flex-1 self-center pt-0.5">
+                            {editingSessionId === session.id ? renderInlineEditor(session) : (
                                 <>
-                                    <h4 className="truncate text-[15px] font-semibold leading-snug text-slate-900 tabular-nums dark:text-white">
-                                        {formatShortSessionDate(session.session_date)}
-                                    </h4>
-                                    <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                                        <span className="inline-flex items-center gap-1.5">
-                                            <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-slate-400 dark:bg-slate-500" />
-                                            <span>Closed</span>
-                                        </span>
-                                        {weekday && (
-                                            <>
-                                                <span aria-hidden="true">·</span>
-                                                <span>{weekday}</span>
-                                            </>
-                                        )}
-                                        {hasCustomTitle && (
-                                            <>
-                                                <span aria-hidden="true">·</span>
-                                                <span className="truncate">{session.title}</span>
-                                            </>
-                                        )}
+                                    {customTitle && (
+                                        <h4 className="mb-0.5 text-sm leading-snug font-semibold text-card-foreground [overflow-wrap:anywhere]">
+                                            {customTitle}
+                                        </h4>
+                                    )}
+                                    <p className="text-xs leading-5 text-muted-foreground">
+                                        <span className="font-medium text-card-foreground/85">{weekday}</span>
+                                        <span aria-hidden="true" className="mx-1.5">·</span>{" "}
+                                        Closed
                                     </p>
                                 </>
                             )}
                         </div>
-
                         {renderOverflowMenu(session)}
                     </div>
-
-                    {/* Metrics */}
-                    <div className="mt-5 grid grid-cols-2 gap-4">
-                        <div>
-                            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Issued</p>
-                            <p className="mt-0.5 text-[22px] font-semibold leading-none tabular-nums text-slate-900 dark:text-white">
-                                {session.total_issued}
-                            </p>
-                        </div>
-                        <div>
-                            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Served</p>
-                            <p className="mt-0.5 text-[22px] font-semibold leading-none tabular-nums text-slate-900 dark:text-white">
-                                {session.total_served}
-                            </p>
-                        </div>
+                    <div className="mt-auto flex flex-wrap items-center justify-between gap-x-1 gap-y-1 border-t border-border/80 pt-1.5 @min-[19rem]/history-card:gap-x-2">
+                        <dl className="grid min-w-0 max-w-full grid-cols-[repeat(2,minmax(2.375rem,1fr))] gap-1.5 @min-[19rem]/history-card:grid-cols-[repeat(2,minmax(3.25rem,1fr))] @min-[19rem]/history-card:gap-2">
+                            {[
+                                { label: "Issued", value: session.total_issued },
+                                { label: "Served", value: session.total_served },
+                            ].map(({ label, value }) => (
+                                <div key={label} className="min-w-0">
+                                    <dt className="mb-0.5 text-[11px] leading-tight font-medium text-muted-foreground">{label}</dt>
+                                    <dd className="text-xl leading-none font-semibold tracking-tight text-card-foreground tabular-nums [overflow-wrap:anywhere]">
+                                        {value.toLocaleString()}
+                                    </dd>
+                                </div>
+                            ))}
+                        </dl>
+                        <Link
+                            href={sessionHref}
+                            className="group ml-auto inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md px-0.5 text-xs font-semibold whitespace-nowrap text-indigo-800 focus-visible:outline-2 focus-visible:outline-indigo-500 @min-[19rem]/history-card:px-1.5 dark:text-indigo-200"
+                        >
+                            View session
+                            <span className="sr-only"> for {customTitle ? `${customTitle}, ${dateLabel}` : dateLabel}</span>
+                            <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center rounded-full text-indigo-700 transition-colors group-hover:bg-indigo-100 group-focus-visible:bg-indigo-100 @min-[19rem]/history-card:size-6 dark:text-indigo-200 dark:group-hover:bg-indigo-400/20 dark:group-focus-visible:bg-indigo-400/20">
+                                <ArrowRight className="size-3.5 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" />
+                            </span>
+                        </Link>
                     </div>
-                </div>
-
-                {/* Footer action */}
-                <div className="mt-5 border-t border-slate-100 pt-3 dark:border-slate-800">
-                    <Link
-                        href={sessionHref}
-                        className="group inline-flex w-full items-center justify-between text-[13px] font-medium text-slate-700 transition-colors hover:text-indigo-600 focus-visible:outline-none focus-visible:underline dark:text-slate-300 dark:hover:text-indigo-400"
-                    >
-                        <span>View session</span>
-                        <ArrowRight className="h-3.5 w-3.5 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-indigo-600 dark:group-hover:text-indigo-400" />
-                    </Link>
                 </div>
             </article>
         );
@@ -1084,7 +1044,7 @@ export default function QueueSessionListPage({ params }: PageProps) {
     })();
 
     return (
-        <div className="mx-auto w-full max-w-[1160px] space-y-8 py-1 sm:py-2">
+        <div className="@container/queue mx-auto w-full max-w-[1160px] space-y-8 py-1 sm:py-2">
             {/* ── 1. MINIMAL PAGE HEADER ── */}
             <header className="flex flex-col gap-3">
                 {/* Mobile-only back link (desktop/tablet already render TopBar breadcrumb) */}
@@ -1098,9 +1058,9 @@ export default function QueueSessionListPage({ params }: PageProps) {
                     </Link>
                 </div>
 
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-                    <div className="min-w-0">
-                        <h1 className="truncate text-[28px] sm:text-[30px] font-semibold leading-tight tracking-[-0.025em] text-slate-950 dark:text-white">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 @min-[calc(48rem+2px)]/queue:pr-[calc(1rem+1px)]">
+                    <div className="min-w-0 flex-1 basis-40">
+                        <h1 className="text-[28px] sm:text-[30px] font-semibold leading-tight tracking-[-0.025em] text-slate-950 [overflow-wrap:anywhere] dark:text-white">
                             {queue?.name || "Sessions"}
                         </h1>
                         <p className="mt-1.5 text-[13px] tabular-nums text-slate-500 dark:text-slate-400">
@@ -1112,9 +1072,9 @@ export default function QueueSessionListPage({ params }: PageProps) {
                         <button
                             type="button"
                             onClick={openCreateModal}
-                            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 text-[13px] font-semibold text-white transition-colors hover:bg-indigo-700 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+                            className="inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50/60 px-4 text-[13px] font-semibold text-indigo-800 transition-colors hover:bg-indigo-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 dark:border-indigo-400/30 dark:bg-indigo-400/10 dark:text-indigo-200 dark:hover:bg-indigo-400/20"
                         >
-                            <Plus className="h-4 w-4 stroke-[2.25]" />
+                            <Plus aria-hidden="true" className="size-4 stroke-[2.25]" />
                             <span>New session</span>
                         </button>
                     )}
@@ -1124,7 +1084,7 @@ export default function QueueSessionListPage({ params }: PageProps) {
             {/* ── MAIN BODY ── */}
             {loading ? (
                 <div className="space-y-8" aria-busy="true" aria-label="Loading sessions">
-                    <div className="h-[208px] w-full animate-pulse rounded-[12px] border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
+                    <div className="h-[286px] w-full rounded-2xl border border-border bg-card motion-safe:animate-pulse @min-[40rem]/queue:h-[146px]" />
                     <div className="space-y-4">
                         <div className="flex items-center justify-between">
                             <div className="h-5 w-36 animate-pulse rounded bg-slate-200/80 dark:bg-slate-800" />
@@ -1164,7 +1124,7 @@ export default function QueueSessionListPage({ params }: PageProps) {
                         </h2>
 
                         {activeSessions.length === 0 ? (
-                            <div className="flex flex-col gap-3 rounded-[12px] border border-dashed border-slate-300 bg-white px-5 py-5 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700 dark:bg-slate-900">
+                            <div className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                                 <div>
                                     <p className="text-sm font-semibold text-slate-900 dark:text-white">
                                         {selectedDate ? "No active session on this date" : "No active session"}
@@ -1189,9 +1149,9 @@ export default function QueueSessionListPage({ params }: PageProps) {
                                         <button
                                             type="button"
                                             onClick={openCreateModal}
-                                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-[13px] font-semibold text-white transition-colors hover:bg-indigo-700 cursor-pointer"
+                                            className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg bg-indigo-600 px-4 text-[13px] font-semibold text-white transition-colors hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 dark:bg-indigo-500 dark:hover:bg-indigo-600"
                                         >
-                                            <Plus className="h-3.5 w-3.5" />
+                                            <Plus aria-hidden="true" className="size-4" />
                                             <span>Start a session</span>
                                         </button>
                                     ) : null}
@@ -1315,7 +1275,7 @@ export default function QueueSessionListPage({ params }: PageProps) {
 
                                             {!isCollapsed &&
                                                 (viewMode === "cards" ? (
-                                                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                                                    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3.5">
                                                         {group.items.map(renderHistoryCard)}
                                                     </div>
                                                 ) : (

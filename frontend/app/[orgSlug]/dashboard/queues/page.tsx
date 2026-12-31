@@ -8,17 +8,22 @@ import { useAuth } from "@/hooks/useAuth";
 import { isRestrictedStaff } from "@/lib/roles";
 import { useDashBase } from "@/hooks/useDashBase";
 import QueueCard from "@/components/QueueCard";
-import { Calendar, Plus, ChevronLeft, ChevronRight, ChevronDown, Check, Clock, CalendarDays, CalendarOff, CheckCircle2, AlertCircle, Utensils, Coffee, Users, Trash2, PlusCircle, X, Building2, Layers, ArrowRightLeft, Search, UserCheck, Tv, QrCode, Tablet, Stethoscope, Mail } from "lucide-react";
+import { Calendar, Plus, ChevronLeft, ChevronRight, ChevronDown, Check, Clock, CalendarDays, CalendarOff, CheckCircle2, AlertCircle, Utensils, Coffee, Users, Trash2, X, ArrowRightLeft, Search, UserCheck, Tv, QrCode, Tablet, Stethoscope, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { Bookmark } from "lucide-react";
 import type { BranchType, CounterLaneConfig, QueueTemplate, TableConfig } from "@/types/api";
 import { computeAutoLayout } from "@/components/dine/hooks/useFloorLayout";
-import { generateFloorId, getFloorAbbreviation } from "@/components/dine/floorLabels";
+import { generateFloorId } from "@/components/dine/floorLabels";
 import { useBranchTimezone } from "@/context/BranchTimezoneContext";
 import { useBranch } from "@/context/BranchContext";
 import { nowInTz, localTodayStr, fmtDate } from "@/lib/tzformat";
 import { EntitlementLimitNotice } from "@/components/EntitlementLimitNotice";
 import { ContactSalesModal } from "@/components/ContactSalesModal";
+import CreateDiningFloorDrawer, { type CreateDiningFloorSubmitPayload } from "@/components/dine/CreateDiningFloorDrawer";
+
+const diningFieldClass = "min-h-11 w-full min-w-0 rounded-lg border border-border bg-card px-3 text-[13px] text-card-foreground outline-none placeholder:text-muted-foreground focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/25";
+const diningSecondaryButtonClass = "inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-card-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:cursor-default disabled:opacity-45";
+const diningTextButtonClass = "inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md text-xs font-semibold text-indigo-800 hover:text-indigo-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 dark:text-indigo-200 dark:hover:text-white";
 
 interface PageProps {
     params: Promise<{ orgSlug: string }>;
@@ -97,6 +102,7 @@ export default function QueuesPage({ params }: PageProps) {
     const tz = useBranchTimezone();
 
     const [queues, setQueues] = useState<QueueResponse[]>([]);
+    const [allBranchQueues, setAllBranchQueues] = useState<QueueResponse[]>([]);
     const [total, setTotal] = useState(0);
     const [page, setPage] = useState(1);
     const [filterName, setFilterName] = useState("");
@@ -159,6 +165,9 @@ export default function QueuesPage({ params }: PageProps) {
     const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
     const nameRef = useRef<HTMLInputElement>(null);
     const searchInputRef = useRef<HTMLInputElement>(null);
+    const newQueueButtonRef = useRef<HTMLButtonElement>(null);
+    const editedDiningTables = useRef(new Set<number>());
+    const diningAreaCountRef = useRef<HTMLInputElement>(null);
 
     // Debounce search input
     useEffect(() => {
@@ -172,6 +181,7 @@ export default function QueuesPage({ params }: PageProps) {
     // Global keyboard shortcut (⌘K or /) to focus queue search
     useEffect(() => {
         function handleKeyDown(e: KeyboardEvent) {
+            if (showCreate) return;
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
                 e.preventDefault();
                 searchInputRef.current?.focus();
@@ -182,7 +192,7 @@ export default function QueuesPage({ params }: PageProps) {
         }
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, []);
+    }, [showCreate]);
 
     useEffect(() => {
         if (!isInitialLoading && queues.length >= 0) {
@@ -210,6 +220,7 @@ export default function QueuesPage({ params }: PageProps) {
         try {
             let allQueues = await api.listQueues();
             allQueues = allQueues.filter(q => !q.is_deleted);
+            setAllBranchQueues(allQueues);
             if (debouncedFilterName) {
                 allQueues = allQueues.filter(q => q.name.toLowerCase().includes(debouncedFilterName.toLowerCase()));
             }
@@ -276,94 +287,169 @@ export default function QueuesPage({ params }: PageProps) {
     const [activeSetupFloorId, setActiveSetupFloorId] = useState<string>("ground");
     const [isAddingFloor, setIsAddingFloor] = useState(false);
     const [newFloorInputName, setNewFloorInputName] = useState("");
-    const [showCustomTableList, setShowCustomTableList] = useState(true);
+    const [showCustomTableList, setShowCustomTableList] = useState(false);
+    const [pendingTableCount, setPendingTableCount] = useState<number | null>(null);
     const [tableCountInput, setTableCountInput] = useState("10");
     const [defaultCapacityInput, setDefaultCapacityInput] = useState("4");
 
     const totalDineSeats = useMemo(() => newTables.reduce((acc, t) => acc + (Number(t.capacity) || 0), 0), [newTables]);
 
+    const activeQueuesForChecks = allBranchQueues.length > 0 ? allBranchQueues : queues;
+
     const isPrefixDuplicate = useMemo(() => {
         const candidate = (newPrefix.trim().toUpperCase() || (branchType === "dine" ? "T" : "A"));
-        return queues.some(q => (q.prefix || "").toUpperCase() === candidate);
-    }, [queues, newPrefix, branchType]);
+        return activeQueuesForChecks.some(q => (q.prefix || "").toUpperCase() === candidate);
+    }, [activeQueuesForChecks, newPrefix, branchType]);
 
     const suggestedPrefix = useMemo(() => {
         const preferred = branchType === "dine" ? "T" : newQueueType === "zone" ? "Z" : "A";
-        return getAvailablePrefix(preferred, queues);
-    }, [queues, branchType, newQueueType]);
+        return getAvailablePrefix(preferred, activeQueuesForChecks);
+    }, [activeQueuesForChecks, branchType, newQueueType]);
 
-    const handleSetTotalTables = (count: number) => {
-        const target = Math.min(50, Math.max(1, count));
-        const defaultCap = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
-        if (target === newTables.length) return;
+    const handleCreateDiningFloor = async (payload: CreateDiningFloorSubmitPayload) => {
+        if (createLoading) return;
+        setCreateLoading(true);
+        setCreateError(null);
+        try {
+            const richFloors = payload.zones.map((fl, flIdx) => {
+                const flTables = payload.tables.filter(
+                    t => t.section === fl.id || (!t.section && flIdx === 0)
+                );
+                const { roomWidth, roomDepth, laidOutTables } = computeAutoLayout(flTables);
+                const sqDim = Math.max(28, roomWidth, roomDepth);
+                return {
+                    id: fl.id,
+                    name: fl.name,
+                    theme: (flIdx === 0 ? "city_daylight" : "warm_bistro") as "city_daylight" | "warm_bistro",
+                    room_width: sqDim,
+                    room_depth: sqDim,
+                    hasEntranceCounter: flIdx === 0,
+                    walls: [],
+                    decorations: [
+                        { type: "snake_plant" as const, x: 2.2, z: 2.2, rotation: 0 },
+                        { type: "potted_palm" as const, x: sqDim - 2.2, z: 2.2, rotation: 0 },
+                        { type: "sofa_lounge" as const, x: 5.0, z: 2.0, rotation: 0 },
+                        { type: "snake_plant" as const, x: sqDim - 2.2, z: sqDim - 2.5, rotation: 0 },
+                    ],
+                    tables: laidOutTables,
+                };
+            });
 
-        if (target > newTables.length) {
-            const addedCount = target - newTables.length;
-            const currentLength = newTables.length;
-            const added: TableConfig[] = [];
-            for (let i = 0; i < addedCount; i++) {
-                const tableId = currentLength + i + 1;
-                const assignedFloorId = activeSetupFloorId || floorsSetup[i % floorsSetup.length]?.id || floorsSetup[0]?.id || "ground";
-                added.push({
-                    id: tableId,
-                    name: `Table ${tableId}`,
-                    capacity: defaultCap,
-                    section: assignedFloorId,
-                    shape: defaultCap <= 2 ? "round" : defaultCap >= 6 ? "booth" : "square",
-                });
+            const initialFloorLayout = {
+                floors: richFloors,
+                viewMode: (richFloors.length > 1 ? "avenue" : "single_block") as "avenue" | "single_block",
+            };
+
+            const created = await api.createQueue({
+                name: payload.name,
+                prefix: payload.prefix || "T",
+                starting_sequence: payload.startingSequence || 1,
+                service_lines: payload.tables.length,
+                table_config: payload.tables,
+                floor_layout: initialFloorLayout,
+                open_time: undefined,
+                close_time: undefined,
+                appointment_enabled: hasAppointmentFeature ? payload.appointmentEnabled : false,
+            });
+
+            if (created?.id && typeof window !== "undefined") {
+                try {
+                    localStorage.setItem(`floor_layout_${created.id}`, JSON.stringify(initialFloorLayout));
+                } catch (err) {
+                    console.error("Failed to seed localStorage floors:", err);
+                }
             }
-            setNewTables(prev => [...prev, ...added]);
-        } else {
-            setNewTables(prev => prev.slice(0, target));
+
+            setShowCreate(false);
+            setPage(1);
+            loadQueues(false);
+
+            toast.custom(() => (
+                <div className="pointer-events-auto w-[356px] overflow-hidden rounded-lg bg-white shadow-lg ring-1 ring-black/5">
+                    <div className="p-4">
+                        <div className="flex items-start">
+                            <div className="flex-shrink-0">
+                                <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                            </div>
+                            <div className="ml-3 w-0 flex-1 pt-0.5">
+                                <p className="text-sm font-medium text-gray-900 leading-none mb-1.5">Dining Floor Created</p>
+                                <p className="text-sm text-gray-500 leading-snug">
+                                    <span className="font-semibold text-gray-700">&ldquo;{payload.name}&rdquo;</span> is ready with {payload.tables.length} {payload.tables.length === 1 ? "table" : "tables"}.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            ), { duration: 3000, position: "top-center" });
+        } catch (err: unknown) {
+            const errMessage = err instanceof ApiError ? err.detail : "Failed to create dining floor";
+            setCreateError(errMessage);
+            toast.custom(() => (
+                <div className="pointer-events-auto w-[356px] overflow-hidden rounded-lg bg-white shadow-lg ring-1 ring-black/5">
+                    <div className="p-4">
+                        <div className="flex items-start">
+                            <div className="flex-shrink-0">
+                                <AlertCircle className="h-5 w-5 text-red-500" />
+                            </div>
+                            <div className="ml-3 w-0 flex-1 pt-0.5">
+                                <p className="text-sm font-medium text-gray-900 leading-none mb-1.5">Creation Failed</p>
+                                <p className="text-sm text-gray-500 leading-snug">{errMessage}</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            ), { duration: 4000, position: "top-center" });
+        } finally {
+            setCreateLoading(false);
         }
     };
 
-    const handleSetFloorTableCount = (floorId: string, count: number) => {
-        const targetCount = Math.max(0, count);
-        if (floorsSetup.length <= 1) return;
+    const handleSetTotalTables = (target: number) => {
+        const defaultCap = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
+        setTableCountInput(String(target));
+        setPendingTableCount(null);
 
-        if (floorsSetup.length === 2) {
-            const otherFloor = floorsSetup.find(f => f.id !== floorId);
-            if (!otherFloor) return;
-            const boundedTarget = Math.min(newTables.length, targetCount);
-            setNewTables(prev => {
-                let assignedToThis = 0;
-                return prev.map((t) => {
-                    if (assignedToThis < boundedTarget) {
-                        assignedToThis++;
-                        return { ...t, section: floorId };
-                    } else {
-                        return { ...t, section: otherFloor.id };
-                    }
-                });
-            });
-        } else {
-            setNewTables(prev => {
-                const currentFloorTables = prev.filter(t => (t.section || floorsSetup[0].id) === floorId);
-                if (currentFloorTables.length === targetCount) return prev;
-
-                if (targetCount > currentFloorTables.length) {
-                    let needed = targetCount - currentFloorTables.length;
-                    return prev.map(t => {
-                        if (needed > 0 && (t.section || floorsSetup[0].id) !== floorId) {
-                            needed--;
-                            return { ...t, section: floorId };
-                        }
-                        return t;
-                    });
-                } else {
-                    let excess = currentFloorTables.length - targetCount;
-                    const otherFloor = floorsSetup.find(f => f.id !== floorId) || floorsSetup[0];
-                    return prev.map(t => {
-                        if (excess > 0 && (t.section || floorsSetup[0].id) === floorId) {
-                            excess--;
-                            return { ...t, section: otherFloor.id };
-                        }
-                        return t;
-                    });
-                }
-            });
+        if (target < newTables.length) {
+            newTables.slice(target).forEach(table => editedDiningTables.current.delete(table.id));
+            setNewTables(prev => prev.slice(0, target));
+        } else if (target > newTables.length) {
+            const firstId = Math.max(0, ...newTables.map(table => table.id)) + 1;
+            const added = generateDefaultTables(target - newTables.length, defaultCap, activeSetupFloorId).map((table, index) => ({
+                ...table,
+                id: firstId + index,
+                name: `Table ${firstId + index}`,
+            }));
+            setNewTables(prev => [...prev, ...added]);
         }
+    };
+
+    const requestedDiningTableCount = Math.min(50, Math.max(1, parseInt(tableCountInput, 10) || newTables.length));
+    const commitDiningTableCount = () => {
+        setTableCountInput(String(requestedDiningTableCount));
+        const removed = newTables.slice(requestedDiningTableCount);
+        if (removed.some(table => editedDiningTables.current.has(table.id) || table.section !== floorsSetup[0]?.id)) {
+            setPendingTableCount(requestedDiningTableCount);
+            return;
+        }
+        handleSetTotalTables(requestedDiningTableCount);
+    };
+
+    const handleSetFloorTableCount = (floorId: string, targetCount: number) => {
+        const fallback = floorsSetup.find(floor => floor.id !== floorId);
+        if (!fallback) return;
+        const count = newTables.filter(table => table.section === floorId).length;
+        const difference = Math.min(newTables.length, Math.max(0, targetCount)) - count;
+        const destination = difference > 0 ? floorId : fallback.id;
+
+        setNewTables(prev => {
+            let remaining = Math.abs(difference);
+            return prev.map(table => {
+                const canMove = difference > 0 ? table.section !== floorId : table.section === floorId;
+                if (!remaining || !canMove) return table;
+                remaining--;
+                return { ...table, section: destination };
+            });
+        });
     };
 
     const splitEvenlyAcrossFloors = () => {
@@ -384,35 +470,21 @@ export default function QueuesPage({ params }: PageProps) {
         toast.success(`Tables split evenly across ${floorsSetup.length} floors!`);
     };
 
-    const addFloorSetup = (customName?: string) => {
+    const addFloorSetup = () => {
         if (floorsSetup.length >= 5) {
             toast.error("Maximum 5 floors or areas supported.");
             return;
         }
         const nextNum = floorsSetup.length + 1;
         const defaultNames = ["First Floor", "Second Floor", "Outdoor Terrace", "Rooftop Lounge"];
-        const name = (customName || newFloorInputName).trim() || defaultNames[nextNum - 2] || `Floor ${nextNum}`;
+        const name = newFloorInputName.trim() || defaultNames[nextNum - 2] || `Floor ${nextNum}`;
         const newId = generateFloorId(name, floorsSetup.map((f) => f.id));
 
-        const updated = [...floorsSetup, { id: newId, name }];
-        setFloorsSetup(updated);
+        setFloorsSetup([...floorsSetup, { id: newId, name }]);
+        setActiveSetupFloorId(newId);
         setIsAddingFloor(false);
         setNewFloorInputName("");
-
-        // Split tables evenly across all floors
-        const perFloor = Math.floor(newTables.length / updated.length);
-        const remainder = newTables.length % updated.length;
-        const dist: string[] = [];
-        updated.forEach((fl, idx) => {
-            const count = perFloor + (idx < remainder ? 1 : 0);
-            for (let i = 0; i < count; i++) dist.push(fl.id);
-        });
-
-        setNewTables(prev => prev.map((t, idx) => ({
-            ...t,
-            section: dist[idx] || updated[0].id,
-        })));
-        toast.success(`Added "${name}" (${getFloorAbbreviation(name)}) and distributed tables across ${updated.length} floors!`);
+        toast.success(`Added "${name}". Existing tables stayed in their areas.`);
     };
 
     const removeFloorSetup = (id: string) => {
@@ -431,56 +503,24 @@ export default function QueuesPage({ params }: PageProps) {
     };
 
     const addTable = () => {
-        if (newTables.length >= 50) {
-            toast.error("Maximum 50 tables allowed.");
-            return;
-        }
-        const nextId = newTables.length + 1;
-        const capacity = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
-        const targetFloor = activeSetupFloorId || floorsSetup[0]?.id || "ground";
-        setNewTables(prev => {
-            const next = [
-                ...prev,
-                {
-                    id: nextId,
-                    name: `Table ${nextId}`,
-                    capacity,
-                    section: targetFloor,
-                    shape: (capacity <= 2 ? "round" : capacity >= 6 ? "booth" : "square") as TableConfig["shape"],
-                },
-            ];
-            setTableCountInput(String(next.length));
-            return next;
-        });
+        if (newTables.length < 50) handleSetTotalTables(newTables.length + 1);
     };
 
     const updateTable = (index: number, updates: Partial<TableConfig>) => {
-        setNewTables(prev => {
-            const next = [...prev];
-            next[index] = { ...next[index], ...updates };
-            return next;
-        });
-    };
-
-    const moveTableToFloor = (index: number, targetFloorId: string) => {
-        setNewTables(prev => {
-            const next = [...prev];
-            next[index] = { ...next[index], section: targetFloorId };
-            return next;
-        });
+        const table = newTables[index];
+        if (!table) return;
+        editedDiningTables.current.add(table.id);
+        setNewTables(prev => prev.map((item, i) => i === index ? { ...item, ...updates } : item));
     };
 
     const removeTable = (index: number) => {
-        if (newTables.length <= 1) {
-            toast.error("At least one table is required.");
-            return;
-        }
-        setNewTables(prev => {
-            const filtered = prev.filter((_, i) => i !== index);
-            const next = filtered.map((t, i) => ({ ...t, id: i + 1 }));
-            setTableCountInput(String(next.length));
-            return next;
-        });
+        if (newTables.length <= 1) return;
+        const table = newTables[index];
+        if (!table) return;
+        editedDiningTables.current.delete(table.id);
+        setNewTables(prev => prev.filter((_, i) => i !== index));
+        setTableCountInput(String(newTables.length - 1));
+        setPendingTableCount(null);
     };
 
     // When modal opens, clear form. Templates are already loaded.
@@ -494,7 +534,11 @@ export default function QueuesPage({ params }: PageProps) {
                 setTableCountInput("10");
                 setDefaultCapacityInput("4");
                 setNewTables(generateDefaultTables(10, 4, "ground"));
-                setShowCustomTableList(true);
+                setShowCustomTableList(false);
+                setPendingTableCount(null);
+                setIsAddingFloor(false);
+                setNewFloorInputName("");
+                editedDiningTables.current.clear();
                 setNewAppointmentEnabled(false);
             } else if (isHospital) {
                 setNewName("");
@@ -540,23 +584,41 @@ export default function QueuesPage({ params }: PageProps) {
             setNewCloseTime("");
             setCreateError(null);
             setSelectedTemplateId("");
-            setTimeout(() => nameRef.current?.focus(), 100);
+            const frame = requestAnimationFrame(() => nameRef.current?.focus());
+            return () => cancelAnimationFrame(frame);
         }
     }, [showCreate, branchType, isHospital, isGeneral, isCounterSystem]);
 
     useEffect(() => {
+        if (!showCreate) return;
         function onKey(e: KeyboardEvent) {
-            if (e.key === "Escape" && showCreate) {
+            if (e.key === "Escape" && !e.defaultPrevented && !createLoading && !showContactSales) {
                 setShowCreate(false);
             }
         }
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
+    }, [showCreate, createLoading, showContactSales]);
+
+    useEffect(() => {
+        if (!showCreate) return;
+        const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        return () => {
+            if (trigger?.isConnected && trigger !== document.body) trigger.focus();
+            else (newQueueButtonRef.current || searchInputRef.current)?.focus();
+        };
     }, [showCreate]);
 
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!newName.trim()) return;
+        if (!newName.trim() || isPrefixDuplicate || createLoading) return;
+        if (branchType === "dine") {
+            if (pendingTableCount !== null) return;
+            if (requestedDiningTableCount !== newTables.length) {
+                commitDiningTableCount();
+                return;
+            }
+        }
         setCreateLoading(true);
         setCreateError(null);
         try {
@@ -748,6 +810,13 @@ export default function QueuesPage({ params }: PageProps) {
         }
     };
 
+    const activeDiningArea = floorsSetup.find(area => area.id === activeSetupFloorId);
+    const activeDiningTables = newTables.map((table, index) => ({ table, index }))
+        .filter(({ table }) => table.section === activeSetupFloorId);
+    const diningDefaultSeats = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
+    const diningSeatsNeedApplying = newTables.some(table => table.capacity !== diningDefaultSeats);
+    const diningTokenPreview = `#${newPrefix || "T"}${newStartingSequence || 1}`;
+
     const totalPages = Math.ceil(total / LIMIT);
 
     if (isInitialLoading) {
@@ -777,109 +846,95 @@ export default function QueuesPage({ params }: PageProps) {
                     }
                 `}</style>
 
-            {/* ── Executive Page Command Header ── */}
-            <div className="flex flex-col gap-3.5 pb-5 border-b border-slate-200/80 dark:border-slate-800">
-                {/* Top Row: Title, Branch Badge, and Main Action Controls */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    {/* Left: Heading & Count */}
-                    <div className="flex items-center gap-2.5">
-                        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-[-0.025em]">
-                            Manage Queues
-                        </h1>
+            <header className="@container/manage-queues border-b border-border pb-4">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-3 @min-[40rem]/manage-queues:gap-4">
+                    <h1 className="col-span-2 row-start-1 text-[26px] leading-tight font-semibold tracking-tight text-card-foreground @min-[40rem]/manage-queues:col-span-1 @min-[40rem]/manage-queues:text-[28px]">
+                        Manage Queues
+                    </h1>
 
-                        <span className="inline-flex items-center justify-center h-6 px-2 rounded-md text-xs font-semibold text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 tabular-nums">
-                            {queues.length}
-                        </span>
-                    </div>
-
-                    {/* Right: Search, Hospital Shortcuts & Create Queue Button */}
-                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                        {isHospital && (
-                            <>
-                                {!isStaff && (
-                                    <>
-                                        <a
-                                            href={`/qr/hospital/${orgSlug}`}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
-                                        >
-                                            <QrCode className="w-3.5 h-3.5" />
-                                            <span>Master QR</span>
-                                        </a>
-                                        <a
-                                            href={`/join/hospital/${orgSlug}?kiosk=1`}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="h-9 px-3 rounded-lg border border-emerald-200 dark:border-emerald-800/50 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
-                                        >
-                                            <Tablet className="w-3.5 h-3.5" />
-                                            <span>Kiosk</span>
-                                        </a>
-                                    </>
-                                )}
-                            </>
-                        )}
-                        {/* Search Input with Keyboard Shortcut */}
-                        <div className="relative flex-1 sm:w-60 md:w-72">
-                            <div className="flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-lg px-2.5 h-9 focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all shadow-2xs">
-                                <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                <input
-                                    ref={searchInputRef}
-                                    type="text"
-                                    value={filterName}
-                                    onChange={(e) => setFilterName(e.target.value)}
-                                    className="text-xs text-slate-900 dark:text-white font-medium focus:outline-none bg-transparent w-full placeholder:text-slate-400 dark:placeholder:text-slate-500"
-                                    placeholder="Search queues..."
-                                />
-                                {filterName ? (
-                                    <button
-                                        type="button"
-                                        onClick={() => { setFilterName(""); setPage(1); }}
-                                        className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 transition-colors shrink-0 rounded cursor-pointer"
-                                        title="Clear search"
-                                    >
-                                        <X className="w-3.5 h-3.5" />
-                                    </button>
-                                ) : (
-                                    <kbd className="hidden sm:inline-flex items-center justify-center text-[10px] text-slate-400 dark:text-slate-500 font-sans border border-slate-200 dark:border-slate-700/80 rounded px-1.5 py-0.5 bg-slate-50 dark:bg-slate-800 select-none pointer-events-none">
-                                        ⌘K
-                                    </kbd>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* Primary Action Button */}
-                        {canManageQueues && (
+                    <div className={`col-start-1 row-start-2 flex min-h-11 min-w-0 items-center gap-2 rounded-lg border border-border bg-card px-3 transition-colors focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/25 @min-[40rem]/manage-queues:w-full @min-[40rem]/manage-queues:max-w-80 dark:focus-within:border-indigo-400 ${canManageQueues ? "" : "col-span-2 @min-[40rem]/manage-queues:col-span-1"}`}>
+                        <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                        <input
+                            ref={searchInputRef}
+                            type="search"
+                            aria-label="Search queues"
+                            aria-keyshortcuts="Meta+K Control+K /"
+                            value={filterName}
+                            onChange={(event) => setFilterName(event.target.value)}
+                            className="min-w-0 flex-1 bg-transparent py-2 text-[13px] text-card-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:appearance-none"
+                            placeholder="Search queues…"
+                        />
+                        {filterName ? (
                             <button
                                 type="button"
-                                onClick={() => { setCreateError(null); setShowCreate(true); }}
-                                className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-semibold text-xs shadow-xs flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                                onClick={() => {
+                                    setFilterName("");
+                                    setPage(1);
+                                    searchInputRef.current?.focus();
+                                }}
+                                aria-label="Clear search"
+                                className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-card-foreground focus-visible:outline-2 focus-visible:outline-indigo-500"
                             >
-                                <Plus className="w-4 h-4 stroke-[2.25]" />
-                                <span>New Queue</span>
+                                <X aria-hidden="true" className="size-4" />
                             </button>
+                        ) : (
+                            <kbd aria-hidden="true" title="Command or Control + K" className="hidden shrink-0 rounded border border-border bg-muted/70 px-1.5 py-0.5 font-sans text-[11px] text-muted-foreground @min-[40rem]/manage-queues:inline-flex">
+                                ⌘K
+                            </kbd>
+                        )}
+                    </div>
+
+                    {canManageQueues && (
+                        <button
+                            type="button"
+                            ref={newQueueButtonRef}
+                            onClick={() => { setCreateError(null); setShowCreate(true); }}
+                            className="col-start-2 row-start-2 inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 justify-self-end rounded-lg bg-indigo-600 px-3.5 text-[13px] font-semibold whitespace-nowrap text-white transition-colors hover:bg-indigo-700 active:bg-indigo-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 @min-[40rem]/manage-queues:row-start-1"
+                        >
+                            <Plus aria-hidden="true" className="size-4" />
+                            New Queue
+                        </button>
+                    )}
+
+                    <div className="col-[1/-1] row-start-3 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 @min-[40rem]/manage-queues:col-start-2 @min-[40rem]/manage-queues:row-start-2 @min-[40rem]/manage-queues:justify-end">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                            <span role="status">
+                                <strong className="font-semibold text-card-foreground">{total.toLocaleString()}</strong>{" "}
+                                {debouncedFilterName ? (total === 1 ? "match" : "matches") : (total === 1 ? "queue" : "queues")}
+                            </span>
+                            <span aria-hidden="true" className="size-1 rounded-full bg-slate-300 dark:bg-slate-600" />
+                            <span className="inline-flex items-center gap-1.5">
+                                <UserCheck aria-hidden="true" className="size-3.5 shrink-0 text-indigo-700 dark:text-indigo-300" />
+                                <strong className="font-semibold text-card-foreground">{totalServedToday.toLocaleString()}</strong>
+                                <span>served today{total > queues.length ? " on this page" : debouncedFilterName ? " in results" : ""}</span>
+                            </span>
+                        </div>
+
+                        {isHospital && !isStaff && (
+                            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Hospital queue shortcuts">
+                                <a
+                                    href={`/qr/hospital/${orgSlug}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-semibold text-card-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500"
+                                >
+                                    <QrCode aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                                    Master QR
+                                </a>
+                                <a
+                                    href={`/join/hospital/${orgSlug}?kiosk=1`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-semibold text-card-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500"
+                                >
+                                    <Tablet aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                                    Kiosk
+                                </a>
+                            </div>
                         )}
                     </div>
                 </div>
-
-                {/* Bottom Subtitle & Aggregate Telemetry */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[13px] text-slate-500 dark:text-slate-400">
-                    <p className="truncate text-[13px] text-slate-500 dark:text-slate-400 font-normal tracking-[-0.01em]">
-                        Real-time queue monitoring, dining floor allocation, and token management.
-                    </p>
-                    <div className="flex items-center gap-3 shrink-0 text-xs">
-                        <span className="flex items-center gap-1.5">
-                            <span className="font-semibold text-slate-700 dark:text-slate-300 tabular-nums">{queues.length}</span> total {queues.length === 1 ? "queue" : "queues"}
-                        </span>
-                        <span className="text-slate-300 dark:text-slate-700">·</span>
-                        <span className="flex items-center gap-1.5">
-                            <UserCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                            <span className="font-semibold text-slate-700 dark:text-slate-300 tabular-nums">{totalServedToday}</span> served today
-                        </span>
-                    </div>
-                </div>
-            </div>
+            </header>
 
             {/* ── Error ── */}
             {error && (
@@ -1047,48 +1102,74 @@ export default function QueuesPage({ params }: PageProps) {
                     {/* Backdrop */}
                     <div
                         className="fixed inset-0 bg-slate-900/50 dark:bg-black/70 backdrop-blur-xs transition-opacity duration-300 animate-in fade-in"
-                        onClick={() => setShowCreate(false)}
+                        onClick={() => { if (!createLoading) setShowCreate(false); }}
                     />
 
                     {/* Slide-over Drawer Container */}
-                    <div className="fixed inset-y-0 right-0 max-w-full flex pl-0 sm:pl-6 md:pl-10">
-                        <div className={`w-screen ${branchType === "dine" ? "max-w-xl md:max-w-2xl" : "max-w-lg md:max-w-xl"} bg-white dark:bg-slate-900 shadow-2xl border-l border-slate-200/80 dark:border-white/10 flex flex-col h-full animate-in slide-in-from-right duration-300 ease-out`}>
+                    <div className="fixed inset-y-0 right-0 flex max-w-full">
+                        {branchType === "dine" ? (
+                            <CreateDiningFloorDrawer
+                                isOpen={showCreate}
+                                existingQueues={activeQueuesForChecks}
+                                hasAppointmentFeature={hasAppointmentFeature}
+                                isSubmitting={createLoading}
+                                error={createError}
+                                onClose={() => setShowCreate(false)}
+                                onContactSales={() => setShowContactSales(true)}
+                                onSubmit={handleCreateDiningFloor}
+                            />
+                        ) : (
+                        <div
+                            role="dialog"
+                            aria-modal={showContactSales ? undefined : true}
+                            aria-labelledby="create-queue-heading"
+                            onKeyDown={event => {
+                                if (event.key !== "Tab" || showContactSales) return;
+                                const tabbable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+                                    'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary'
+                                )).filter(element => element.tabIndex >= 0 && element.getClientRects().length > 0);
+                                const first = tabbable[0];
+                                const last = tabbable.at(-1);
+                                if (event.shiftKey && document.activeElement === first) {
+                                    event.preventDefault();
+                                    last?.focus();
+                                } else if (!event.shiftKey && document.activeElement === last) {
+                                    event.preventDefault();
+                                    first?.focus();
+                                }
+                            }}
+                            className="@container/dining flex h-full w-screen max-w-lg md:max-w-xl flex-col border-l border-border bg-card shadow-2xl motion-safe:animate-in motion-safe:slide-in-from-right motion-safe:duration-300"
+                        >
 
                             {/* Sticky Drawer Header */}
                             <div className="px-5 py-4 sm:px-6 sm:py-4.5 border-b border-slate-100 dark:border-white/5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm flex items-center justify-between gap-4 shrink-0">
                                 <div className="flex items-center gap-3.5 min-w-0">
-                                    <div className={`w-10 h-10 rounded-xl ${branchType === "dine" ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200/60 dark:border-indigo-800/40" : "bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200/60 dark:border-blue-800/40"} flex items-center justify-center shrink-0 shadow-xs`}>
-                                        {branchType === "dine" ? (
-                                            <Utensils className="w-5 h-5" />
-                                        ) : (
-                                            <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                                                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-                                            </svg>
-                                        )}
+                                    <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200/60 dark:border-blue-800/40 flex items-center justify-center shrink-0 shadow-xs">
+                                        <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                                        </svg>
                                     </div>
                                     <div className="min-w-0">
-                                        <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight truncate">
-                                            {branchType === "dine" ? "Setup Dining Floor & Tables" : "Create New Queue"}
+                                        <h3 id="create-queue-heading" className="text-lg leading-tight font-semibold tracking-tight text-card-foreground sm:text-xl">
+                                            Create New Queue
                                         </h3>
-                                        <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5 truncate">
-                                            {branchType === "dine"
-                                                ? "Configure floor zones, table inventory, and guest seating capacity."
-                                                : "Define a new service lane for this session."}
-                                        </p>
+                                        <p className="mt-0.5 text-xs text-muted-foreground">Define a new service lane for this session.</p>
                                     </div>
                                 </div>
 
                                 <button
                                     type="button"
                                     onClick={() => setShowCreate(false)}
-                                    className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors shrink-0 cursor-pointer"
+                                    disabled={createLoading}
+                                    aria-label="Close queue setup"
+                                    className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-card-foreground focus-visible:outline-2 focus-visible:outline-indigo-500 disabled:cursor-default disabled:opacity-45"
                                 >
                                     <X className="w-4 h-4" />
                                 </button>
                             </div>
 
                             <form onSubmit={handleCreate} className="flex-1 flex flex-col min-h-0 overflow-hidden">
-                                <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-6 space-y-5">
+                                <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
                                     {createError && (
                                         <EntitlementLimitNotice
                                             message={createError}
@@ -1096,50 +1177,48 @@ export default function QueuesPage({ params }: PageProps) {
                                         />
                                     )}
 
-                                    {/* ── Floor / Queue Name ── */}
+                                    {/* ── Queue Name ── */}
                                     <div>
-                                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                                            {branchType === "dine" ? "Floor or Dining Section Name" : "Queue Name"}
+                                        <label htmlFor="create-queue-name" className="mb-1.5 block text-xs font-semibold text-card-foreground">
+                                            Queue Name
                                         </label>
                                         <input
                                             ref={nameRef}
+                                            id="create-queue-name"
                                             type="text"
                                             value={newName}
                                             onChange={(e) => setNewName(e.target.value)}
-                                            placeholder={branchType === "dine" ? "e.g. Main Dining Room, Rooftop Terrace, Patio" : "e.g. Counter 1, Desk A"}
+                                            placeholder="e.g. Counter 1, Desk A"
                                             required
                                             maxLength={40}
-                                            className="w-full rounded-xl border border-slate-200 dark:border-white/10 shadow-xs bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 focus:outline-none transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                                            className={diningFieldClass}
                                         />
                                     </div>
 
-                                    {branchType !== "dine" && (
-                                        <div className="grid grid-cols-2 gap-4">
-                                            <div>
-                                                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Open Time</label>
-                                                <input
-                                                    type="time"
-                                                    value={newOpenTime}
-                                                    onChange={(e) => setNewOpenTime(e.target.value)}
-                                                    className="w-full rounded-xl border border-slate-200 dark:border-white/10 shadow-xs bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 focus:outline-none transition-all"
-                                                />
-                                            </div>
-                                            <div>
-                                                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Close Time</label>
-                                                <input
-                                                    type="time"
-                                                    value={newCloseTime}
-                                                    onChange={(e) => setNewCloseTime(e.target.value)}
-                                                    className="w-full rounded-xl border border-slate-200 dark:border-white/10 shadow-xs bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 focus:outline-none transition-all"
-                                                />
-                                                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-normal leading-tight">
-                                                    Defaults to midnight session closing if blank.
-                                                </p>
-                                            </div>
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div>
+                                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Open Time</label>
+                                            <input
+                                                type="time"
+                                                value={newOpenTime}
+                                                onChange={(e) => setNewOpenTime(e.target.value)}
+                                                className="w-full rounded-xl border border-slate-200 dark:border-white/10 shadow-xs bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 focus:outline-none transition-all"
+                                            />
                                         </div>
-                                    )}
+                                        <div>
+                                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Close Time</label>
+                                            <input
+                                                type="time"
+                                                value={newCloseTime}
+                                                onChange={(e) => setNewCloseTime(e.target.value)}
+                                                className="w-full rounded-xl border border-slate-200 dark:border-white/10 shadow-xs bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 focus:outline-none transition-all"
+                                            />
+                                            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-normal leading-tight">
+                                                Defaults to midnight session closing if blank.
+                                            </p>
+                                        </div>
+                                    </div>
 
-                                    {/* ── Token Identity Grid ── */}
                                     <div className="grid grid-cols-2 gap-3.5">
                                         <div>
                                             <div className="flex items-center justify-between mb-1.5">
@@ -1158,7 +1237,7 @@ export default function QueuesPage({ params }: PageProps) {
                                                 type="text"
                                                 value={newPrefix}
                                                 onChange={(e) => setNewPrefix(e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase())}
-                                                placeholder={branchType === "dine" ? "T" : "A"}
+                                                placeholder="A"
                                                 maxLength={3}
                                                 className={`w-full rounded-xl border shadow-xs bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-900 dark:text-white focus:ring-4 focus:outline-none transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500 ${isPrefixDuplicate ? "border-rose-300 dark:border-rose-900/60 focus:border-rose-500 focus:ring-rose-500/20 text-rose-900 dark:text-rose-300" : "border-slate-200 dark:border-white/10 focus:border-indigo-500 focus:ring-indigo-500/20"}`}
                                             />
@@ -1180,7 +1259,7 @@ export default function QueuesPage({ params }: PageProps) {
                                             <div className="flex items-center justify-between mb-1.5">
                                                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">Starting Number</label>
                                                 <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800/40">
-                                                    Preview: #{newPrefix || (branchType === "dine" ? "T" : "A")}{newStartingSequence || 1}
+                                                    Preview: #{newPrefix || "A"}{newStartingSequence || 1}
                                                 </span>
                                             </div>
                                             <input
@@ -1198,389 +1277,7 @@ export default function QueuesPage({ params }: PageProps) {
                                         </div>
                                     </div>
 
-                                    {branchType === "dine" ? (
-                                        <div className="space-y-4 pt-1">
-                                            {/* ── Simple Table Count & Default Capacity Setup ── */}
-                                            <div className="bg-white dark:bg-slate-800/80 rounded-2xl border border-slate-200/90 dark:border-white/10 p-3.5 space-y-3 shadow-2xs">
-                                                <div className="flex items-center justify-between gap-2">
-                                                    <div className="flex items-center gap-2">
-                                                        <div className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-                                                            <Utensils className="w-3.5 h-3.5" />
-                                                        </div>
-                                                        <div>
-                                                            <h4 className="text-xs font-bold text-slate-900 dark:text-white tracking-tight">
-                                                                Tables Setup
-                                                            </h4>
-                                                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                                                Enter how many tables and default seats, then customize any table below.
-                                                            </p>
-                                                        </div>
-                                                    </div>
-                                                    <span className="text-xs font-bold px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/40 shadow-xs shrink-0">
-                                                        {newTables.length} Tables · {totalDineSeats} Seats
-                                                    </span>
-                                                </div>
-
-                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                                    <div>
-                                                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                                                            No. of Tables
-                                                        </label>
-                                                        <input
-                                                            type="number"
-                                                            min={1}
-                                                            max={50}
-                                                            value={tableCountInput}
-                                                            onChange={(e) => {
-                                                                const raw = e.target.value;
-                                                                setTableCountInput(raw);
-                                                                const parsed = parseInt(raw, 10);
-                                                                if (!isNaN(parsed) && parsed >= 1 && parsed <= 50) {
-                                                                    handleSetTotalTables(parsed);
-                                                                }
-                                                            }}
-                                                            onBlur={() => {
-                                                                const parsed = Math.min(50, Math.max(1, parseInt(tableCountInput, 10) || newTables.length || 1));
-                                                                setTableCountInput(String(parsed));
-                                                                handleSetTotalTables(parsed);
-                                                            }}
-                                                            placeholder="e.g. 10"
-                                                            className="w-full rounded-xl border border-slate-200 dark:border-white/10 shadow-xs bg-slate-50/70 dark:bg-slate-900 px-3.5 py-2 text-sm font-bold text-slate-900 dark:text-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 focus:outline-none transition-all"
-                                                        />
-                                                    </div>
-
-                                                    <div>
-                                                        <div className="flex items-center justify-between mb-1">
-                                                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                                                                Default Table Capacity (Pax)
-                                                            </label>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    const cap = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
-                                                                    setDefaultCapacityInput(String(cap));
-                                                                    setNewTables((prev) =>
-                                                                        prev.map((t) => ({
-                                                                            ...t,
-                                                                            capacity: cap,
-                                                                            shape: (cap <= 2 ? "round" : cap >= 6 ? "booth" : "square") as TableConfig["shape"],
-                                                                        }))
-                                                                    );
-                                                                }}
-                                                                className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                                                            >
-                                                                Apply to all
-                                                            </button>
-                                                        </div>
-                                                        <input
-                                                            type="number"
-                                                            min={1}
-                                                            max={50}
-                                                            value={defaultCapacityInput}
-                                                            onChange={(e) => setDefaultCapacityInput(e.target.value)}
-                                                            onBlur={() => {
-                                                                const cap = Math.min(50, Math.max(1, parseInt(defaultCapacityInput, 10) || 4));
-                                                                setDefaultCapacityInput(String(cap));
-                                                            }}
-                                                            placeholder="e.g. 4"
-                                                            className="w-full rounded-xl border border-slate-200 dark:border-white/10 shadow-xs bg-slate-50/70 dark:bg-slate-900 px-3.5 py-2 text-sm font-bold text-slate-900 dark:text-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/20 focus:outline-none transition-all"
-                                                        />
-                                                    </div>
-                                                </div>
-                                            </div>
-
-                                            {/* ── Floors & Dining Areas ── */}
-                                            <div className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200/90 dark:border-white/10 p-3.5 space-y-3">
-                                                <div className="flex items-center justify-between">
-                                                    <div>
-                                                        <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                                                            <Building2 className="w-3.5 h-3.5 text-indigo-500" />
-                                                            Dining Floors & Areas
-                                                        </span>
-                                                        <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                                            Distribute your {newTables.length} tables across restaurant sections
-                                                        </p>
-                                                    </div>
-                                                    {!isAddingFloor && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setIsAddingFloor(true)}
-                                                            disabled={floorsSetup.length >= 5}
-                                                            className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                                        >
-                                                            <PlusCircle className="w-3.5 h-3.5" />
-                                                            Add Area
-                                                        </button>
-                                                    )}
-                                                </div>
-
-                                                {/* Add Floor Input Bar */}
-                                                {isAddingFloor && (
-                                                    <div className="flex items-center gap-2 p-2 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-900/50 animate-in fade-in">
-                                                        <Building2 className="w-4 h-4 text-indigo-500 shrink-0 ml-1" />
-                                                        <input
-                                                            type="text"
-                                                            value={newFloorInputName}
-                                                            onChange={(e) => setNewFloorInputName(e.target.value)}
-                                                            placeholder="e.g. First Floor (Up), Terrace, Rooftop..."
-                                                            className="flex-1 text-xs font-semibold bg-transparent text-slate-900 dark:text-white focus:outline-none placeholder:text-slate-400"
-                                                            autoFocus
-                                                            onKeyDown={(e) => {
-                                                                if (e.key === "Enter") {
-                                                                    e.preventDefault();
-                                                                    addFloorSetup();
-                                                                } else if (e.key === "Escape") {
-                                                                    e.preventDefault();
-                                                                    e.stopPropagation();
-                                                                    setIsAddingFloor(false);
-                                                                }
-                                                            }}
-                                                        />
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => addFloorSetup()}
-                                                            className="px-2.5 py-1 text-xs font-bold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer"
-                                                        >
-                                                            Add
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setIsAddingFloor(false)}
-                                                            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
-                                                        >
-                                                            <X className="w-3.5 h-3.5" />
-                                                        </button>
-                                                    </div>
-                                                )}
-
-                                                {/* Floor Chips Grid */}
-                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                                    {floorsSetup.map((fl, flIdx) => {
-                                                        const floorTables = newTables.filter(t => (t.section || floorsSetup[0].id) === fl.id);
-                                                        const isSelected = (activeSetupFloorId === fl.id);
-                                                        return (
-                                                            <div
-                                                                key={fl.id}
-                                                                onClick={() => setActiveSetupFloorId(fl.id)}
-                                                                className={`p-2.5 rounded-xl border bg-white dark:bg-slate-900/90 flex items-center justify-between gap-2 shadow-xs transition-all cursor-pointer ${isSelected
-                                                                        ? "border-indigo-400 dark:border-indigo-600 ring-2 ring-indigo-500/10"
-                                                                        : "border-slate-200 dark:border-white/5 hover:border-slate-300"
-                                                                    }`}
-                                                            >
-                                                                <div className="min-w-0 flex items-center gap-2">
-                                                                    <div className="w-6 h-6 rounded-md flex items-center justify-center text-[11px] font-bold shrink-0 bg-indigo-500/10 text-indigo-700 dark:text-indigo-400">
-                                                                        {flIdx + 1}
-                                                                    </div>
-                                                                    <div className="truncate">
-                                                                        <div className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
-                                                                            <span className="truncate">{fl.name}</span>
-                                                                            <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/50 shrink-0">
-                                                                                {getFloorAbbreviation(fl.name)}
-                                                                            </span>
-                                                                        </div>
-                                                                        <div className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
-                                                                            {floorTables.reduce((a, b) => a + (Number(b.capacity) || 0), 0)} Seats
-                                                                        </div>
-                                                                    </div>
-                                                                </div>
-
-                                                                <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-                                                                    {floorsSetup.length > 1 ? (
-                                                                        <div className="flex items-center gap-1 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 rounded-lg border border-slate-200 dark:border-white/10">
-                                                                            <input
-                                                                                type="number"
-                                                                                min={0}
-                                                                                max={newTables.length}
-                                                                                value={floorTables.length}
-                                                                                onChange={(e) => handleSetFloorTableCount(fl.id, parseInt(e.target.value) || 0)}
-                                                                                className="w-10 text-center text-xs font-bold bg-transparent text-slate-900 dark:text-white focus:outline-none"
-                                                                            />
-                                                                            <span className="text-[10px] text-slate-400 font-bold">tables</span>
-                                                                        </div>
-                                                                    ) : (
-                                                                        <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border border-indigo-500/20">
-                                                                            {floorTables.length} tables
-                                                                        </span>
-                                                                    )}
-
-                                                                    {floorsSetup.length > 1 && (
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => removeFloorSetup(fl.id)}
-                                                                            className="p-1 rounded text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
-                                                                            title="Remove Floor"
-                                                                        >
-                                                                            <Trash2 className="w-3.5 h-3.5" />
-                                                                        </button>
-                                                                    )}
-                                                                </div>
-                                                            </div>
-                                                        );
-                                                    })}
-                                                </div>
-
-                                                {/* Quick Split Action if 2 or more floors */}
-                                                {floorsSetup.length > 1 && (
-                                                    <div className="flex items-center justify-between pt-1 border-t border-slate-200/70 dark:border-white/5">
-                                                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                                                            Total: {newTables.length} tables across {floorsSetup.length} floors
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={splitEvenlyAcrossFloors}
-                                                            className="px-2.5 py-1 rounded-lg text-[10.5px] font-bold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 border border-indigo-200/60 dark:border-indigo-800/40 transition-all cursor-pointer flex items-center gap-1"
-                                                        >
-                                                            <ArrowRightLeft className="w-3 h-3" />
-                                                            Split Evenly
-                                                        </button>
-                                                    </div>
-                                                )}
-                                            </div>
-
-                                            {/* ── Live Summary Card (from UI Mockup) ── */}
-                                            <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200/90 dark:border-white/10 shadow-2xs flex items-center justify-between">
-                                                <div className="flex items-center gap-3">
-                                                    <div className="w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-                                                        <Check className="w-3.5 h-3.5 stroke-[3]" />
-                                                    </div>
-                                                    <div>
-                                                        <span className="text-xs font-bold text-slate-900 dark:text-white block">
-                                                            Live Summary
-                                                        </span>
-                                                        <span className="text-[11px] text-slate-500 dark:text-slate-400 block font-normal">
-                                                            Based on current inputs
-                                                        </span>
-                                                    </div>
-                                                </div>
-                                                <div className="text-right">
-                                                    <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
-                                                        {newTables.length} Tables · {totalDineSeats} Seats
-                                                    </span>
-                                                </div>
-                                            </div>
-
-                                            {/* ── Progressive Disclosure Accordion for Custom Table Names ── */}
-                                            <div className="rounded-2xl border border-slate-200 dark:border-white/10 overflow-hidden bg-white dark:bg-slate-900/60">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setShowCustomTableList(prev => !prev)}
-                                                    className="w-full flex items-center justify-between p-3.5 bg-slate-50/70 dark:bg-slate-800/50 hover:bg-slate-100/70 dark:hover:bg-slate-800/80 transition-colors cursor-pointer text-left"
-                                                >
-                                                    <div className="flex items-center gap-2">
-                                                        <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                                                            Configure Custom Table Names & Booths
-                                                        </span>
-                                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
-                                                            {newTables.length} tables
-                                                        </span>
-                                                    </div>
-                                                    <div className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 font-medium">
-                                                        <span>{showCustomTableList ? "Hide individual tables" : "Edit individual tables"}</span>
-                                                        <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${showCustomTableList ? "rotate-180" : ""}`} />
-                                                    </div>
-                                                </button>
-
-                                                {showCustomTableList && (
-                                                    <div className="p-3 space-y-2 border-t border-slate-200 dark:border-white/10 animate-in fade-in duration-200">
-                                                        <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
-                                                            {newTables.map((tbl, idx) => (
-                                                                <div key={idx} className="flex flex-col sm:flex-row sm:items-center gap-2 bg-slate-50/60 dark:bg-slate-800/80 p-2 sm:p-2.5 rounded-xl border border-slate-200/80 dark:border-white/10 shadow-2xs">
-                                                                    <div className="flex items-center gap-2 flex-1 min-w-0">
-                                                                        <div className="w-6 h-6 rounded-md bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 flex items-center justify-center text-[11px] font-black shrink-0">
-                                                                            T{tbl.id}
-                                                                        </div>
-                                                                        <input
-                                                                            type="text"
-                                                                            value={tbl.name}
-                                                                            onChange={(e) => updateTable(idx, { name: e.target.value })}
-                                                                            placeholder={`Table ${tbl.id}`}
-                                                                            className="flex-1 min-w-[70px] px-2 py-1 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500"
-                                                                        />
-
-                                                                        {/* Floor Dropdown if multiple floors */}
-                                                                        {floorsSetup.length > 1 && (
-                                                                            <select
-                                                                                value={tbl.section || floorsSetup[0].id}
-                                                                                onChange={(e) => moveTableToFloor(idx, e.target.value)}
-                                                                                className="text-[10px] font-bold bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-1.5 py-1 rounded-md border border-slate-200 dark:border-white/10 hover:border-indigo-400 focus:outline-none cursor-pointer max-w-[120px] truncate"
-                                                                                title="Floor"
-                                                                            >
-                                                                                {floorsSetup.map(f => (
-                                                                                    <option key={f.id} value={f.id}>
-                                                                                        {f.name}
-                                                                                    </option>
-                                                                                ))}
-                                                                            </select>
-                                                                        )}
-                                                                    </div>
-
-                                                                    <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-white/5">
-                                                                        <select
-                                                                            value={tbl.shape === "banquet" ? "square" : (tbl.shape || "square")}
-                                                                            onChange={(e) => updateTable(idx, { shape: e.target.value as TableConfig["shape"] })}
-                                                                            title="Table / Booth Style"
-                                                                            className="text-[10.5px] font-semibold bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-1.5 py-1 rounded-md border border-slate-200 dark:border-white/10 focus:outline-none focus:border-indigo-500 cursor-pointer"
-                                                                        >
-                                                                            <option value="square">Standard</option>
-                                                                            <option value="round">Round</option>
-                                                                            <option value="booth">Booth</option>
-                                                                        </select>
-
-                                                                        <div className="flex items-center gap-1">
-                                                                            <label className="text-[10px] text-slate-400 uppercase font-bold shrink-0">Pax:</label>
-                                                                            <input
-                                                                                type="number"
-                                                                                min={1}
-                                                                                max={50}
-                                                                                value={tbl.capacity || ""}
-                                                                                onChange={(e) => {
-                                                                                    const raw = e.target.value;
-                                                                                    if (raw === "") {
-                                                                                        updateTable(idx, { capacity: 0 });
-                                                                                        return;
-                                                                                    }
-                                                                                    const parsed = parseInt(raw, 10);
-                                                                                    if (!isNaN(parsed)) {
-                                                                                        updateTable(idx, { capacity: Math.min(50, Math.max(0, parsed)) });
-                                                                                    }
-                                                                                }}
-                                                                                onBlur={() => {
-                                                                                    if (!tbl.capacity || tbl.capacity < 1) {
-                                                                                        updateTable(idx, { capacity: 1 });
-                                                                                    }
-                                                                                }}
-                                                                                placeholder="4"
-                                                                                className="w-14 px-2 py-1 text-center text-xs font-bold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500"
-                                                                            />
-                                                                        </div>
-
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => removeTable(idx)}
-                                                                            className="p-1 rounded text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
-                                                                            title="Remove Table"
-                                                                        >
-                                                                            <Trash2 className="w-3.5 h-3.5" />
-                                                                        </button>
-                                                                    </div>
-                                                                </div>
-                                                            ))}
-                                                        </div>
-
-                                                        <button
-                                                            type="button"
-                                                            onClick={addTable}
-                                                            disabled={newTables.length >= 50}
-                                                            className="w-full py-2 px-3 text-xs font-bold text-indigo-700 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 rounded-xl border border-indigo-200/80 dark:border-indigo-900/40 flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                                                        >
-                                                            <PlusCircle className="w-3.5 h-3.5" />
-                                                            {newTables.length >= 50 ? "Maximum 50 Tables Reached" : `+ Add Custom Table (${newTables.length}/50)`}
-                                                        </button>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                    ) : isHospital ? (
+                                    {isHospital ? (
                                         <div className="space-y-4 pt-1">
                                             <div className="p-3.5 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/40 flex items-start gap-2.5">
                                                 <Stethoscope className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
@@ -1892,51 +1589,23 @@ export default function QueuesPage({ params }: PageProps) {
                                     )}
                                 </div>
 
-                                {/* Sticky Drawer Footer */}
-                                <div className="px-5 sm:px-6 py-4 border-t border-slate-100 dark:border-white/5 bg-slate-50/90 dark:bg-slate-900/90 backdrop-blur-sm flex items-center justify-between gap-3 shrink-0">
-                                    {branchType === "dine" ? (
-                                        <div className="flex items-center gap-2 min-w-0">
-                                            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200/60 dark:border-indigo-800/40 text-indigo-700 dark:text-indigo-300">
-                                                <span className="text-xs font-bold">{newTables.length}</span>
-                                                <span className="text-[11px] font-medium text-indigo-600/80 dark:text-indigo-300/80">tables</span>
-                                                <span className="text-indigo-300 dark:text-indigo-700">·</span>
-                                                <span className="text-xs font-bold">{totalDineSeats}</span>
-                                                <span className="text-[11px] font-medium text-indigo-600/80 dark:text-indigo-300/80">seats</span>
-                                            </div>
-                                        </div>
-                                    ) : (
-                                        <div />
-                                    )}
-                                    <div className="flex items-center gap-2.5 shrink-0">
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowCreate(false)}
-                                            className="px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-white/10 rounded-xl transition-colors cursor-pointer"
-                                        >
+                                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-border bg-card px-4 py-3 sm:px-6">
+                                    <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+                                        <button type="button" onClick={() => setShowCreate(false)} disabled={createLoading} className={diningSecondaryButtonClass}>
                                             Cancel
                                         </button>
                                         <button
                                             type="submit"
-                                            disabled={
-                                                createLoading ||
-                                                !newName.trim() ||
-                                                isPrefixDuplicate ||
-                                                (branchType === "dine" && newTables.length === 0)
-                                            }
-                                            className="px-5 py-2.5 text-xs sm:text-sm font-bold text-white rounded-xl disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200 shadow-sm bg-indigo-600 hover:bg-indigo-700 shadow-indigo-500/10 cursor-pointer flex items-center gap-1.5"
+                                            disabled={createLoading || !newName.trim() || isPrefixDuplicate}
+                                            className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg bg-indigo-600 px-4 text-[13px] font-semibold text-white transition-colors hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
                                         >
-                                            {createLoading ? (
-                                                "Building…"
-                                            ) : branchType === "dine" ? (
-                                                "Create Dining Floor"
-                                            ) : (
-                                                "Build Queue"
-                                            )}
+                                            {createLoading ? "Creating…" : "Build Queue"}
                                         </button>
                                     </div>
                                 </div>
                             </form>
                         </div>
+                        )}
                     </div>
                 </div>
             )}
