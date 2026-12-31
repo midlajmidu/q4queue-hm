@@ -542,10 +542,35 @@ async def restore_queue(
 ) -> QueueResponse:
     """
     Restore a soft-deleted queue.
-    SECURITY: Only Global/Org Admins (or impersonated branch admins) can do this.
+    SECURITY: Global/Org Admins (or impersonated branch admins) can always restore.
+    Branch admins can also restore queues when their branch has no active Parent Admin
+    (standalone / direct website signups without an organization_admin account).
     """
-    if current_user.role not in ["super_admin", "organization_admin"] and not getattr(request.state, "is_impersonating", False):
-        raise HTTPException(status_code=403, detail="Only Global Admins can restore queues.")
+    is_global = (
+        current_user.role in ["super_admin", "organization_admin"]
+        or getattr(request.state, "is_impersonating", False)
+    )
+    if not is_global:
+        if current_user.role not in ("admin", "branch_admin") or not current_user.org_id:
+            raise HTTPException(status_code=403, detail="Only Parent Admins can restore queues.")
+        from sqlalchemy import select
+        from app.models.organization import Organization
+
+        org = await db.get(Organization, current_user.org_id)
+        has_parent_admin = False
+        if org and org.parent_organization_id:
+            has_parent_admin = bool(
+                await db.scalar(
+                    select(User.id).where(
+                        User.parent_organization_id == org.parent_organization_id,
+                        User.role == "organization_admin",
+                        User.is_active == True,
+                        User.is_deleted == False,
+                    ).limit(1)
+                )
+            )
+        if has_parent_admin:
+            raise HTTPException(status_code=403, detail="Only Parent Admins can restore queues.")
     try:
         updated = await queue_service.restore_queue(db, queue_id=queue_id, org_id=current_user.org_id)
     except HTTPException:

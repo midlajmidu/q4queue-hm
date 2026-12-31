@@ -12,7 +12,7 @@ import { TIMEZONE_GROUPS, TIMEZONES, detectBrowserTimezone } from "@/lib/timezon
 
 const INITIAL_FORM: AdminCustomerCreate = {
     business_name: "",
-    branch_name: "Main Branch",
+    branch_name: "",
     first_name: "",
     last_name: "",
     email: "",

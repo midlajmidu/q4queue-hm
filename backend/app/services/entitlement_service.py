@@ -182,19 +182,52 @@ async def _entitlement(
     )
 
 
+async def _effective_limit_value(
+    db: AsyncSession,
+    subscription: Subscription,
+    org_id: uuid.UUID,
+    key: str,
+    ent_limit: int | None,
+) -> int | None:
+    """Resolve effective limit for a branch.
+
+    On free trials, always enforce the strict subscription/plan limit.
+    On active commercial subscriptions, honor Super Admin per-branch limits
+    stored on `organizations` (max_queues_per_session, max_staff, max_sessions)
+    so raising or lowering a single branch's quota takes effect immediately
+    without changing sibling branches.
+    """
+    if subscription.status == "trialing":
+        return ent_limit
+    col_map = {
+        "queues.max": Organization.max_queues_per_session,
+        "staff_users.max": Organization.max_staff,
+        "sessions.created.max": Organization.max_sessions,
+    }
+    col = col_map.get(key)
+    if col is None:
+        return ent_limit
+    branch_limit = await db.scalar(select(col).where(Organization.id == org_id))
+    if branch_limit is not None and int(branch_limit) > 0:
+        return int(branch_limit)
+    return ent_limit
+
+
 async def assert_resource_capacity(db: AsyncSession, org_id: uuid.UUID, key: str, used: int) -> None:
     subscription = await assert_operational(db, org_id, lock=True)
     if subscription is None:
         return
     entitlement = await _entitlement(db, subscription, key)
-    if entitlement and entitlement.limit_value is not None and used >= entitlement.limit_value:
+    raw_limit = entitlement.limit_value if entitlement else None
+    effective_limit = await _effective_limit_value(db, subscription, org_id, key, raw_limit)
+    if effective_limit is not None and used >= effective_limit:
         is_trial = subscription.status == "trialing"
-        msg = format_limit_error_message(key, entitlement.limit_value, is_trial)
+        msg = format_limit_error_message(key, effective_limit, is_trial)
         raise EntitlementError(
             msg,
             code="entitlement_limit_reached",
             key=key,
-            limit=entitlement.limit_value,
+            limit=effective_limit,
             used=used,
             is_trial=is_trial,
         )
@@ -250,7 +283,9 @@ async def consume(
         scope_id = subscription.parent_organization_id
 
     entitlement = await _entitlement(db, subscription, key)
-    if entitlement is None or entitlement.limit_value is None:
+    raw_limit = entitlement.limit_value if entitlement else None
+    effective_limit = await _effective_limit_value(db, subscription, org_id, key, raw_limit)
+    if effective_limit is None:
         return
 
     period_start = subscription.trial_started_at or subscription.started_at
@@ -264,14 +299,14 @@ async def consume(
         ).with_for_update()
     )
     used = usage.used if usage else 0
-    if used + quantity > entitlement.limit_value:
+    if used + quantity > effective_limit:
         is_trial = subscription.status == "trialing"
-        msg = format_limit_error_message(key, entitlement.limit_value, is_trial)
+        msg = format_limit_error_message(key, effective_limit, is_trial)
         raise EntitlementError(
             msg,
             code="entitlement_limit_reached",
             key=key,
-            limit=entitlement.limit_value,
+            limit=effective_limit,
             used=used,
             is_trial=is_trial,
         )
@@ -338,10 +373,11 @@ async def subscription_summary(db: AsyncSession, org_id: uuid.UUID) -> dict:
     result = {}
     for entitlement in entitlements_by_key.values():
         used = usage_values.get(entitlement.key)
-        remaining = None if used is None or entitlement.limit_value is None else max(0, entitlement.limit_value - used)
+        effective_limit = await _effective_limit_value(db, subscription, org_id, entitlement.key, entitlement.limit_value)
+        remaining = None if used is None or effective_limit is None else max(0, effective_limit - used)
         result[entitlement.key] = {
             "key": entitlement.key,
-            "limit": entitlement.limit_value,
+            "limit": effective_limit,
             "used": used,
             "remaining": remaining,
             "scope": entitlement.scope,
