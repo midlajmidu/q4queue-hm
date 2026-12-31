@@ -1016,6 +1016,109 @@ async def update_managed_subscription(
     return await _customer_detail(db, parent)
 
 
+async def _apply_sales_request_review(
+    db: AsyncSession,
+    *,
+    item: SalesRequest,
+    parent: ParentOrganization | None,
+    body: SalesRequestReview,
+    request: Request,
+    current_user: User,
+) -> bool:
+    """Validate and apply approve/contacted/reject review. Returns True if a customer org was activated."""
+    allowed_actions = {
+        "pending": {"approve", "contacted", "reject"},
+        "contacted": {"approve", "reject"},
+    }
+    if body.action not in allowed_actions.get(item.status, set()):
+        raise HTTPException(status_code=409, detail="This sales request is already in a terminal state")
+
+    now = datetime.now(timezone.utc)
+    customer_activated = False
+    if body.action == "approve":
+        if parent is not None:
+            subscription = await db.scalar(select(Subscription).where(
+                Subscription.parent_organization_id == parent.id
+            ).with_for_update())
+            if not subscription:
+                raise HTTPException(status_code=400, detail="This customer does not have a managed subscription")
+            custom_plan = await db.scalar(select(Plan).where(Plan.code == "manual_custom_v1", Plan.is_active == True))
+            if not custom_plan:
+                raise HTTPException(status_code=503, detail="Manual custom plan is not configured")
+            existing_overrides = await db.scalar(select(func.count(SubscriptionEntitlementOverride.id)).where(
+                SubscriptionEntitlementOverride.subscription_id == subscription.id
+            )) or 0
+            if not existing_overrides:
+                defaults = (await db.execute(select(PlanEntitlement).where(
+                    PlanEntitlement.plan_id == subscription.plan_id
+                ))).scalars().all()
+                for entitlement in defaults:
+                    db.add(SubscriptionEntitlementOverride(
+                        subscription_id=subscription.id, key=entitlement.key,
+                        limit_value=entitlement.limit_value, scope=entitlement.scope,
+                        reset_period=entitlement.reset_period,
+                    ))
+            subscription.plan_id = custom_plan.id
+            subscription.status = "active"
+            subscription.current_period_start = now
+            subscription.current_period_end = None
+            parent.is_active = True
+            customer_activated = True
+        item.status = "approved"
+    elif body.action == "contacted":
+        item.status = "contacted"
+    else:
+        item.status = "rejected"
+
+    item.reviewed_by_user_id = current_user.id
+    item.review_note = body.note.strip()
+    item.reviewed_at = now
+    await db.commit()
+    await record_event(
+        event_type=f"sales.{body.action}",
+        user_id=current_user.id,
+        parent_org_id=parent.id if parent else None,
+        ip_address=request.client.host if request.client else None,
+        resource_type="sales_request",
+        resource_id=str(item.id),
+        details={"note": body.note, "customer_activated": customer_activated},
+    )
+    return customer_activated
+
+
+@router.patch(
+    "/admin/sales-requests/{sales_request_id}",
+    response_model=AdminSalesRequestItem,
+)
+async def review_sales_request_by_id(
+    sales_request_id: uuid.UUID,
+    body: SalesRequestReview,
+    request: Request,
+    current_user: User = Depends(get_current_super_admin),
+    db: AsyncSession = Depends(get_db),
+) -> AdminSalesRequestItem:
+    """Review any sales request by ID, including unlinked public leads (parent_organization_id is NULL)."""
+    item = await db.scalar(select(SalesRequest).where(SalesRequest.id == sales_request_id).with_for_update())
+    if not item:
+        raise HTTPException(status_code=404, detail="Sales request not found")
+    parent = await db.get(ParentOrganization, item.parent_organization_id) if item.parent_organization_id else None
+    await _apply_sales_request_review(
+        db, item=item, parent=parent, body=body, request=request, current_user=current_user
+    )
+    await db.refresh(item)
+    subscription = (
+        await db.scalar(select(Subscription).where(Subscription.parent_organization_id == parent.id))
+        if parent else None
+    )
+    return AdminSalesRequestItem(
+        **_sales_request_item(item).model_dump(),
+        parent_organization_id=str(parent.id) if parent else None,
+        organization_name=parent.name if parent else item.contact_name,
+        organization_slug=parent.slug if parent else "public-lead",
+        commercial_status="archived" if (parent and not parent.is_active) else (effective_status(subscription) if subscription else "lead"),
+    )
+
+
 @router.patch(
     "/admin/customers/{parent_id}/sales-requests/{sales_request_id}",
     response_model=ManagedCustomerDetail,
@@ -1035,55 +1138,8 @@ async def review_sales_request(
     ).with_for_update())
     if not parent or not item:
         raise HTTPException(status_code=404, detail="Sales request not found")
-    allowed_actions = {
-        "pending": {"approve", "contacted", "reject"},
-        "contacted": {"approve", "reject"},
-    }
-    if body.action not in allowed_actions.get(item.status, set()):
-        raise HTTPException(status_code=409, detail="This sales request is already in a terminal state")
-
-    now = datetime.now(timezone.utc)
-    if body.action == "approve":
-        subscription = await db.scalar(select(Subscription).where(
-            Subscription.parent_organization_id == parent_id
-        ).with_for_update())
-        if not subscription:
-            raise HTTPException(status_code=400, detail="This customer does not have a managed subscription")
-        custom_plan = await db.scalar(select(Plan).where(Plan.code == "manual_custom_v1", Plan.is_active == True))
-        if not custom_plan:
-            raise HTTPException(status_code=503, detail="Manual custom plan is not configured")
-        existing_overrides = await db.scalar(select(func.count(SubscriptionEntitlementOverride.id)).where(
-            SubscriptionEntitlementOverride.subscription_id == subscription.id
-        )) or 0
-        if not existing_overrides:
-            defaults = (await db.execute(select(PlanEntitlement).where(
-                PlanEntitlement.plan_id == subscription.plan_id
-            ))).scalars().all()
-            for entitlement in defaults:
-                db.add(SubscriptionEntitlementOverride(
-                    subscription_id=subscription.id, key=entitlement.key,
-                    limit_value=entitlement.limit_value, scope=entitlement.scope,
-                    reset_period=entitlement.reset_period,
-                ))
-        subscription.plan_id = custom_plan.id
-        subscription.status = "active"
-        subscription.current_period_start = now
-        subscription.current_period_end = None
-        parent.is_active = True
-        item.status = "approved"
-    elif body.action == "contacted":
-        item.status = "contacted"
-    else:
-        item.status = "rejected"
-    item.reviewed_by_user_id = current_user.id
-    item.review_note = body.note.strip()
-    item.reviewed_at = now
-    await db.commit()
-    await record_event(
-        event_type=f"sales.{body.action}", user_id=current_user.id, parent_org_id=parent.id,
-        ip_address=request.client.host if request.client else None,
-        resource_type="sales_request", resource_id=str(item.id),
-        details={"note": body.note, "customer_activated": body.action == "approve"},
+    await _apply_sales_request_review(
+        db, item=item, parent=parent, body=body, request=request, current_user=current_user
     )
     return await _customer_detail(db, parent)
 

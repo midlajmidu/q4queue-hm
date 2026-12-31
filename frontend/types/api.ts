@@ -127,7 +127,7 @@ export interface SalesRequestItem {
 }
 
 export interface AdminSalesRequestItem extends SalesRequestItem {
-    parent_organization_id: string;
+    parent_organization_id: string | null;
     organization_name: string;
     organization_slug: string;
     commercial_status: string;

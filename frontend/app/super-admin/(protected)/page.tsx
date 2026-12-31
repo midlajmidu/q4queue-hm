@@ -12,6 +12,16 @@ function fmt(iso: string) {
     return new Date(iso).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }
 
+const STAT_COLOR_STYLES = {
+    blue: { bg: "bg-blue-500/15", text: "text-blue-400" },
+    violet: { bg: "bg-violet-500/15", text: "text-violet-400" },
+    emerald: { bg: "bg-emerald-500/15", text: "text-emerald-400" },
+    cyan: { bg: "bg-cyan-500/15", text: "text-cyan-400" },
+    indigo: { bg: "bg-indigo-500/15", text: "text-indigo-400" },
+    amber: { bg: "bg-amber-500/15", text: "text-amber-400" },
+    red: { bg: "bg-red-500/15", text: "text-red-400" },
+} as const;
+
 // ── Stats Cards ───────────────────────────────────────────────────────────────
 function StatsCards({ stats, analytics, loading }: { stats: OrgStats | null; analytics: PlatformAnalytics | null; loading: boolean }) {
     const cards = [
@@ -25,24 +35,27 @@ function StatsCards({ stats, analytics, loading }: { stats: OrgStats | null; ana
     ] as const;
 
     return (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3 sm:gap-4">
-            {cards.map(({ label, value, color, icon }) => (
-                <div key={label} className="bg-slate-900 rounded-2xl border border-white/10 p-4 sm:p-5 flex items-center gap-3.5 sm:gap-4 shadow-xl">
-                    <div className={`w-10 h-10 rounded-xl flex-shrink-0 flex items-center justify-center bg-${color}-500/15`}>
-                        <svg className={`w-5 h-5 text-${color}-400`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d={icon} />
-                        </svg>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {cards.map(({ label, value, color, icon }) => {
+                const styles = STAT_COLOR_STYLES[color];
+                return (
+                    <div key={label} className="bg-slate-900 rounded-2xl border border-white/10 p-4 sm:p-5 flex items-center gap-4 shadow-xl min-w-0">
+                        <div className={`w-10 h-10 rounded-xl flex-shrink-0 flex items-center justify-center ${styles.bg}`}>
+                            <svg className={`w-5 h-5 ${styles.text}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d={icon} />
+                            </svg>
+                        </div>
+                        <div className="min-w-0">
+                            <p className="text-xs font-medium text-slate-400 uppercase tracking-wider leading-snug">{label}</p>
+                            {loading ? (
+                                <div className="h-7 w-14 bg-slate-700 animate-pulse rounded mt-1" />
+                            ) : (
+                                <p className="text-xl sm:text-2xl font-bold text-white leading-tight">{value ?? "-"}</p>
+                            )}
+                        </div>
                     </div>
-                    <div className="min-w-0">
-                        <p className="text-xs font-medium text-slate-400 uppercase tracking-wider truncate">{label}</p>
-                        {loading ? (
-                            <div className="h-7 w-14 bg-slate-700 animate-pulse rounded mt-1" />
-                        ) : (
-                            <p className="text-xl sm:text-2xl font-bold text-white truncate">{value ?? "-"}</p>
-                        )}
-                    </div>
-                </div>
-            ))}
+                );
+            })}
         </div>
     );
 }

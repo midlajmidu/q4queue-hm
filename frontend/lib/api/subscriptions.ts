@@ -6,6 +6,7 @@
 import { request } from "./client";
 import type {
     AdminCustomerCreate,
+    AdminSalesRequestItem,
     AdminSalesRequestPage,
     AdminSubscriptionItem,
     AvailableBranchItem,
@@ -135,6 +136,13 @@ export const subscriptionApi = {
 
     reviewSalesRequest(parentId: string, requestId: string, data: { action: "approve" | "contacted" | "reject"; note: string }): Promise<ManagedCustomerDetail> {
         return request<ManagedCustomerDetail>(`/subscriptions/admin/customers/${parentId}/sales-requests/${requestId}`, {
+            method: "PATCH",
+            body: JSON.stringify(data),
+        });
+    },
+
+    reviewSalesRequestById(requestId: string, data: { action: "approve" | "contacted" | "reject"; note: string }): Promise<AdminSalesRequestItem> {
+        return request<AdminSalesRequestItem>(`/subscriptions/admin/sales-requests/${requestId}`, {
             method: "PATCH",
             body: JSON.stringify(data),
         });

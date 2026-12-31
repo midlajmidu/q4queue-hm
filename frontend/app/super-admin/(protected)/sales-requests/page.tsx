@@ -178,9 +178,18 @@ export default function SalesRequestsPage() {
                                     <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-start">
                                         <div className="min-w-0">
                                             <div className="flex flex-wrap items-center gap-2">
-                                                <Link href={`/super-admin/customers/${item.parent_organization_id}`} className="font-semibold text-white hover:text-indigo-300">
-                                                    {item.organization_name}
-                                                </Link>
+                                                {item.parent_organization_id ? (
+                                                    <Link href={`/super-admin/customers/${item.parent_organization_id}`} className="font-semibold text-white hover:text-indigo-300">
+                                                        {item.organization_name}
+                                                    </Link>
+                                                ) : (
+                                                    <>
+                                                        <span className="font-semibold text-white">{item.organization_name}</span>
+                                                        <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-300">
+                                                            Public Lead
+                                                        </span>
+                                                    </>
+                                                )}
                                                 <Status value={item.status} />
                                                 <DeliveryStatus value={item.notification_status} />
                                             </div>
@@ -230,7 +239,7 @@ export default function SalesRequestsPage() {
                                                         Reject
                                                     </button>
                                                     <button onClick={() => setReviewing({ item, action: "approve" })} className="action-primary">
-                                                        Approve & activate
+                                                        {item.parent_organization_id ? "Approve & activate" : "Approve lead"}
                                                     </button>
                                                 </>
                                             )}
@@ -421,14 +430,24 @@ function RecipientsPanel({ recipients, onAdded, onDelete }: { recipients: SalesR
 
 function ReviewModal({ value, onClose, onDone }: { value: { item: AdminSalesRequestItem; action: ReviewAction }; onClose: () => void; onDone: () => void }) {
     const { item, action } = value;
+    const isLinkedCustomer = Boolean(item.parent_organization_id);
     const [note, setNote] = useState("");
     const [saving, setSaving] = useState(false);
 
     async function submit() {
         setSaving(true);
         try {
-            await api.reviewSalesRequest(item.parent_organization_id, item.id, { action, note });
-            toast.success(action === "approve" ? "Customer approved and activated" : `Request marked ${action}`);
+            if (item.parent_organization_id) {
+                await api.reviewSalesRequest(item.parent_organization_id, item.id, { action, note });
+                toast.success(action === "approve" ? "Customer approved and activated" : `Request marked ${action}`);
+            } else {
+                await api.reviewSalesRequestById(item.id, { action, note });
+                toast.success(
+                    action === "approve"
+                        ? "Lead approved. Create their customer account under Customers when ready."
+                        : `Lead marked ${action}`
+                );
+            }
             onDone();
         } catch (error) {
             toast.error(error instanceof ApiError ? error.detail : "Unable to review request");
@@ -446,17 +465,23 @@ function ReviewModal({ value, onClose, onDone }: { value: { item: AdminSalesRequ
                 </button>
                 <UserRoundCheck className={action === "approve" ? "text-emerald-400" : "text-indigo-400"} />
                 <h2 className="mt-3 text-xl font-bold text-white">
-                    {action === "approve" ? "Approve and activate" : action === "contacted" ? "Mark as contacted" : "Reject request"}
+                    {action === "approve"
+                        ? isLinkedCustomer ? "Approve and activate" : "Approve public lead"
+                        : action === "contacted" ? "Mark as contacted" : "Reject request"}
                 </h2>
                 <p className="mt-2 text-sm leading-6 text-slate-400">
-                    {action === "approve" ? `${item.organization_name} will immediately regain access using its existing data and limits.` : `Record the outcome for ${item.organization_name}. Their stored data will not be changed.`}
+                    {action === "approve"
+                        ? isLinkedCustomer
+                            ? `${item.organization_name} will immediately regain access using its existing data and limits.`
+                            : `Mark this public inquiry from ${item.organization_name} as approved. No customer account exists yet — create their organization under Customers when ready.`
+                        : `Record the outcome for ${item.organization_name}. Their stored data will not be changed.`}
                 </p>
                 <label className="mt-5 block text-sm text-slate-300">
                     Internal review note
                     <textarea value={note} onChange={(event) => setNote(event.target.value)} minLength={3} maxLength={1000} placeholder="Required for the audit trail" className="field mt-1.5 min-h-24" />
                 </label>
                 <button disabled={saving || note.trim().length < 3} onClick={submit} className={`${action === "approve" ? "action-primary" : action === "reject" ? "action-danger" : "action-secondary"} mt-5 w-full justify-center disabled:opacity-50`}>
-                    {saving ? "Saving…" : action === "approve" ? "Approve & activate customer" : "Confirm"}
+                    {saving ? "Saving…" : action === "approve" ? (isLinkedCustomer ? "Approve & activate customer" : "Approve lead") : "Confirm"}
                 </button>
             </div>
         </div>
